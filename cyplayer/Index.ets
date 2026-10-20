@@ -1,8 +1,40 @@
 /*
  * Public export surface for the cyplayer HAR.
  *
- * The scaffold exports a single placeholder so the module compiles and the demo
- * can import it. Real API surface lands with the M2 tasks (kernel contract,
- * settings-api, ui-layer).
+ * The scaffold export is what task 1.3's demo uses to prove HAR import works.  The three
+ * functions below are task 1.2's spike surface — thin pass-throughs, deliberately, so the
+ * ArkTS shape stays the thing under test and not a wrapper.
+ *
+ * The interfaces here mirror src/main/cpp/types/libcyplayer_native/Index.d.ts by hand.
+ * That duplication is on purpose: it keeps the published ArkTS API independent of the
+ * .so's internal shape.  They are structurally identical, so the compiler accepts the
+ * assignment; if they ever diverge it is a compile error, not a runtime undefined.
  */
+import native from 'libcyplayer_native.so';
+
 export const CYPLAYER_SCAFFOLD: boolean = true;
+
+export interface DepsReport {
+  ffmpeg: string;
+  mbedtls: string;
+  zlib: string;
+  sonic: string;
+}
+
+export interface SmbProbeResult {
+  size: number;
+  head: string;
+}
+
+export function avVersion(): string {
+  return native.avVersion();
+}
+
+export function depsReport(): DepsReport {
+  return native.depsReport();
+}
+
+export function smbProbe(server: string, share: string, path: string,
+                         user?: string, password?: string, domain?: string): SmbProbeResult {
+  return native.smbProbe(server, share, path, user, password, domain);
+}

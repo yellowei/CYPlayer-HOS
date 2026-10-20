@@ -1,0 +1,77 @@
+# Native side of the cyplayer HAR — design D1's "ArkTS shell + native kernel + NAPI
+# bridge", first exercised by task 1.2's spike.
+#
+# The toolchain here is the SDK's own (hvigor drives it).  The third-party archives are
+# consumed as static libraries produced separately — see design D2 and
+# third_party/build/.  They are all built -fPIC for exactly this reason: the
+# build-and-package spec requires them "statically linked into the delivered .so".
+cmake_minimum_required(VERSION 3.16)
+project(cyplayer_native C)
+
+# OHOS_ARCH is exactly arm64-v8a | armeabi-v7a | x86_64 (ohos.toolchain.cmake:97-110) and
+# third_party/prebuilt/ is laid out by those same names — so the abi is a path component,
+# not a mapping table that can drift.
+get_filename_component(REPO "${CMAKE_CURRENT_LIST_DIR}/../../../.." ABSOLUTE)
+set(PREBUILT "${REPO}/third_party/prebuilt/${OHOS_ARCH}")
+if(NOT IS_DIRECTORY "${PREBUILT}/lib")
+  message(FATAL_ERROR
+    "no prebuilt tree for OHOS_ARCH='${OHOS_ARCH}' at ${PREBUILT}/lib — run "
+    "third_party/build/build-all.sh ${OHOS_ARCH} first")
+endif()
+
+include_directories("${PREBUILT}/include")
+
+# The three archives that own a generated registration table — verified against the
+# archive itself, not from memory: libavformat.a carries allformats.o + protocols.o,
+# libavcodec.a carries allcodecs.o, libavfilter.a carries allfilters.o.  Those objects
+# are otherwise unreferenced, so plain linking drops them and avformat_open_input then
+# answers "format not found" at runtime.  These three, and ONLY these, go inside
+# --whole-archive.
+set(FFMPEG_REGISTERED
+  "${PREBUILT}/lib/libavformat.a"
+  "${PREBUILT}/lib/libavcodec.a"
+  "${PREBUILT}/lib/libavfilter.a")
+
+# Plain function libraries — no registration table, so nothing is lost by letting the
+# linker pull only what is referenced.  They must stay OUTSIDE the whole-archive group:
+# libswscale.a and libavcodec.a each contain their own half2float.o, and whole-archiving
+# both is a duplicate symbol (measured — it is the first thing ld.lld complained about).
+# With swscale outside, its copy stays out and both libraries bind to the one definition.
+set(FFMPEG_PLAIN
+  "${PREBUILT}/lib/libswresample.a"
+  "${PREBUILT}/lib/libswscale.a"
+  "${PREBUILT}/lib/libavutil.a")
+
+# mbedcrypto references everest/p256m; pkgconf does not list them in Requires, but a
+# static archive only contributes what is needed, so carrying them is free insurance.
+set(DEP_LIBS
+  "${PREBUILT}/lib/libmbedtls.a"
+  "${PREBUILT}/lib/libmbedx509.a"
+  "${PREBUILT}/lib/libmbedcrypto.a"
+  "${PREBUILT}/lib/libeverest.a"
+  "${PREBUILT}/lib/libp256m.a"
+  "${PREBUILT}/lib/libsmb2.a"
+  "${PREBUILT}/lib/libsonic.a")
+
+add_library(cyplayer_native SHARED
+  cyplayer_napi.c
+  avio_smbp.c)
+
+target_link_libraries(cyplayer_native
+  PRIVATE
+    "-Wl,--whole-archive"
+      ${FFMPEG_REGISTERED}
+    "-Wl,--no-whole-archive"
+    ${FFMPEG_PLAIN}
+    ${DEP_LIBS}
+    libace_napi.z.so
+    libz.so                 # the sysroot ships zlib but has no pkgconfig dir — see D2
+    libhilog_ndk.z.so
+    # libm/libpthread/libdl are folded into musl's libc here; there is no libm.so file,
+    # so they must be passed as driver flags, not as library names CMake would search.
+    "-lm" "-lpthread" "-ldl")
+
+# The bridge is the part most likely to be wrong, and it is the part D3 flagged:
+# "seek 语义要做对".  Warnings on, and no silent conversion failures.
+target_compile_options(cyplayer_native PRIVATE
+  -Wall -Wextra -Wshadow -Wstrict-prototypes -Wmissing-prototypes)

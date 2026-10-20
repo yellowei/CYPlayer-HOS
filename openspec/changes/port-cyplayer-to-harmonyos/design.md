@@ -41,10 +41,12 @@ sysroot 库清单实测：`libc` `libz` **有**（含 `zlib.h`/`zconf.h`/`iconv.
 
 ```
 DEVECO_SDK_HOME = C:\Program Files\Huawei\DevEco Studio\sdk
-JAVA_HOME       = C:\Program Files\Huawei\DevEco Studio\jbr   # 不设则打包步骤查注册表找 JRE 直接挂
+PATH            = <DevEco>\jbr\bin;<rest>   # 必须排最前——理由见下
 node <DevEco>\tools\node\node.exe <DevEco>\tools\hvigor\bin\hvigorw.js \
      --mode module -p product=default assembleHap --no-daemon
 ```
+
+**打包那一步找 JRE 的事是 PATH 问题，不是 Java 问题（2026-10-20 实测）：** `PackageHap` 调的是**裸 `java`**，解析到 `C:\ProgramData\Oracle\Java\javapath\java.exe`——一个靠注册表项 `Software\JavaSoft\Java Runtime Environment` 去找真 JRE 的桩，没有该注册表项就直接挂（报 "could not find java.dll"）。**设 `JAVA_HOME` 不解决，实测无效——那个桩根本不读它。** 修法是让 `<DevEco>\jbr\bin` 排在 PATH 最前，裸 `java` 直接命中真 JDK，根本不查注册表。配上这个，`assembleHap` 与 `assembleHar` 从 CLI 都是 BUILD SUCCESSFUL。
 
 踩过的坑，别再踩：`hvigor-config.json5` 顶层只认 9 个键（`path`/`excludes`/`dependenciesOverride` 是旧格式，写了 schema 直接失败），`modelVersion` 用 `"6.0.0"`；`compatibleSdkVersion` 在 API 26+ 用纯 `"26.0.0"`，API 10–25 才用 `"5.0.0(12)"` 那种带括号的；模块 `version` 用 `0.1.0` 会触发 SemVer 警告（`1.0.0` 不触发）；`ohpm install` 要先跑一次，否则 HAR 依赖解析不到。
 

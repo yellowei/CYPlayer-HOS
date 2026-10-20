@@ -28,7 +28,7 @@ FFmpeg（7.1.5，LGPL 配置，不含 x264）、libsmb2、sonic、mbedtls SHALL 
 - **THEN** 可分别进入系统内核与 FFmpeg 内核页面，播放本地与远程片源
 
 ### Requirement: 许可证统一
-交付包 SHALL 统一采用 MIT 许可证（清算源项目 MIT/LGPL 文件头不一致问题）；随包附第三方组件（FFmpeg LGPL、libsmb2 MIT、sonic MIT）许可证清单，纯解码使用不引入 GPL 组件。
+交付包 SHALL 统一采用 MIT 许可证（清算源项目 MIT/LGPL 文件头不一致问题）；随包附第三方组件（FFmpeg **LGPL-3.0-or-later**、libsmb2 **LGPL-2.1-or-later**、sonic **Apache-2.0**、mbedtls **Apache-2.0**——逐项按 D12 读 LICENSE/COPYING 实测，不靠 GitHub 的 spdx 字段）许可证清单，纯解码使用不引入 GPL 组件。
 
 #### Scenario: 许可证清单随包
 - **WHEN** 检视发布包内容

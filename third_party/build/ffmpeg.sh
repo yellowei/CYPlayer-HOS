@@ -67,6 +67,24 @@ fi
 echo
 
 echo "=== configure ==="
+# -fvisibility=hidden is not cosmetic here, and it was measured, not assumed: without it
+# the final .so link dies with "relocation R_AARCH64_ADR_PREL_PG_HI21 cannot be used
+# against symbol 'ff_tx_tab_1024_float'".  CFLAGS already carried -fPIC (checked in
+# ffbuild/config.mak), so lld's "recompile with -fPIC" advice is a red herring — the real
+# condition is that a PC-relative reference to a PREEMPTIBLE (default-visibility) symbol
+# must go through the GOT, and FFmpeg's aarch64 asm uses adrp+add directly.  Confirmed on
+# the rebuilt archive with llvm-readelf: ff_tx_tab_1024_float is now `GLOBAL HIDDEN`
+# (it was DEFAULT before).  Note llvm-nm CANNOT show this — it reports binding, and
+# visibility is a separate field (st_other); use readelf.  There is NO --enable-visibility
+# in FFmpeg 7.1.5 (removed around 4.x); extra-cflags is how it is done now.  Harmless for
+# us: nothing outside the delivered .so links against FFmpeg symbols; ArkTS reaches it
+# through NAPI.
+#
+# Attribution caveat, stated plainly: the whole-archive narrowing (see CMakeLists.txt) and
+# this flag landed in the same run, so which of the two the link needed is UNTESTED.  Both
+# are right on their own merits — whole-archive for the registration tables, hidden
+# visibility for a delivered .so with no external consumers of FFmpeg's symbols — but do
+# not read this comment as "this flag alone fixes it".
 ( cd "$B" && "$S/configure" \
     --enable-cross-compile \
     --target-os=linux \
@@ -89,6 +107,7 @@ echo "=== configure ==="
     --enable-zlib \
     --enable-optimizations --disable-debug \
     --disable-doc --disable-programs \
+    --extra-cflags=-fvisibility=hidden \
     --extra-ldflags="-fuse-ld=lld" \
     --optflags="-O2 -D_FORTIFY_SOURCE=2" \
     ${EXTRA[@]+"${EXTRA[@]}"} > "$B/configure.log" 2>&1 )

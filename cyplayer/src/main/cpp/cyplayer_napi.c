@@ -1,0 +1,193 @@
+/*
+ * Task 1.2's spike surface — the smallest thing that proves the whole chain is real:
+ * ArkTS -> NAPI -> a .so that links FFmpeg, mbedtls, libsmb2, sonic and zlib, and calls
+ * into each of them.
+ *
+ * Three functions:
+ *   avVersion()   -> av_version_info().  The task's first verification point.
+ *   depsReport()  -> touches mbedtls, zlib and sonic by name.  Without this the spec's
+ *                    "静态链入交付的 .so" claim is vacuous for those three: a static
+ *                    archive contributes only what is referenced, so an unreferenced one
+ *                    simply is not in the .so at all, and nothing would notice.
+ *   smbProbe()    -> the D3 bridge.  The task's second verification point.
+ *
+ * The device half of 1.2 is what reads these; the build half is what this file is.
+ */
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+
+#include <napi/native_api.h>
+#include <node_api.h>          /* struct napi_module, NAPI_MODULE, napi_module_register */
+#include <hilog/log.h>
+
+#include <libavutil/avutil.h>  /* av_version_info() lives here */
+#include <libavutil/mem.h>
+#include <mbedtls/version.h>   /* mbedtls_version_get_number() */
+#include <zlib.h>              /* zlibVersion(), from the sysroot — see D2 */
+#include <sonic.h>
+
+#include "avio_smbp.h"
+
+/* hilog/log.h defines both of these itself (as 0 and NULL), so they have to be dropped
+ * before they can be set — otherwise -Wmacro-redefined fires on every line. */
+#undef LOG_DOMAIN
+#undef LOG_TAG
+#define LOG_DOMAIN 0xC123      /* arbitrary app domain */
+#define LOG_TAG    "cyplayer"
+
+/* How many bytes smbProbe reads back.  Enough to show the read callback ran, small
+ * enough that a failure is obviously a failure. */
+#define PROBE_BYTES 16
+
+static char *arg_str(napi_env env, const napi_value *argv, size_t idx, char *buf, size_t len) {
+  napi_valuetype ty;
+  size_t got = 0;
+
+  napi_typeof(env, argv[idx], &ty);
+  if (ty != napi_string)
+    return NULL;
+  if (napi_get_value_string_utf8(env, argv[idx], buf, len, &got) != napi_ok)
+    return NULL;
+  return buf;
+}
+
+static void set_str(napi_env env, napi_value obj, const char *key, const char *val) {
+  napi_value v;
+  napi_create_string_utf8(env, val ? val : "", val ? strlen(val) : 0, &v);
+  napi_set_named_property(env, obj, key, v);
+}
+
+static napi_value avVersion(napi_env env, napi_callback_info info) {
+  const char *v = av_version_info();
+  napi_value out;
+
+  (void)info;   /* no arguments — the signature is fixed by napi_property_descriptor */
+
+  /* The point of the spike: if FFmpeg were not really linked, this would not answer. */
+  OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "av_version_info = %{public}s", v);
+  napi_create_string_utf8(env, v ? v : "", v ? strlen(v) : 0, &out);
+  return out;
+}
+
+static napi_value depsReport(napi_env env, napi_callback_info info) {
+  napi_value out;
+  char mv_buf[32], sonic_buf[32];
+  const char *ff = av_version_info();
+  const char *zl = zlibVersion();
+  unsigned int mv = mbedtls_version_get_number();
+  sonicStream s;
+
+  (void)info;   /* no arguments — the signature is fixed by napi_property_descriptor */
+
+  /* Each call below is a real reference, which is what pulls the archive member in.
+   * If any of these ever comes back empty, that library stopped linking — that is the
+   * regression this function exists to catch. */
+  napi_create_object(env, &out);
+
+  snprintf(mv_buf, sizeof mv_buf, "%u.%u.%u", (mv >> 24) & 0xff, (mv >> 16) & 0xff, (mv >> 8) & 0xff);
+
+  s = sonicCreateStream(48000, 1);
+  snprintf(sonic_buf, sizeof sonic_buf, "%s", s ? "create/destroy ok" : "create FAILED");
+  if (s)
+    sonicDestroyStream(s);
+
+  set_str(env, out, "ffmpeg", ff);
+  set_str(env, out, "mbedtls", mv_buf);
+  set_str(env, out, "zlib", zl);
+  set_str(env, out, "sonic", sonic_buf);
+
+  OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
+               "deps ffmpeg=%{public}s mbedtls=%{public}s zlib=%{public}s sonic=%{public}s",
+               ff, mv_buf, zl, sonic_buf);
+
+  return out;
+}
+
+static napi_value smbProbe(napi_env env, napi_callback_info info) {
+  /* server, share, path, user, password, domain */
+  #define NARG 6
+  napi_value argv[NARG];
+  size_t argc = NARG;
+  char sv[256], sh[256], pt[256], us[256], pw[256], dm[256];
+  struct smb_target t;
+  AVIOContext *avio;
+  char err[256];
+  unsigned char head[PROBE_BYTES];
+  char hex[PROBE_BYTES * 3];
+  int got, i;
+  napi_value out, v;
+
+  if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) != napi_ok || argc < 3) {
+    napi_throw_error(env, NULL, "smbProbe(server, share, path[, user, password, domain])");
+    return NULL;
+  }
+
+  memset(&t, 0, sizeof t);
+  t.server   = arg_str(env, argv, 0, sv, sizeof sv);
+  t.share    = arg_str(env, argv, 1, sh, sizeof sh);
+  t.path     = arg_str(env, argv, 2, pt, sizeof pt);
+  t.user     = argc > 3 ? arg_str(env, argv, 3, us, sizeof us) : NULL;
+  t.password = argc > 4 ? arg_str(env, argv, 4, pw, sizeof pw) : NULL;
+  t.domain   = argc > 5 ? arg_str(env, argv, 5, dm, sizeof dm) : NULL;
+  t.timeout_s = 10;
+
+  if (!t.server || !t.share || !t.path) {
+    napi_throw_error(env, NULL, "server, share and path are required");
+    return NULL;
+  }
+
+  avio = avio_smbp_open(&t, err, sizeof err);
+  if (!avio) {
+    OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, LOG_TAG, "smbp open failed: %{public}s", err);
+    napi_throw_error(env, NULL, err[0] ? err : "bridge open failed");
+    return NULL;
+  }
+
+  /* av_read_frame's way in: the buffer is refilled through our read callback.  A short
+   * read is fine and interesting — it is what a real stream does — but 0 or a negative
+   * here means the callback never produced anything, which is the thing being tested. */
+  got = (int)avio_read(avio, head, PROBE_BYTES);
+  OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "smbp first read = %{public}d bytes", got);
+
+  hex[0] = '\0';
+  for (i = 0; i < (got > 0 ? got : 0); i++) {
+    char b[4];
+    snprintf(b, sizeof b, "%02x", head[i]);
+    strncat(hex, b, sizeof hex - strlen(hex) - 1);
+    if (i + 1 < got) strncat(hex, " ", sizeof hex - strlen(hex) - 1);
+  }
+
+  napi_create_object(env, &out);
+  set_str(env, out, "head", hex);
+
+  /* Report the size through the bridge's own seek, called with AVSEEK_SIZE — the path
+   * D3 flagged as the one most likely to be wrong, so it gets exercised here rather
+   * than being read off the fstat we already had. */
+  {
+    long long sz = (long long)avio->seek(avio->opaque, 0, AVSEEK_SIZE);
+    OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "smbp size via AVSEEK_SIZE = %{public}lld", sz);
+    napi_create_int64(env, sz, &v);
+    napi_set_named_property(env, out, "size", v);
+  }
+
+  avio_smbp_close(avio);
+  return out;
+  #undef NARG
+}
+
+static napi_value Init(napi_env env, napi_value exports) {
+  napi_property_descriptor desc[] = {
+    { "avVersion",   NULL, avVersion,   NULL, NULL, NULL, napi_default, NULL },
+    { "depsReport",  NULL, depsReport,  NULL, NULL, NULL, napi_default, NULL },
+    { "smbProbe",    NULL, smbProbe,    NULL, NULL, NULL, napi_default, NULL },
+  };
+  napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
+  return exports;
+}
+
+/* node_api.h provides NAPI_MODULE itself (no napi_macros.h in this SDK — checked, there
+ * is none anywhere in it), and it expands to exactly the explicit constructor +
+ * napi_module_register the OHOS docs show.  The modname here must match the .so name
+ * that ArkTS imports: libcyplayer_native.so -> "cyplayer_native". */
+NAPI_MODULE(cyplayer_native, Init)
