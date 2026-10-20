@@ -2,11 +2,20 @@
 # Linux-host OHOS clang 15.0.4 — see paths.sh for why this and not the SDK's
 # Windows-host clang (short version: no WSL interop on the critical path).
 #
-# Paths are hardcoded rather than derived because CMake re-reads this file from
-# inside its own check-build, and $HOME does not survive every layer.
-
-set(TC  "/home/yellowei/cybuild/clang15/clang_linux-x86_64-57fd63-0530_sp3")
-set(SR  "/home/yellowei/cybuild/sysroot")
+# Paths come from the environment when it provides them (paths.sh exports TCROOT/SYSROOT),
+# falling back to what this box was verified with.  They cannot be derived from
+# CMAKE_CURRENT_SOURCE_DIR — CMake re-reads this file from inside its own check-build,
+# where $HOME does not survive every layer — so the environment is the seam.
+if(DEFINED ENV{TCROOT} AND NOT "$ENV{TCROOT}" STREQUAL "")
+  set(TC "$ENV{TCROOT}")
+else()
+  set(TC "/home/yellowei/cybuild/clang15/clang_linux-x86_64-57fd63-0530_sp3")
+endif()
+if(DEFINED ENV{SYSROOT} AND NOT "$ENV{SYSROOT}" STREQUAL "")
+  set(SR "$ENV{SYSROOT}")
+else()
+  set(SR "/home/yellowei/cybuild/sysroot")
+endif()
 
 # ABI comes from the environment (paths.sh exports TARGET).  The default is exactly
 # what this file was verified with, so an unset environment changes nothing.

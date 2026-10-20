@@ -50,6 +50,24 @@ node <DevEco>\tools\node\node.exe <DevEco>\tools\hvigor\bin\hvigorw.js \
 
 踩过的坑，别再踩：`hvigor-config.json5` 顶层只认 9 个键（`path`/`excludes`/`dependenciesOverride` 是旧格式，写了 schema 直接失败），`modelVersion` 用 `"6.0.0"`；`compatibleSdkVersion` 在 API 26+ 用纯 `"26.0.0"`，API 10–25 才用 `"5.0.0(12)"` 那种带括号的；模块 `version` 用 `0.1.0` 会触发 SemVer 警告（`1.0.0` 不触发）；`ohpm install` 要先跑一次，否则 HAR 依赖解析不到。
 
+**主机可移植性（2026-10-20 改）**：链上写死的机器路径已全部改为**从脚本自身位置推导**（`REPO`）或**环境变量可覆盖**（`TCROOT`/`SYSROOT`/`PKGCONFIG`，缺省即本机现值——所以这台机器上行为分毫未变：改后单跑 `sonic.sh` 重建，产物与入库的字节一致）。推导处加了断言，`$BUILD/paths.sh` 不存在就退出，因为爬错一层看起来完全像个合理路径（我第一版写成 `../../..`，静默给出 `/mnt/e/GitHub`，而脚本末尾的 `mkdir -p` 会照样把目录建出来）。
+
+换到 macOS 时各部分的账：
+
+| | 情况 |
+|---|---|
+| 入库的 28 个归档 | **不用重建**——它们是目标码，mac 只负责链进 `.so` |
+| ArkTS / HAR / demo / CMakeLists | 原样可用，工具链由 hvigor 注入 |
+| `-fuse-ld=lld`、`-fvisibility=hidden`、whole-archive 边界、生成的 `zlib.pc` | 目标侧结论，全部平移（mac 主机链接器是 ld64，更离不开 lld） |
+| 独立下载的 clang | **没有 macOS 版**——华为 clang 仓库清一色只有 `linux/`（跨三个版本查过）。mac 上用 SDK 自带的 clang |
+| 上面"选 Linux-host clang"那条理由 | **在 mac 上不存在**——它是为了躲 WSL interop / binfmt_misc，纯 Windows 问题 |
+| 自编 pkgconf-lite | mac 用系统 pkgconf 即可；但 `PKG_CONFIG_SYSTEM_*` 那两个 env 要留——剪掉 system 目录里的 `-I` 是 pkgconf 核心行为，不是 lite 版特有 |
+| sysroot 拷到 native fs | WSL 特有（54× 那条）；mac 上仓库本来就在 native fs |
+| `jbr\bin` 排 PATH 首位 | Windows 独有（起因是 Oracle 那个查注册表的 `javapath` 桩）；mac 上没这东西 |
+| 模拟器 abi | **跟 CPU 走**：Intel → x86_64（FFmpeg 汇编是关的，configure 原话 "a crippled build"）；Apple silicon → arm64（完整 NEON，验的是真代码路径） |
+
+**在 mac 上尚未验证的两件事**：mac 版 SDK 自带 clang 的版本（上面"同版本号所以行为可预测"那句依赖这个前提）；API 26 镜像在 macOS 上到底有没有。
+
 ### D3: Samba 换件——libsmb2 + 自研 AVIO 桥（机制已纠正）
 
 **原写的"FFmpeg 原生 `smbp://` 协议对接"是错的，在任何 FFmpeg 版本上都不成立**（2026-10 一手核实：7.1.5 全树搜 `smb2` **0 命中**；master 的 `libavformat/libsmb2.c` **404**；patchwork 搜 libsmb2 **0 patches**）。FFmpeg 唯一的 Samba 路径是 `libsmbclient`，而 configure 给它挂的是 `libsmbclient_protocol_deps="libsmbclient gplv3"` —— 按 configure 里 `die_license_disabled gpl` 与 `die_license_disabled version3` 两道闸，用它就必须 `--enable-gpl --enable-version3`，**D12 的 LGPL 配置当场作废**。

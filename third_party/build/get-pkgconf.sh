@@ -3,7 +3,7 @@
 # then show what its bootstrap makefile actually wants.
 set -euo pipefail
 
-ROOT="/mnt/e/GitHub/CYPlayer-HOS/third_party"
+ROOT="${ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/.." && pwd)}"   # <repo>/third_party
 SRC="$ROOT/src"
 VER="2.3.0"
 D="$SRC/pkgconf-$VER"

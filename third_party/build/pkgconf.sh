@@ -5,7 +5,7 @@
 # pkgconfig dir in as the default search path, so PKG_CONFIG_PATH need not be set.
 set -euo pipefail
 
-ROOT="/mnt/e/GitHub/CYPlayer-HOS/third_party"
+ROOT="${ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/.." && pwd)}"   # <repo>/third_party
 D="$ROOT/src/pkgconf-2.3.0"
 OUT="$ROOT/tools/bin"
 PRE="$ROOT/prebuilt/arm64-v8a"

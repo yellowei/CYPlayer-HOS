@@ -20,12 +20,23 @@
 #   NB: that repo's `latest/` is NOT latest (it points at clang 10, a 2021 build),
 #   and `llvm-*.tar.gz` there is stock LLVM with no clang and no lld.
 
-NATIVE="$HOME/cybuild"
+NATIVE="${NATIVE:-$HOME/cybuild}"
 SRC="$NATIVE/src"
 BLD="$NATIVE/build"
 
-REPO="/mnt/e/GitHub/CYPlayer-HOS"
+# Derived from this script's own location, not hardcoded — the old
+# `/mnt/e/GitHub/CYPlayer-HOS` literal pinned the whole chain to one box.  This file sits
+# at <repo>/third_party/build/paths.sh, so the climb is TWO levels, not three.  Defaults
+# are unchanged so this box keeps doing exactly what it did.
+REPO="${REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 BUILD="$REPO/third_party/build"
+# Fail loud, before anything is created: a wrong climb looks exactly like a plausible path
+# (it did — one extra `..` silently yielded /mnt/e/GitHub and the mkdir below would have
+# populated it), so assert the derivation instead of trusting it.
+if [ ! -f "$BUILD/paths.sh" ]; then
+  printf 'FATAL: derived REPO=%s does not contain third_party/build/paths.sh — sourced from the wrong cwd, or the climb is wrong\n' "$REPO" >&2
+  exit 1
+fi
 
 # ABI selects everything downstream — output dir, clang --target, and whether asm is
 # even available.  arm64-v8a assembles with the compiler itself (no nasm needed);
@@ -48,7 +59,11 @@ OUT="$REPO/third_party/prebuilt/$ABI"
 
 # Host tools we built ourselves (they RUN in WSL; they emit aarch64 output).
 TOOLS="$REPO/third_party/tools"
-PKGCONFIG="$TOOLS/bin/pkg-config"        # pkgconf 2.3.0, built from Makefile.lite
+PKGCONFIG="${PKGCONFIG:-$TOOLS/bin/pkg-config}"   # pkgconf 2.3.0, built from Makefile.lite
+# On macOS this whole self-build is unnecessary — Homebrew ships a normal pkgconf, and the
+# Makefile.lite macro bug below is a "build our own pkgconf-lite on Linux" problem.  Set
+# PKGCONFIG=pkg-config there.  The two PKG_CONFIG_SYSTEM_* filters below are NOT
+# Linux-specific though — pruning system dirs is core pkgconf behaviour.
 
 # ALWAYS derive TARGET from ABI — do not use ${TARGET:-...} here.  build-all.sh
 # re-sources this file once per ABI, and a `:-` default would keep the FIRST abi's
@@ -60,8 +75,13 @@ TARGET="${TARGET_OVERRIDE:-$TARGET_DEFAULT}"
 # survive.
 export ABI TARGET
 
-TCROOT="$NATIVE/clang15/clang_linux-x86_64-57fd63-0530_sp3"
-SYSROOT="$NATIVE/sysroot"          # native-fs copy of the SDK sysroot (60 MB, cp -a)
+# Env-overridable, defaults unchanged.  On macOS there is no downloadable toolchain here:
+# Huawei's clang repo is linux/-only (checked across three versions, 2026-10-20), so
+# TCROOT points at the SDK's own bundled llvm — and the $TCROOT/bin/clang pattern below
+# still holds.  The sysroot copy is a WSL thing too (the 54x note above); on macOS the repo
+# is already on the native fs, so point SYSROOT straight at the SDK's.
+TCROOT="${TCROOT:-$NATIVE/clang15/clang_linux-x86_64-57fd63-0530_sp3}"
+SYSROOT="${SYSROOT:-$NATIVE/sysroot}"          # native-fs copy of the SDK sysroot (60 MB, cp -a)
 
 # pkgconf prunes -I/-L for any dir it considers a SYSTEM dir (its own
 # --keep-system-cflags), and pkgconf-lite has no runtime way to keep them.  Our
@@ -84,6 +104,11 @@ RANLIB="$TCROOT/bin/llvm-ranlib"
 NM="$TCROOT/bin/llvm-nm"
 STRIP="$TCROOT/bin/llvm-strip"
 READELF="$TCROOT/bin/llvm-readelf"
+
+# Exported so ohos-toolchain.cmake can pick the toolchain and sysroot out of the
+# environment instead of a literal — it re-reads that file from inside its own
+# check-build, where shell variables do not survive.  (ABI/TARGET are exported above.)
+export NATIVE SRC BLD REPO BUILD TOOLS PKGCONFIG TCROOT SYSROOT
 
 # REQUIRED. Without it clang falls back to /usr/bin/ld, which only knows x86_64
 # emulations and dies with "unrecognised emulation mode: aarch64linux".
