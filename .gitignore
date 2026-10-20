@@ -1,5 +1,9 @@
 /node_modules
 /oh_modules
+# Root-anchored above does not cover module-level oh_modules (entry/oh_modules/cyplayer is
+# created by `ohpm install`), and that is generated state, not source.
+**/oh_modules
+.claude/settings.local.json
 /local.properties
 /.idea
 **/build
