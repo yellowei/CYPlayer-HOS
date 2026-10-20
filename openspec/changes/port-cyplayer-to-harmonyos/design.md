@@ -1,0 +1,136 @@
+# Design
+
+## Context
+
+Greenfield 仓库，源项目 `E:\GitHub\CYPlayer`（iOS/ObjC，约 32,000 行）只读参照。动机见 proposal.md - Why。约束：最低兼容 **API 26（HarmonyOS 26.0.0）**，即本机唯一已装 SDK 基线；原定的 API 20 下限已下调，API 20–25 区间不在范围内（已接受取舍）。**交叉编译就在本机 Windows 上做**——本机已装的 OHOS NDK 是 Windows-host 工具链（`llvm\bin\clang.exe`），DevEco Studio 26.0 与 SDK 均在本机；不再假设需要 Linux/WSL/macOS 构建机。
+
+## Goals / Non-Goals
+
+**Goals:**
+- 行为契约与 9 个能力的 specs 一致（逐条可验证）。
+- 每帧热路径（解码→渲染）全程 native，不逐帧跨 NAPI。
+- 列表场景（主打）在 XComponent 回收语义下可靠工作。
+- 构建脚本化可复现。
+
+**Non-Goals:**
+- 不复刻 Metal 渲染路径（源项目已注释）、不复刻 OpenAL 音频路径（合并为单路径）。
+- 不携带 x264/编码器（纯解码，避免 GPL 传染）。
+- 不追求与 ObjC 版逐 API 字面兼容（源项目拼写错误如 `generatePreviewImages` 不继承，新 API 用干净命名）。
+- 不做 SMB1 兼容承诺（libsmb2 为 SMB2/3）。
+
+## Decisions
+
+### D1: 模块分层——ArkTS 壳 + native 内核 + NAPI 桥
+```
+ArkTS:  PlayerCore(状态机/设置/回调) ── UI层(ArkUI) ── List集成
+            │ 控制指令/事件回调 (NAPI, 低频)
+Native: .so = FFmpeg + libsmb2 + sonic + EGL/GLES渲染 + OH_AudioRenderer + OH_AVCodec
+```
+每帧数据（AVFrame→纹理、PCM→AudioRenderer）只在 native 内流动；跨桥的只有控制、状态、事件。备选：全 ArkTS 实现（系统 API 拼管线）——放弃，倍速不变调与动态帧率需要帧级控制，正是自研内核的存在理由。
+
+### D2: FFmpeg 以"鸿蒙能用"为准，自写交叉编译为主路径
+以能实现为主，不是以"离 3.4.2 最近"为准：**主路径是自写交叉编译脚本，在 WSL 里用 Linux-host 的 OHOS clang 15.0.4 编 arm64-v8a 与模拟器 abi**；社区已移植到 OHOS 的 FFmpeg 构建降为备选（本机搜索工具当前不可用，无法可靠评估候选仓）。3.4.2（2017）无人在 OHOS 上验证过，不采用。~~D3 的 smbp 协议要求 FFmpeg ≥ 4.1~~ —— 该约束随 D3 机制改为自研桥而**消失**（它原本是为"FFmpeg 原生 smbp"设的）；版本选择不再被协议绑定，7.1.5 仍按 Open Questions 的结论执行。
+
+**交叉编译工具链（2026-10 实测锁定）**：`clang_linux-x86_64-57fd63-0530_sp3`（华为仓库 `compiler/clang/15.0.4-57fd63_sp3/linux/`，488.4 MiB，sha256 已校验），与 DevEco 随包的 Windows-host clang **同版本号**，故行为可预期。选它而非后者的理由是**整条链不经过 Windows 进程**——无 interop 依赖，也就没有"宿主内存吃紧时 binfmt_misc 注册被夺走"这一类故障（见记忆 [[wsl-interop-dies-under-host-memory-pressure]]）。
+
+已实测：编译、链接 `.so`、链接 exe、静态库互链全部通过，产物是真 OHOS ELF（musl 解释器 + `.note.ohos.ident` + 正常入口点）；工具链**自给自足**，不需要 CRT shim。两条硬约束：`-fuse-ld=lld` 必需（否则掉回 `/usr/bin/ld`）；sysroot 已拷入 native fs（60 MB，多文件场景比 `/mnt/c` 快约 54×）。FFmpeg configure 会探的 19 项（atomic / sync / pthread / dlopen / visibility / C11 static_assert / NEON / mmap / epoll / eventfd / getauxval / socket / getaddrinfo / setjmp 等）**全部编译+链接通过**。
+
+sysroot 库清单实测：`libc` `libz` **有**（含 `zlib.h`/`zconf.h`/`iconv.h`），`libbz2` `liblzma` **无**。二者在 FFmpeg 里都是默认关闭的 `--enable-` 可选项，spec 未承诺，对视频播放常见路径无影响 → **不为此加组件**，保持关闭。`libm`/`libdl`/`libpthread` 由 musl 折进 libc，`-lm`/`-ldl`/`-pthread` 实测可解析。
+
+**已验证的本机构建配方**（1.3 骨架跑通，`assembleHap` 与 `assembleHar` 均 BUILD SUCCESSFUL）：
+
+```
+DEVECO_SDK_HOME = C:\Program Files\Huawei\DevEco Studio\sdk
+JAVA_HOME       = C:\Program Files\Huawei\DevEco Studio\jbr   # 不设则打包步骤查注册表找 JRE 直接挂
+node <DevEco>\tools\node\node.exe <DevEco>\tools\hvigor\bin\hvigorw.js \
+     --mode module -p product=default assembleHap --no-daemon
+```
+
+踩过的坑，别再踩：`hvigor-config.json5` 顶层只认 9 个键（`path`/`excludes`/`dependenciesOverride` 是旧格式，写了 schema 直接失败），`modelVersion` 用 `"6.0.0"`；`compatibleSdkVersion` 在 API 26+ 用纯 `"26.0.0"`，API 10–25 才用 `"5.0.0(12)"` 那种带括号的；模块 `version` 用 `0.1.0` 会触发 SemVer 警告（`1.0.0` 不触发）；`ohpm install` 要先跑一次，否则 HAR 依赖解析不到。
+
+### D3: Samba 换件——libsmb2 + 自研 AVIO 桥（机制已纠正）
+
+**原写的"FFmpeg 原生 `smbp://` 协议对接"是错的，在任何 FFmpeg 版本上都不成立**（2026-10 一手核实：7.1.5 全树搜 `smb2` **0 命中**；master 的 `libavformat/libsmb2.c` **404**；patchwork 搜 libsmb2 **0 patches**）。FFmpeg 唯一的 Samba 路径是 `libsmbclient`，而 configure 给它挂的是 `libsmbclient_protocol_deps="libsmbclient gplv3"` —— 按 configure 里 `die_license_disabled gpl` 与 `die_license_disabled version3` 两道闸，用它就必须 `--enable-gpl --enable-version3`，**D12 的 LGPL 配置当场作废**。
+
+机制改为：**libsmb2 + 我们自己实现的 AVIO 桥**。`avio_alloc_context` 挂 read / seek / size 三个回调，架在 `smb2_pread` / `smb2_lseek` / `smb2_stat` 上——这正是 FFmpeg 自己协议插件的底层机制，不是野路子。spec 原文（"FFmpeg 内核 SHALL 支持**经 libsmb2 实现的** SMB2/3 协议片源，前缀 SHALL 为 `smbp://`"）承诺的是**能力**，从没说这协议由 FFmpeg 原生提供，所以 **spec 不动**。
+
+选 libsmb2 的账（实测，不靠记忆）：**核心零外部依赖**——crypto 自带（aes / aes128ccm / hmac-md5 / md4c / md5 / sha1 / sha224-256 / sha384-512 / usha），krb5·gssapi·libquic·rdma 虽默认 ON 但找不到就自己关掉（CMake 里有 `building without Kerberos` 的显式降级）；**CMakeLists.txt 现成**（本机 autotools 三件套全缺，autotools 那条路还得先补工具）；**装 `libsmb2.pc`**；桥要用的 API（`smb2_init_context` / `smb2_connect_share` / `smb2_open` / `smb2_read` / `smb2_pread` / `smb2_lseek` / `smb2_close` / `smb2_destroy_context`，**外加凭据 setter `smb2_set_user` / `smb2_set_password` / `smb2_set_domain` / `smb2_set_authentication` 与 `smb2_set_timeout` / `smb2_stat` / `smb2_fstat`——原列表把凭据那组漏了，没有它连不上**）**全在**，2026-10-20 两个 ABI 各 16/16 实测。许可证见 D12（lib+include LGPL-2.1+，BSD-2 只有 examples/ 且不入库；**D3 原文写的 MIT 也是错的，已随 D12 纠正**——顺带修：原写的"libdcerpc/ 是 BSD-2"不成立，6.2 树里没有该目录）。代价：约 200–400 行桥归我们维护，seek 语义要做对。协议前缀 breaking（specs 已定），SMB1 老服务器不承诺。
+
+**Plan B（桥走不通时）：回到 libsmbclient。** 它是唯一能让 FFmpeg 自己提供协议的路，且与源项目完全一致（连 SMB1 都覆盖）。两条代价要一起认：① 交叉编译 Samba 全家桶（WAF + talloc + tdb + tevent + python 构建工具链）；② **强制 `--enable-gpl --enable-version3`，D12 的 LGPL 配置随之改写**。触发条件：桥的 seek/语义在真机上不成立，或 SMB1 保真度变成硬要求。
+
+### D4: 渲染——XComponent(surface) + EGL/GLESv2，RGB 回退 PixelMap
+XComponent 提供 native 表面，NDK 有 EGL/GLESv2 头文件，YUV 以纹理直上（对应源项目 CYPlayerGLView 主路径）；回退路径用 ArkUI Image + PixelMap（对应源项目 RGB fallback）。备选：ArkUI Canvas 逐帧绘制（热路径太慢）、Vulkan（杀鸡用牛刀）。渲染生命周期契约见 render-pipeline specs——这是源项目"addSubview 后必须立刻给 frame"陷阱在鸿蒙的制度化。
+
+### D5: 音频单路径——OH_AudioRenderer + Sonic 原位插入
+Sonic 是纯 C 零移植成本，插在解码与 AudioRenderer 之间（与源项目拓扑一致）。备选：OpenSL ES（OHOS 上属遗留层）、纯 ArkTS AudioRenderer 消费 PCM（可行但倍速场景需要 native 侧直喂，少一次跨桥拷贝）。
+
+### D6: 硬解——OH_AVCodec（h264+h265），失败自动回软解
+对应源项目 VideoToolbox 路径（仅 h264），鸿蒙上取超集。
+
+### D7: 并发模型——native 侧 pthread mutex + 任务队列，桥接层收锁
+源项目 `CYGCDManager` 把全局锁暴露给调用方（README 要求手动 `dispatch_semaphore_wait` 包住 `ffmpeg_main()`）——跨模块约定易被绕过。鸿蒙版把互斥收进库内部，命令行入口对外无锁可用（specs/protocol-support 已定为契约）。NAPI 回调经 threadsafe function 投递。
+
+### D8: 设置——每实例 + 全局默认（清算单例）
+源项目单例被两内核共用、多实例互相覆盖是其文档自认的坑；新库无兼容包袱，per-instance settings + global defaults。
+
+### D9: 状态机放 ArkTS 侧，native 只报事件；状态机配 ohosTest
+源项目 4700 行解码器 + 状态机零测试兜底（模板测试）。ArkTS 侧状态机是纯逻辑、测试便宜（ohosTest），是唯一便宜的保险；native 侧加解封装/解码 golden-file 冒烟测试。
+
+### D10: 列表集成——播放器实例与视图解耦，bind/unbind 表面
+ArkUI List/LazyForEach 回收即表面销毁。设计：播放器实例生命周期独立于 XComponent；提供 bind(surface)/unbind()，表面重建后 re-bind 恢复（契约见 specs/list-playback、render-pipeline）。这是主打场景的架构级设计点，不是实现细节。
+
+### D11: 响应式 UI——ArkUI 断点体系 + 全屏走 window 方向 API
+手机/平板/折叠屏/2in1 用断点重排（非逐行翻译 Masonry 布局）；全屏切换用窗口方向 API（对应源项目 AppDelegate 契约——鸿蒙上库内自管，不要求宿主实现回调）。
+
+### D12: 许可证——本库自身 MIT，第三方照实列
+清算源仓库 podspec MIT vs 8 个 LGPL 文件头的不一致：**本库自身代码统一 MIT**。第三方组件按实测列，不靠 GitHub 的 spdx 字段（2026-10 逐个读 LICENSE/COPYING 文件核过）：
+
+| 组件 | 许可证 | 备注 |
+|---|---|---|
+| FFmpeg | **LGPL-3.0-or-later** | **不是 2.1**（2026-10-20 一手核实）：mbedtls 在 configure 的 `EXTERNAL_LIBRARY_VERSION3_LIST` 里，4508 行 `map "die_license_disabled version3" …` 使 `--enable-version3` 成为强制，4513 行 `enabled version3 && { enabled gpl && enable gplv3 || enable lgplv3; }` 随之把它顶到 lgplv3。不启用 GPL-only 组件（x264 不进包），纯解码不触发 GPL |
+| libsmb2 | **LGPL-2.1-or-later** | lib + include 部分（COPYING 明写，也正是我们入库的那部分）。BSD-2 只有 **examples/**，且 `ENABLE_EXAMPLES=Off` 不入库。原写"DCE/RPC 那部分是 BSD-2"**不成立**：6.2 树里没有 `libdcerpc/` 目录（顶层只有 examples/include/lib/tests/utils/cmake/packaging），CMake 那个 `ENABLE_LIBDCERPC` 开关指向的源码在此 tag 不存在。**设计原写 MIT，已纠正** |
+| sonic | **Apache-2.0** | 仓库是 `waywardgeek/sonic`（`ariastra/sonic` 已 404）。**设计原写 MIT，已纠正** |
+| mbedtls | **Apache-2.0**（双许可取 Apache 侧，另一侧是 GPL-2.0+） | TLS 提供方，见 D14 |
+
+"统一 MIT"消不掉义务：静态链进交付 `.so` 的 LGPL 组件现在是**两个，而且不同族**——FFmpeg 是 **LGPL-3.0+**（因 mbedtls，见上表），libsmb2 是 **LGPL-2.1+**。两者对静态链接都要求提供目标文件或源码（各自 §6），但 **LGPL-3 的 §6 多一条"安装信息"**：若产品构成"用户产品"且用户要改库并重编，须给出足以重新链接安装的信息；LGPL-2.1 无此要求。对启动链锁死的设备上的应用，这条要不要兑现要在发布前定，不能当脚注。Apache-2.0 组件（mbedtls 取 Apache 侧、sonic）要保留许可证文本与 NOTICE。
+
+**x264 不进包这条，2026-10-20 重新核过，结论不变**：播放 x264 编码的文件走 FFmpeg **原生** H.264 解码器——`h264_decoder_select` 列的全是 libavcodec 内部组件，且**没有** `h264_decoder_deps`，零外部库。`--enable-libx264` 加的是**编码器**（`libx264_encoder_deps="libx264"`），而本项目不编码：源项目唯一的 x264 引用是 `CYTest.m` 里两行注释掉的死代码。启用它会强制 `--enable-gpl`，把整个交付 `.so` 变成 GPL 组合作品——为一个用不上的编码器付这个价，不值。
+
+### D13: 双内核主从分明——不承诺互换
+方案 2。源项目的两内核在事实上并不对等：列表播放机制只长在 AVPlayer 那一边（`CYFFmpegPlayer` 显式把 controlView 的 carrier 置空），字幕与硬解只长在 FFmpeg 那一边。"业务代码可无差别切换内核"是源项目从未兑现过的承诺，本变更不继承它。
+
+鸿蒙这一边的系统能力还改变了账目：系统 AVPlayer **原生即做倍速不变调**（源项目自研内核三条存在理由之一，在鸿蒙上白送），且**不支持 RTSP/SMB**。于是：
+- 内核 B（FFmpeg）= 主内核，承载全功能与主打场景。
+- 内核 A（系统）= 受限子集，只接系统框架可达的片源；能力差异写进集成文档，不藏在适配层后面。
+- 两内核共用的是**表面生命周期契约**（D10 的 bind/unbind），不是渲染管线——内核 A 不经 EGL/GLES，由系统媒体框架直接向同一块表面渲染。
+
+代价：内核 A 的倍速不变调是系统给的，不受本库控制（区间、算法、延迟都跟系统版本走）。若某个鸿蒙版本在这项上回退，内核 A 的行为跟着变，内核 B 不受影响——这条要写进集成文档。
+
+### D14: TLS 提供方——mbedtls（补 1.1 组件清单的漏）
+OHOS sysroot 里**没有 OpenSSL**，只有鸿蒙自己的 `libohcrypto` / `libnet_ssl` / HUKS；而 FFmpeg 的 TLS 后端是 openssl / gnutls / mbedtls / schannel / securetransport，**没有一个接得上鸿蒙原生 crypto**。HTTPS 在 `protocol-support` 里有独立 scenario（TLS 建连、证书异常报可区分错误），所以必须自带一个 TLS 库——任务 1.1 的组件清单（FFmpeg + libsmb2 + sonic）漏了它。
+
+选 **mbedtls**：纯 C、CMake 构建（本机 cmake 3.28 现成）、不碰 autotools 不碰 python、许可证干净（双许可取 Apache-2.0 侧）。备选 OpenSSL 功能最全但交叉编译重（perl + 汇编）；GnuTLS 要拖 libgpg-error / libgcrypt / nettle 整条链，放弃。
+
+## Risks / Trade-offs
+
+- [XComponent 回收与渲染生命周期是主打场景的最大不确定点] → D10 的 bind/unbind 契约先做 spike 验证（滚动 100 次无泄漏），再铺 UI。
+- [FFmpeg/libsmb2 在 OHOS NDK 交叉编译无官方支持，可能踩坑] → 里程碑 M1 先 spike：最小 .so 在真机/模拟器跑通 `av_version_info()` 与 smbp 拉流，失败则早换方案（备选：FFmpeg 7.x 社区 OHOS 移植仓）。
+- [4700 行解码器移植量大，无测试基线] → D9 测试先行到状态机与 golden-file 冒烟；移植按"解封装→解码→同步→渲染喂帧"分四段各自可验证。
+- [NAPI 热路径拷贝性能] → D1 已约束每帧数据不过桥；若 ArkTS 侧事件风暴（每帧回调）出现，降级为节流事件。
+- [libsmb2 不覆盖 SMB1 老服务器（源项目 libsmbclient 覆盖）] → 文档明示 SMB2/3 only；属已接受的行为收窄。
+- [自研 AVIO 桥（D3 主路径）的 seek/语义在真机上不成立] → **Plan B：回到 libsmbclient**（账算在 D3）。触发时两条代价一起认：Samba 全家桶交叉编译，以及强制 `--enable-gpl --enable-version3` 改写 D12 的 LGPL 配置。触发之前不动 D12。
+- [~~Windows 本机无法交叉编译验证~~ → 已绕开：改用 WSL 里的 **Linux-host** OHOS clang 15.0.4，整条链不经过 Windows 进程，无 interop 依赖（配方见 D2）] → 原担心的"Git Bash 跑 Windows-host clang 属非主流组合"随之消失——`configure` 现在跑在真 bash + Linux-host 编译器上，这正是主流组合。残余风险回到版本组合本身：clang 15.0.4 配 FFmpeg 7.1.5 仍是最没人走过的组合 → 先只编 arm64-v8a 一个 abi 验通再扩第二个。
+
+## Migration Plan
+
+Greenfield，无迁移与回滚负担。里程碑：
+- **M1 构建链 spike**：FFmpeg + libsmb2 + sonic + mbedtls 交叉编译 → 最小 .so 上机跑通（含 smbp 冒烟）。
+- **M2 内核 B 最小播放**：解封装→解码→EGL 上屏→AudioRenderer 出声，状态机 + ohosTest。
+- **M3 UI 层**：控制面板/手势/面板/响应式断点。
+- **M4 列表场景**：bind/unbind 生命周期 + 回收压测。
+- **M5 内核 A + 打包**：系统内核封装、HAR/ohpm、demo 完善、基线版本（API 26）验证。
+
+## Open Questions
+
+- ~~FFmpeg 具体版本~~ **已定：7.1.5**（2026-10）。当前最新是 9.0.2，但配本机 clang 15.0.4 属最没人走过的组合；7.1.5 是被移植最多的分支之一，configure 踩过的坑多。保守备选 6.1.6——若 7.1.5 在 clang 15 上 configure 出问题就退到它。
+- ohpm 包名与 HAR 命名（`@cy/harmonyos-player`?）：发布前定即可。

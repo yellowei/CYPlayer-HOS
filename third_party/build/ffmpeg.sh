@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+# FFmpeg 7.1.5 — the last component of task 1.1, and the only one on this box that
+# nobody has ever built for OHOS with this clang.
+#
+# License posture is DECIDED (design.md D12, re-verified 2026-10-20 from primary
+# source): NO --enable-gpl.  x264 stays out — it is an ENCODER (libx264_encoder_deps),
+# this project does not encode, and playing an x264-encoded file uses FFmpeg's NATIVE
+# H.264 decoder (h264_decoder_select lists only internal components, no _deps).
+# --enable-version3 is NOT optional though: mbedtls sits in
+# EXTERNAL_LIBRARY_VERSION3_LIST, so configure forces it and FFmpeg lands on LGPL-3.
+#
+# Out-of-tree build, source passed as an argument (untrusted-data rule: the extracted
+# archive keeps its own directory; this script lives in the repo).
+set -uo pipefail
+. "$(dirname "$0")/paths.sh"
+
+VER="7.1.5"
+S="$SRC/ffmpeg-$VER"
+B="$BLD/ffmpeg-$VER-$ABI"
+JOBS=4                                   # host has ~8 GB commit headroom; do not get greedy
+
+# --configure-only is OURS, not configure's.  Consume it here so it never reaches
+# the configure command line (it would be an unknown option and kill the run).
+CONFIGURE_ONLY=0
+EXTRA=()
+for a in "$@"; do
+  if [ "$a" = "--configure-only" ]; then CONFIGURE_ONLY=1; else EXTRA+=("$a"); fi
+done
+
+[ -d "$S" ] || { echo "FATAL: no source at $S"; exit 1; }
+mkdir -p "$B"
+
+echo "=== preflight: things configure will silently degrade on ==="
+printf "  host cc (for host tools): %s\n" "${HOSTCC:-$(command -v gcc || echo MISSING)}"
+printf "  make                    : %s\n" "$(command -v make || echo MISSING)"
+printf "  pkg-config              : $PKGCONFIG"
+printf "  -> %s\n" "$("$PKGCONFIG" --version 2>&1 | head -1)"
+printf "  zlib.pc in sysroot      : %s\n" "$(find "$SYSROOT" -name zlib.pc 2>/dev/null | head -1 || true)"
+printf "  PKG_CONFIG_PATH         : $PKG_CONFIG_PATH"
+printf "  system include filter   : $PKG_CONFIG_SYSTEM_INCLUDE_PATH\n"
+
+# The sysroot SHIPS zlib (1.3.1, real aarch64 .so, SONAME libz.so, symbols present)
+# but ships no pkgconfig dir at all, so FFmpeg's pkg-config probe would silently drop
+# it — and that costs Matroska zlib header compression, which is a default in
+# mkvmerge.  Generate the .pc rather than hand-placing one: task 1.1's bar is a
+# one-command build in a clean environment.
+ZV=$(sed -n 's/^#define ZLIB_VERSION "\([^"]*\)".*/\1/p' "$SYSROOT/usr/include/zlib.h" 2>/dev/null | head -1)
+ZLIB_ABI_DIR="$SYSROOT/usr/lib/$TARGET"
+if [ -n "$ZV" ] && [ -e "$ZLIB_ABI_DIR/libz.so" ]; then
+  echo "  -> generating zlib.pc for zlib $ZV at $ZLIB_ABI_DIR"
+  cat > "$OUT/lib/pkgconfig/zlib.pc" <<EOF
+prefix=$SYSROOT/usr
+exec_prefix=\${prefix}
+libdir=\${exec_prefix}/lib/$TARGET
+includedir=\${prefix}/include
+
+Name: zlib
+Description: zlib compression library (OHOS sysroot)
+Version: $ZV
+Requires:
+Libs: -L\${libdir} -lz
+Cflags: -I\${includedir}
+EOF
+else
+  echo "  -> no zlib to write a .pc for ($ZV / $ZLIB_ABI_DIR) — zlib stays off"
+fi
+echo
+
+echo "=== configure ==="
+( cd "$B" && "$S/configure" \
+    --enable-cross-compile \
+    --target-os=linux \
+    --arch="$ABI_ARCH" \
+    --cpu=generic \
+    --cross-prefix= \
+    --cc="$CC --target=$TARGET" \
+    --cxx="$CXX --target=$TARGET" \
+    --ar="$AR" --ranlib="$RANLIB" --nm="$NM" --strip="$STRIP" \
+    --pkg-config="$PKGCONFIG" \
+    --sysroot="$SYSROOT" \
+    --prefix="$OUT" \
+    --disable-vulkan \
+    --enable-static --disable-shared \
+    --enable-pic \
+    --pkg-config-flags=--static \
+    --enable-version3 \
+    --enable-mbedtls \
+    ${ABI_ASM} \
+    --enable-zlib \
+    --enable-optimizations --disable-debug \
+    --disable-doc --disable-programs \
+    --extra-ldflags="-fuse-ld=lld" \
+    --optflags="-O2 -D_FORTIFY_SOURCE=2" \
+    ${EXTRA[@]+"${EXTRA[@]}"} > "$B/configure.log" 2>&1 )
+RC=$?
+tail -45 "$B/configure.log" | sed 's/^/  /'
+echo "  configure exit=$RC"
+[ "$RC" = "0" ] || exit "$RC"
+echo
+
+echo "=== what it DECIDED — the lines that matter ==="
+CFG="$B/config.log"
+echo "  license:"
+grep -iE "^  License:|external libraries" "$B/config.h" >/dev/null 2>&1
+grep -nE "CONFIG_GPL|CONFIG_VERSION3|CONFIG_LGPL" "$B/config.h" 2>/dev/null | sed 's/^/    /'
+echo "  the components we care about (1 = built in):"
+for c in mbedtls zlib bz2 lzma iconv asm aarch64_asm neon h264_decoder hevc_decoder aac_decoder mp3_decoder ass_decoder webvtt_decoder mov_demuxer matroska_demuxer hls_demuxer mpegts_demuxer rtmp_protocol https_protocol tls_protocol; do
+  printf "    %-22s %s\n" "$c" "$(grep -E "^#define CONFIG_$(echo "$c"|tr a-z A-Z)_?(DECODER|ENCODER|DEMUXER|PROTOCOL|PROTOCOL_DEPS)*" "$B/config.h" 2>/dev/null | head -1 | awk '{print $3}')"
+done
+echo "  external libs pkgconf found:"
+grep -iE "External libraries:" -A 12 "$B/config.log" 2>/dev/null | head -14 | sed 's/^/    /'
+echo
+
+if [ "$CONFIGURE_ONLY" = "1" ]; then
+  echo "  (--configure-only: stopping here)"
+  exit 0
+fi
+
+# Full output goes to a file and we tail the FILE — piping make straight into tail
+# is what made the last run report "exit 0" while it had actually died in libavcodec.
+echo "=== build (-j$JOBS) ==="
+make -C "$B" -j"$JOBS" > "$B/build.log" 2>&1
+MK=$?
+tail -20 "$B/build.log" | sed 's/^/  /'
+echo "  build exit=$MK"
+[ "$MK" = "0" ] || { echo "FATAL: build failed — full log at $B/build.log"; exit "$MK"; }
+echo
+echo "=== install into the repo ==="
+make -C "$B" install > "$B/install.log" 2>&1
+IN=$?
+tail -12 "$B/install.log" | sed 's/^/  /'
+echo "  install exit=$IN"
+[ "$IN" = "0" ] || { echo "FATAL: install failed — full log at $B/install.log"; exit "$IN"; }
+echo
+echo "=== what landed ==="
+ls -l "$OUT/lib"/lib*.a 2>/dev/null | sed 's/^/  /'
+echo "  pkgconfig:"; ls "$OUT/lib/pkgconfig" 2>/dev/null | sed 's/^/    /'
+echo
+echo "=== verify: really aarch64, and the symbols the bridge will call ==="
+"$READELF" -h "$OUT/lib/libavcodec.a" 2>/dev/null | grep -iE 'Class|Machine' | tr -s ' ' | sed 's/^/  /'
+for s in av_version_info avformat_open_input avio_alloc_context av_read_frame \
+         avcodec_open2 avcodec_send_packet avcodec_receive_frame sws_scale \
+         av_dict_get av_get_pix_fmt_name; do
+  # `|| true` is load-bearing: no-match grep returns 1, the assignment inherits it, and
+  # `set -euo pipefail` then kills the script — on a check whose whole job is to REPORT
+  # a miss.  Same landmine that ended the libsmb2 runs; it is here too.
+  hit=$("$NM" "$OUT/lib"/lib*.a 2>/dev/null | grep -E " T $s\$" | head -1 || true)
+  if [ -n "$hit" ]; then mark=present; else mark=MISSING; fi
+  printf '  %-26s %s\n' "$s" "$mark"
+done
+echo
+echo "=== and does pkgconf now answer for ffmpeg too? (the whole point of the fix) ==="
+for m in libavformat libavcodec libavutil libswscale mbedtls libsmb2; do
+  printf "  %-13s cflags=[%s]\n" "$m" "$("$PKGCONFIG" --cflags "$m" 2>&1)"
+done

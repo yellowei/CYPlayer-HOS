@@ -1,0 +1,11 @@
+{
+  "name": "entry",
+  "version": "1.0.0",
+  "description": "Demo entry module for the cyplayer HAR",
+  "main": "",
+  "author": "",
+  "license": "",
+  "dependencies": {
+    "cyplayer": "file:../cyplayer"
+  }
+}

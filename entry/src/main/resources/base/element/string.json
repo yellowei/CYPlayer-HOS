@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "CYPlayer demo entry"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "CYPlayer demo"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "CYPlayer"
+    }
+  ]
+}

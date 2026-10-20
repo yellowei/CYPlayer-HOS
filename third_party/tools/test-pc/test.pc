@@ -1,0 +1,10 @@
+prefix=/opt/test
+libdir=${prefix}/lib
+includedir=${prefix}/include
+
+Name: test
+Description: a fake module to exercise pkgconf
+Version: 1.2.3
+Cflags: -I${includedir} -DTEST_MACRO
+Libs: -L${libdir} -ltest
+Libs.private: -lz -lpthread

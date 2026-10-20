@@ -1,0 +1,18 @@
+/node_modules
+/oh_modules
+/local.properties
+/.idea
+**/build
+# `**/build` above is for the HarmonyOS module build output (entry/build, cyplayer/build).
+# third_party/build/ is the opposite: it is the SOURCE of the cross-compile chain — the
+# scripts task 1.1 delivers. Without this negation the whole directory is ignored and the
+# deliverable cannot be committed.
+!third_party/build/
+/.hvigor
+.cxx
+/.clangd
+/.clang-format
+/.clang-tidy
+**/.test
+/.appanalyzer
+/oh-package-lock.json5

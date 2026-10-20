@@ -1,0 +1,14 @@
+# libsmb2 pkg-config file
+
+prefix=/mnt/e/GitHub/CYPlayer-HOS/third_party/prebuilt/arm64-v8a
+exec_prefix=/mnt/e/GitHub/CYPlayer-HOS/third_party/prebuilt/arm64-v8a
+libdir=/mnt/e/GitHub/CYPlayer-HOS/third_party/prebuilt/arm64-v8a/lib
+includedir=/mnt/e/GitHub/CYPlayer-HOS/third_party/prebuilt/arm64-v8a/include
+
+Name: libsmb2
+Description: libsmb2 is a client library for accessing SMB shares over a network.
+Version: 6.1.0
+Requires:
+Conflicts:
+Libs: -L${libdir} -lsmb2
+Cflags: -I${includedir}

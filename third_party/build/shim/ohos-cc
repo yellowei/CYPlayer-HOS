@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# ohos-cc — path shim for the Windows-host OHOS clang.
+#
+# Why this exists: clang.exe is a Windows process. It cannot see WSL's Linux
+# paths (/mnt/e/... means nothing to it). FFmpeg's configure is a bash script
+# that will feed it POSIX paths. This shim converts them on the way through.
+#
+# Verified working recipe (probe3): all-Windows paths, --target=aarch64-linux-ohos.
+set -u
+
+CLANG='/mnt/c/Program Files/Huawei/DevEco Studio/sdk/default/openharmony/native/llvm/bin/clang.exe'
+SYSROOT_WIN='C:\Program Files\Huawei\DevEco Studio\sdk\default\openharmony\native\sysroot'
+
+# Convert ANY absolute POSIX path — both /mnt/* (Windows drives mounted in) and
+# native-fs paths like /home/... (which become \\wsl.localhost\<distro>\... UNC
+# paths, readable by Windows processes). Non-absolute args pass through untouched.
+# Native fs is ~54x faster for many-small-file work on this machine, so the
+# build tree lives there and only the final artifacts land back in the repo.
+conv() {
+  case "$1" in
+    /*) wslpath -w "$1" 2>/dev/null || printf '%s' "$1" ;;
+    *)  printf '%s' "$1" ;;
+  esac
+}
+
+# Flags that take the NEXT argument as a path.
+TAKES_PATH_NEXT=' -o -I -L -F -isystem -include --sysroot -idirafter -iquote -Xlinker -Xclang '
+
+out=()
+pending=0
+for a in "$@"; do
+  if [ "$pending" = 1 ]; then
+    out+=("$(conv "$a")"); pending=0; continue
+  fi
+  case "$a" in
+    -I/*|-L/*|-F/*)
+      out+=("${a:0:2}$(conv "${a:2}")") ;;
+    --sysroot=*)
+      v="${a#--sysroot=}"; out+=("--sysroot=$(conv "$v")") ;;
+    -Xlinker=*)
+      out+=("$a") ;;                       # linker args, not file paths
+    *)
+      if [[ "$TAKES_PATH_NEXT" == *" $a "* ]]; then
+        out+=("$a"); pending=1
+      else
+        # Bare arguments: source files, object files, archives. This is the most
+        # common shape a compiler sees, and conv() leaves non-/mnt/ args alone
+        # so -c / -O2 / -DFOO / -Wl,... pass through untouched.
+        out+=("$(conv "$a")")
+      fi ;;
+  esac
+done
+[ "$pending" = 1 ] && { echo "ohos-cc: trailing path-flag with no argument" >&2; exit 2; }
+
+# Force our sysroot (Windows-style) if the caller didn't set one.
+has_sysroot=0
+for a in "${out[@]}"; do case "$a" in --sysroot*) has_sysroot=1;; esac; done
+[ "$has_sysroot" = 0 ] && out+=("--sysroot=$SYSROOT_WIN")
+
+# NOT `exec` — WSL's interop layer will not exec-replace the process image with a
+# Windows PE ("cannot execute binary file: Exec format error"), but a normal forked
+# invocation of the same binary works. Verified both ways on this machine.
+"$CLANG" "${out[@]}"
+exit $?

@@ -1,0 +1,8 @@
+{
+  "modelVersion": "6.0.0",
+  "name": "cyplayer-hos",
+  "version": "1.0.0",
+  "description": "CYPlayer ported to HarmonyOS — HAR library + demo entry module",
+  "dependencies": {},
+  "devDependencies": {}
+}

@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Generic path shim for OHOS NDK Windows-host tools.
+# Usage: ohos-tool <toolname> <args...>     e.g. ohos-tool llvm-ar rc libfoo.a a.o
+#
+# Same reason as ohos-cc: these are Windows PE binaries and cannot see WSL paths.
+# Every argument that is a /mnt/* path gets converted; everything else passes through.
+set -u
+
+NDK_WIN='C:\Program Files\Huawei\DevEco Studio\sdk\default\openharmony\native'
+NDK_WSL='/mnt/c/Program Files/Huawei/DevEco Studio/sdk/default/openharmony/native'
+
+TOOL="${1:?usage: ohos-tool <toolname> <args...>}"
+shift
+
+# Resolve the real Windows binary. Prefer the .exe form — WSL dispatches interop by
+# extension, and the extensionless entries are Windows symlinks WSL cannot resolve.
+BIN=""
+for cand in "$NDK_WSL/llvm/bin/$TOOL.exe" "$NDK_WSL/bin/$TOOL.exe"; do
+  [ -f "$cand" ] && { BIN="$cand"; break; }
+done
+[ -n "$BIN" ] || { echo "ohos-tool: no Windows binary for '$TOOL'" >&2; exit 2; }
+
+conv() {
+  case "$1" in
+    /*) wslpath -w "$1" 2>/dev/null || printf '%s' "$1" ;;
+    *)  printf '%s' "$1" ;;
+  esac
+}
+
+out=()
+for a in "$@"; do out+=("$(conv "$a")"); done
+
+"$BIN" "${out[@]}"
+exit $?

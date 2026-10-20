@@ -1,0 +1,11 @@
+prefix=/mnt/e/GitHub/CYPlayer-HOS/third_party/prebuilt/x86_64
+exec_prefix=${prefix}
+libdir=${exec_prefix}/lib
+includedir=${prefix}/include
+
+Name: sonic
+Description: fast non-scalable speech time-scale modification (Apache-2.0)
+Version: 0+pinb93885d
+Requires:
+Libs: -L${libdir} -lsonic
+Cflags: -I${includedir}
