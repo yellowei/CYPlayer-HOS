@@ -1,2 +1,9 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Golden test media (tests/golden).  Auto-detection gets these right on its own, but the
+# repo now tracks them, so say it outright — a golden that gets line-ending-normalized on
+# checkout stops being a golden.
+*.mp4 binary
+*.mkv binary
+*.m4s binary
