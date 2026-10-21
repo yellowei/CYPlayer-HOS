@@ -31,7 +31,7 @@ Native: .so = FFmpeg + libsmb2 + sonic + EGL/GLES渲染 + OH_AudioRenderer + OH_
 ### D2: FFmpeg 以"鸿蒙能用"为准，自写交叉编译为主路径
 以能实现为主，不是以"离 3.4.2 最近"为准：**主路径是自写交叉编译脚本，在 WSL 里用 Linux-host 的 OHOS clang 15.0.4 编 arm64-v8a 与模拟器 abi**；社区已移植到 OHOS 的 FFmpeg 构建降为备选（本机搜索工具当前不可用，无法可靠评估候选仓）。3.4.2（2017）无人在 OHOS 上验证过，不采用。~~D3 的 smbp 协议要求 FFmpeg ≥ 4.1~~ —— 该约束随 D3 机制改为自研桥而**消失**（它原本是为"FFmpeg 原生 smbp"设的）；版本选择不再被协议绑定，7.1.5 仍按 Open Questions 的结论执行。
 
-**交叉编译工具链（2026-10 实测锁定）**：`clang_linux-x86_64-57fd63-0530_sp3`（华为仓库 `compiler/clang/15.0.4-57fd63_sp3/linux/`，488.4 MiB，sha256 已校验），与 DevEco 随包的 Windows-host clang **同版本号**，故行为可预期。选它而非后者的理由是**整条链不经过 Windows 进程**——无 interop 依赖，也就没有"宿主内存吃紧时 binfmt_misc 注册被夺走"这一类故障（见记忆 [[wsl-interop-dies-under-host-memory-pressure]]）。
+**交叉编译工具链（2026-10 实测锁定）**：`clang_linux-x86_64-57fd63-0530_sp3`（华为仓库 `compiler/clang/15.0.4-57fd63_sp3/linux/`，488.4 MiB，sha256 已校验），与 DevEco 随包的 Windows-host clang **同版本号**，故行为可预期——但 2026-10-21 实测：SDK 那个是 `15.0.4 (llvm-project 00dcd9ccdb…)`，我们这个是 `57fd63`，**同版本号、不同 checkout**，不是同一个构建。"可预期"是就华为的 ABI 声明（`compatible_config.json`：API 10+ 锁 clang 15）而言，不是就二进制同一性而言。选它而非后者的理由是**整条链不经过 Windows 进程**——无 interop 依赖，也就没有"宿主内存吃紧时 binfmt_misc 注册被夺走"这一类故障（见记忆 [[wsl-interop-dies-under-host-memory-pressure]]）。
 
 已实测：编译、链接 `.so`、链接 exe、静态库互链全部通过，产物是真 OHOS ELF（musl 解释器 + `.note.ohos.ident` + 正常入口点）；工具链**自给自足**，不需要 CRT shim。两条硬约束：`-fuse-ld=lld` 必需（否则掉回 `/usr/bin/ld`）；sysroot 已拷入 native fs（60 MB，多文件场景比 `/mnt/c` 快约 54×）。FFmpeg configure 会探的 19 项（atomic / sync / pthread / dlopen / visibility / C11 static_assert / NEON / mmap / epoll / eventfd / getauxval / socket / getaddrinfo / setjmp 等）**全部编译+链接通过**。
 
@@ -64,9 +64,25 @@ node <DevEco>\tools\node\node.exe <DevEco>\tools\hvigor\bin\hvigorw.js \
 | 自编 pkgconf-lite | mac 用系统 pkgconf 即可；但 `PKG_CONFIG_SYSTEM_*` 那两个 env 要留——剪掉 system 目录里的 `-I` 是 pkgconf 核心行为，不是 lite 版特有 |
 | sysroot 拷到 native fs | WSL 特有（54× 那条）；mac 上仓库本来就在 native fs |
 | `jbr\bin` 排 PATH 首位 | Windows 独有（起因是 Oracle 那个查注册表的 `javapath` 桩）；mac 上没这东西 |
-| 模拟器 abi | **跟 CPU 走**：Intel → x86_64（FFmpeg 汇编是关的，configure 原话 "a crippled build"）；Apple silicon → arm64（完整 NEON，验的是真代码路径） |
+| 模拟器 | **Intel Mac 跑不了**——华为原文"支持 Apple Silicon 芯片，不支持 intel 芯片"（`ide-emulator-requirements.md`，2026-10-21 查证）。所以换到 Intel Mac 等于换一台**只能编译、验不了**的机器 |
+| 模拟器 abi（Apple silicon 才有模拟器） | arm64 → 完整 NEON，验的是真代码路径。x86_64 那批归档汇编是关的（configure 原话 "a crippled build"），只在 Windows 本机模拟器上有意义 |
 
-**在 mac 上尚未验证的两件事**：mac 版 SDK 自带 clang 的版本（上面"同版本号所以行为可预测"那句依赖这个前提）；API 26 镜像在 macOS 上到底有没有。
+**原先列的"在 mac 上尚未验证的两件事，2026-10-21 都查完了**（走华为自己的 LLM 文档索引：`developer.huawei.com/config/llms.txt` → `docs-deveco-studio.txt` → `.md` 原文直链，curl 可取；WebSearch/WebFetch 对华为中文文档不通）：
+
+- **mac SDK 自带 clang 的版本**：华为随 SDK 打包的 `compatible_config.json` 声明 `ABI_3: clang_version 15, start_api_level 10, end_api_level 9999`——API 10 往上（含 26）锁在 clang 15，且这是**跨平台的 ABI 声明**，不讲 host。所以 mac 版 SDK 给 API 26 出的 clang 落在这个带里。精确 patch 未知，但**这条基本是空谈**：mac 上没有可下载的 clang，只有真要在 mac 上重建归档时才用得到它，而归档已入库。
+- **API 26 镜像在 macOS 上有没有**：见上——**Intel 根本没有模拟器**，所以这个问题对 Intel Mac 不存在。
+
+**各主机模拟器要求（华为官方，逐字取）**：
+
+| | Windows | macOS | Linux（**26.0.0 起官方支持**，正是本项目 SDK 版本） |
+|---|---|---|---|
+| RAM 最低/推荐 | **16 GB / 32 GB** | 8 GB / 16 GB | — |
+| CPU | 64 位 + SLAT + AES + VT-x；**不支持在虚拟机里跑**；不支持 ARM Windows；2017 年后型号 | **仅 Apple Silicon，不支持 Intel** | 需 `/dev/kvm` + `/dev/dri` 渲染节点 |
+| GPU | OpenGL 4.1；2017 年后集显或 4 GB+ 独显 | OpenGL 4.1 | 依赖 `/dev/dri`；无界面须加 `-noWindow` |
+
+**本机的实测落点**：机器 64 GB 达标，但 `strata`（`G:\Strata-main\engine\strata.exe`，用户自己的应用）占 **44.1 GB**，只剩 4.5 GB——**卡住的是这台机器当前的负载，不是平台**。WSL 里 `/dev/kvm` 有（组 `kvm` 存在但为空，须 `usermod -aG`），`/dev/dri` **一个节点都没有**（`/sys/class/drm` 只有 `version`，`lsmod` 无任何 drm/gpu 模块），所以 **WSL 跑模拟器这条路今天是堵的**。
+
+**内存这笔账现在应该倒过来算**：交叉编译链已完工、归档入库，日常几乎不吃内存；需要 16 GB 的是模拟器。所以是"压低 WSL 配额、把内存还给 Windows 跑模拟器"，不是反过来。
 
 ### D3: Samba 换件——libsmb2 + 自研 AVIO 桥（机制已纠正）
 
