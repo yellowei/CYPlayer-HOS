@@ -18,10 +18,25 @@ struct Index {
   @State ffmpeg: string = '(not probed)';
   @State deps: string = '(not probed)';
   @State probeOut: string = '(not probed)';
-  @State server: string = '192.168.1.100';
-  @State share: string = 'media';
-  @State remotePath: string = '/test.mp4';
-  @State user: string = 'guest';
+  /* Defaults now point at a real, reachable target — the fields are still editable, but
+   * on a 2 GB emulator guest the input method gets killed (measured: ImsaKit OnImeDied),
+   * so typing is not a reliable path here.  smbProbe exercises the AVIO bridge
+   * (connect/auth/open/read/AVSEEK_SIZE) and never reaches a demuxer, so the file's first
+   * 16 bytes and its exact size are the checkable part — probe.bin (arbitrary bytes, written
+   * 2026-10-21) and test.mp4 (the reference project's own file, a real ftypisom container,
+   * 20955211 bytes) are both in the share and both were predicted in advance before running.
+   *
+   * The user is the interactive account of the box acting as the server, not 'guest':
+   * measured 2026-10-21, the built-in Guest is disabled here (error 1331, "this account is
+   * currently disabled"), and a blank password cannot authenticate over the network at all
+   * because LimitBlankPasswordUse=1 restricts local blank passwords to console logon — the
+   * host's own 'net use' succeeding proves nothing there, it reuses the interactive token.
+   * So the password below is the tester's to fill in, and it is the one value that must not
+   * be committed; on 2026-10-21 it was set as the default for the run and reverted after. */
+  @State server: string = '192.168.50.208';
+  @State share: string = 'share';
+  @State remotePath: string = 'test.mp4';
+  @State user: string = 'yellowei';
   @State password: string = '';
 
   build() {

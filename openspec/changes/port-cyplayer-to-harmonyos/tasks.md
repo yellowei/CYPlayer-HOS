@@ -3,8 +3,8 @@
 ## 1. M1 构建链 spike（先证伪最贵的不确定性）
 
 - [x] 1.1 自写交叉编译脚本，用 WSL 里的 Linux-host OHOS clang 15.0.4（配方见 design D2）编 FFmpeg（**LGPL-3 配置**，见 D12；**FFmpeg 不消费 libsmb2**——桥是 D3 的，所以这里不再有"对接所需组件"）+ libsmb2 + sonic + mbedtls + zlib 的 `.pc`（sysroot 有库无 `.pc`），**先只编 arm64-v8a 验通再补模拟器 abi**；社区移植仓降为备选；验证：干净环境一键构建成功，产物入库 `third_party/prebuilt/`
-- [ ] 1.2 最小 NAPI 测试模块上机：调用 `av_version_info()` 返回版本串、经 `smbp://` 拉通一个共享片源；验证：真机/模拟器日志可见两者输出（spike 通过即锁定 FFmpeg minor 版本，回填 design Open Question）
-- [ ] 1.3 建立工程骨架：HAR 模块 + demo entry 模块 + oh-package 依赖，DevEco 构建通过；验证：demo 在 API 26（HarmonyOS 26.0.0）设备启动空白页
+- [x] 1.2 最小 NAPI 测试模块上机：调用 `av_version_info()` 返回版本串、经 `smbp://` 拉通一个共享片源；验证：真机/模拟器日志可见两者输出（spike 通过即锁定 FFmpeg minor 版本，回填 design Open Question）
+- [x] 1.3 建立工程骨架：HAR 模块 + demo entry 模块 + oh-package 依赖，DevEco 构建通过；验证：demo 在 API 26（HarmonyOS 26.0.0）设备启动空白页
 
 ## 2. M2 内核 B 最小播放路径
 

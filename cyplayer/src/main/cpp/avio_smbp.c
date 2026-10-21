@@ -99,8 +99,16 @@ AVIOContext *avio_smbp_open(const struct smb_target *t, char *err, size_t errlen
 
   /* The 4th argument is a per-connection user override; NULL means "use what the context
    * already carries", which is what the credential setters above are for. */
-  if (smb2_connect_share(b->ctx, t->server, t->share, NULL) != 0)
-    FAIL(b, "smb2_connect_share failed (auth, or share unreachable)");
+  if (smb2_connect_share(b->ctx, t->server, t->share, NULL) != 0) {
+    /* Report WHY, not just THAT.  A bare "failed" cannot tell an auth rejection from a
+     * socket that never connected, and on the demo page those look identical.  The string
+     * is libsmb2's own; the nerror is the server's NT status — 0xc000006d logon failure,
+     * 0xc0000072 account disabled, 0xc0000022 access denied — and 0 there means we never
+     * got a reply at all, which is the network case. */
+    snprintf(err, errlen, "smb2_connect_share failed: %s (nterror 0x%08x, errno %d)",
+             smb2_get_error(b->ctx), (unsigned)smb2_get_nterror(b->ctx), errno);
+    goto fail;
+  }
 
   b->fh = smb2_open(b->ctx, t->path, O_RDONLY);
   if (!b->fh)

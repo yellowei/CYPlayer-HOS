@@ -92,6 +92,8 @@ node <DevEco>\tools\node\node.exe <DevEco>\tools\hvigor\bin\hvigorw.js \
 
 选 libsmb2 的账（实测，不靠记忆）：**核心零外部依赖**——crypto 自带（aes / aes128ccm / hmac-md5 / md4c / md5 / sha1 / sha224-256 / sha384-512 / usha），krb5·gssapi·libquic·rdma 虽默认 ON 但找不到就自己关掉（CMake 里有 `building without Kerberos` 的显式降级）；**CMakeLists.txt 现成**（本机 autotools 三件套全缺，autotools 那条路还得先补工具）；**装 `libsmb2.pc`**；桥要用的 API（`smb2_init_context` / `smb2_connect_share` / `smb2_open` / `smb2_read` / `smb2_pread` / `smb2_lseek` / `smb2_close` / `smb2_destroy_context`，**外加凭据 setter `smb2_set_user` / `smb2_set_password` / `smb2_set_domain` / `smb2_set_authentication` 与 `smb2_set_timeout` / `smb2_stat` / `smb2_fstat`——原列表把凭据那组漏了，没有它连不上**）**全在**，2026-10-20 两个 ABI 各 16/16 实测。许可证见 D12（lib+include LGPL-2.1+，BSD-2 只有 examples/ 且不入库；**D3 原文写的 MIT 也是错的，已随 D12 纠正**——顺带修：原写的"libdcerpc/ 是 BSD-2"不成立，6.2 树里没有该目录）。代价：约 200–400 行桥归我们维护，seek 语义要做对。协议前缀 breaking（specs 已定），SMB1 老服务器不承诺。
 
+**上机证据（2026-10-21，API 26 x86_64 模拟器）**：桥端到端跑通——TCP 连接 → SMB negotiate → 认证 → tree connect → open → **读穿过我们自己的 read 回调** → size 走 `AVSEEK_SIZE`。两个片源的事先预期值逐字对上：`probe.bin`（任意字节，4096）返回 `size=4096 head=43 59 50 4c 41 59 45 52 2d 50 52 4f 42 45 2d 30`；`test.mp4`（源项目自带，真 `ftypisom` 容器，20955211 字节）返回 `size=20955211 head=00 00 00 18 66 74 79 70 69 73 6f 6d 00 00 00 01`。这一跑顺手钉死三条硬事实：**libsmb2 的 path 参数是共享内相对路径，带前导 `/` 会让 `smb2_open` 失败**；**应用不声明 `ohos.permission.INTERNET` 时 native `socket()` 直接 EPERM(1)**——demo 原先没声明，这条是真修，播放器本来就要联网；`smb2_connect_share` 的报错必须带 libsmb2 自己的错误串 + NT status + errno，否则"网络不通"和"认证被拒"在页面上长得一模一样。测试床落点：本机即 SMB2 服务器（share `share` → `F:\share`，Everyone Full），模拟器经 SLIRP NAT 回连；内置 Guest 是禁用的（error 1331），且 `LimitBlankPasswordUse=1` 把本地账户的空密码限死在控制台登录——所以**空密码走网络永远登不上**，宿主机上 `net use` 能成只是因为它复用了交互登录令牌，不是空密码真过了认证。
+
 **Plan B（桥走不通时）：回到 libsmbclient。** 它是唯一能让 FFmpeg 自己提供协议的路，且与源项目完全一致（连 SMB1 都覆盖）。两条代价要一起认：① 交叉编译 Samba 全家桶（WAF + talloc + tdb + tevent + python 构建工具链）；② **强制 `--enable-gpl --enable-version3`，D12 的 LGPL 配置随之改写**。触发条件：桥的 seek/语义在真机上不成立，或 SMB1 保真度变成硬要求。
 
 ### D4: 渲染——XComponent(surface) + EGL/GLESv2，RGB 回退 PixelMap
@@ -168,5 +170,5 @@ Greenfield，无迁移与回滚负担。里程碑：
 
 ## Open Questions
 
-- ~~FFmpeg 具体版本~~ **已定：7.1.5**（2026-10）。当前最新是 9.0.2，但配本机 clang 15.0.4 属最没人走过的组合；7.1.5 是被移植最多的分支之一，configure 踩过的坑多。保守备选 6.1.6——若 7.1.5 在 clang 15 上 configure 出问题就退到它。
+- ~~FFmpeg 具体版本~~ **已定：7.1.5**（2026-10）。当前最新是 9.0.2，但配本机 clang 15.0.4 属最没人走过的组合；7.1.5 是被移植最多的分支之一，configure 踩过的坑多。保守备选 6.1.6——若 7.1.5 在 clang 15 上 configure 出问题就退到它。**2026-10-21 按 1.2 的约定升为实测锁定**：`av_version_info() = 7.1.5` 在 API 26 模拟器日志可见（域 `A0c123`），两个 ABI 都已链接进包，`depsReport()` 报 `ffmpeg=7.1.5 mbedtls=3.6.7 zlib=1.3.1 sonic=create/destroy ok`——其中 sonic 那行是对静态链入代码的一次活调用，这正是"静态链接"可被检验的地方。备选 6.1.6 不再需要。
 - ohpm 包名与 HAR 命名（`@cy/harmonyos-player`?）：发布前定即可。
