@@ -52,4 +52,52 @@ export function depsReport(): DepsReport;
 export function smbProbe(server: string, share: string, path: string,
                          user?: string, password?: string, domain?: string): SmbProbeResult;
 
+/* One decoded frame, in DECODE order — the order the decoder emits, which is what both sides
+ * produce (the baseline says decode order so nobody has to remember that for these files the
+ * two orders coincide).  Field names are decode.h's and the baseline's, verbatim.
+ *
+ * Everything here is present on the wire — the bridge sends every field on every frame.  The
+ * BASELINE is the side that omits some: it drops anything the reference tool did not report
+ * (ffprobe's audio frame record has no sample_rate; the AAC priming frame has no duration),
+ * because a baseline that fabricates a value asserts a thing the reference never said.  So the
+ * test walks the baseline's keys and compares those, and a key the baseline lacks is not
+ * asserted.  See tests/golden/expected_frames.json and third_party/build/golden-frames.sh. */
+export interface FrameInfo {
+  n: number;
+  pts_us: number;          /* -1 when the decoder did not know it */
+  duration_us: number;     /* 0 when the frame carries none — the priming frame does */
+  key: number;             /* 1 = key frame; the window policy may only drop the others */
+  pix_fmt: string;
+  pict_type: string;
+  width: number;
+  height: number;
+  sample_fmt: string;
+  sample_rate: number;
+  channels: number;
+  channel_layout: string;
+  nb_samples: number;
+  checksum: string;        /* audio only: MD5 over the samples as s16; empty for video */
+}
+
+export interface DecodeStats {
+  window_min_us: number;     /* the lower bound, as configured — the rule never moves it */
+  window_max_us: number;     /* the EFFECTIVE ceiling, after the max < min rule */
+  peak_buffered_us: number;
+  dropped_nonkey: number;    /* frames the window policy dropped */
+  shrank: number;            /* 1 if the policy fired at all */
+}
+
+export interface DecodeResult {
+  stream_index: number;
+  nb_frames: number;
+  frames: FrameInfo[];
+  stats: DecodeStats;
+}
+
 export function probeStreams(url: string): ProbeResult;
+
+/* windowMinS / windowMaxS in SECONDS — the unit the spec's 动态缓冲窗口控制 uses.  0/0 means no
+ * ceiling, which is what the baseline-matching run passes so the frame sequence is the
+ * decoder's own. */
+export function decodeStream(url: string, streamIndex: number, windowMinS: number,
+                             windowMaxS: number, cap: number): DecodeResult;

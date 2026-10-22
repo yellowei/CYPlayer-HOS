@@ -100,6 +100,7 @@ echo "|---|---|---|"
 echo "| 00:00:00.500 | 00:00:02.000 | GOLDEN-CUE-ONE |"
 echo "| 00:00:02.500 | 00:00:04.000 | GOLDEN-CUE-TWO |"
 echo "| 00:00:04.500 | 00:00:06.000 | GOLDEN-CUE-THREE |"
+echo "| 00:00:06.500 | 00:00:08.000 | GOLDEN-CUE-FOUR |"
 } > "$E"
 
 # --- expected.json — the machine-readable baseline the device test asserts against -----

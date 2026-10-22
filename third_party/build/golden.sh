@@ -11,7 +11,14 @@
 # Content is synthesised (lavfi testsrc/testsrc2, sine at two frequencies) so it is
 # specified rather than found.  Encoders are all FFmpeg's own — mpeg4, aac, mov_text,
 # ass, webvtt — so no external library is pulled in and the asm-disabled reference build
-# is good enough (asm costs speed here, not correctness, and these files are seconds long).
+# is good enough (asm costs speed here, not correctness).
+#
+# 8 SECONDS, and that number is a requirement, not a taste: 2.1's snapshot tests are happy
+# at 2 s, but 2.2's is "decode the first 100 frames and match the baseline" — at 25 fps a
+# 2-second source gives 50 frames per video stream, so the 100 would have quietly become
+# "however many there are".  8 s gives 200 frames per video stream and ~345 per audio
+# stream, so 100 is a real cap on both.  It is also long enough for the buffer window to
+# actually overflow, which the 2-second version could not do.
 #
 # The golden is the stream-info snapshot in tests/golden/expected.md, NOT file hashes:
 # mp4 and mkv embed a creation timestamp, so the bytes are not reproducible.
@@ -29,10 +36,10 @@ mkdir -p "$OUT"
 # --- sources: two distinct videos, two distinct audio tracks --------------------------
 # testsrc vs testsrc2 so the two video streams differ in content, not just in metadata.
 # 440 Hz vs 880 Hz so the two audio tracks differ in a way a listener can verify.
-$FF -y -f lavfi -i "testsrc=s=320x240:r=25:d=2" -c:v mpeg4 "$WORK/v0.mp4" >/dev/null
-$FF -y -f lavfi -i "testsrc2=s=320x240:r=25:d=2" -c:v mpeg4 "$WORK/v1.mp4" >/dev/null
-$FF -y -f lavfi -i "sine=frequency=440:duration=2" -c:a aac "$WORK/a0.m4a" >/dev/null
-$FF -y -f lavfi -i "sine=frequency=880:duration=2" -c:a aac "$WORK/a1.m4a" >/dev/null
+$FF -y -f lavfi -i "testsrc=s=320x240:r=25:d=8" -c:v mpeg4 "$WORK/v0.mp4" >/dev/null
+$FF -y -f lavfi -i "testsrc2=s=320x240:r=25:d=8" -c:v mpeg4 "$WORK/v1.mp4" >/dev/null
+$FF -y -f lavfi -i "sine=frequency=440:duration=8" -c:a aac "$WORK/a0.m4a" >/dev/null
+$FF -y -f lavfi -i "sine=frequency=880:duration=8" -c:a aac "$WORK/a1.m4a" >/dev/null
 
 # --- subtitles: three forms, same three lines, at known timestamps --------------------
 # The text is the checkable part: if the reader reports these strings at these times,
@@ -49,6 +56,10 @@ GOLDEN-CUE-TWO
 3
 00:00:04,500 --> 00:00:06,000
 GOLDEN-CUE-THREE
+
+4
+00:00:06,500 --> 00:00:08,000
+GOLDEN-CUE-FOUR
 EOF
 
 # .ass carries an explicit style, which is what the ASS style-stripping requirement
@@ -69,6 +80,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 Dialogue: 0,0:00:00.50,0:00:02.00,Golden,,0,0,0,,GOLDEN-CUE-ONE
 Dialogue: 0,0:00:02.50,0:00:04.00,Golden,,0,0,0,,{\b1}GOLDEN-CUE-TWO{\b0}
 Dialogue: 0,0:00:04.50,0:00:06.00,Golden,,0,0,0,,GOLDEN-CUE-THREE
+Dialogue: 0,0:00:06.50,0:00:08.00,Golden,,0,0,0,,GOLDEN-CUE-FOUR
 EOF
 
 # HLS subtitles must be WebVTT — that is the only subtitle codec the HLS spec carries.
@@ -83,6 +95,9 @@ GOLDEN-CUE-TWO
 
 00:00:04.500 --> 00:00:06.000
 GOLDEN-CUE-THREE
+
+00:00:06.500 --> 00:00:08.000
+GOLDEN-CUE-FOUR
 EOF
 
 # --- golden.mp4: 2 video + 2 audio + 1 subtitle (mov_text) ----------------------------
@@ -134,8 +149,8 @@ $FF -y \
 # Every output stream must be accounted for in the map, or ffmpeg muxes it straight into
 # the top-level output and fails.
 mkdir -p "$WORK/hls"
-$FF -y -f lavfi -i "testsrc=s=320x240:r=25:d=6" -f lavfi -i "sine=frequency=440:duration=6" \
-  -f lavfi -i "sine=frequency=880:duration=6" -i "$WORK/sub.vtt" \
+$FF -y -f lavfi -i "testsrc=s=320x240:r=25:d=8" -f lavfi -i "sine=frequency=440:duration=8" \
+  -f lavfi -i "sine=frequency=880:duration=8" -i "$WORK/sub.vtt" \
   -filter_complex "[0:v]scale=160:120,setsar=1[vlow];[0:v]scale=320:240,setsar=1[vhigh]" \
   -map "[vlow]" -map "[vhigh]" -map 1:a -map 2:a -map 3 \
   -c:v mpeg4 -b:v:0 200k -b:v:1 600k -c:a aac -c:s webvtt \

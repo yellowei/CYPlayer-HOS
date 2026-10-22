@@ -3,7 +3,7 @@
  * ArkTS -> NAPI -> a .so that links FFmpeg, mbedtls, libsmb2, sonic and zlib, and calls
  * into each of them.
  *
- * Four functions:
+ * Five functions:
  *   avVersion()    -> av_version_info().  The task's first verification point.
  *   depsReport()   -> touches mbedtls, zlib and sonic by name.  Without this the spec's
  *                     "静态链入交付的 .so" claim is vacuous for those three: a static
@@ -13,6 +13,10 @@
  *   probeStreams() -> task 2.1's demux layer, exposed so the golden-file test can assert on
  *                     it from ArkTS.  Thin on purpose: the thing under test is demux.c, and
  *                     this function only marshals.
+ *   decodeStream() -> task 2.2's decode layer, same arrangement.  The thing under test is
+ *                     decode.c; this only marshals, and the frame records come over as plain
+ *                     objects so the ArkTS test can diff them against the baseline field for
+ *                     field.
  *
  * The device half of 1.2 is what reads these; the build half is what this file is.
  */
@@ -32,6 +36,7 @@
 
 #include "avio_smbp.h"
 #include "demux.h"
+#include "decode.h"
 
 /* hilog/log.h defines both of these itself (as 0 and NULL), so they have to be dropped
  * before they can be set — otherwise -Wmacro-redefined fires on every line. */
@@ -259,12 +264,120 @@ static napi_value probeStreams(napi_env env, napi_callback_info info) {
   return out;
 }
 
+/* Same rule as set_stream above: these are decode.h's field names, and the baseline in
+ * tests/golden/expected_frames.json uses them too.
+ *
+ * The bridge sends EVERY field on every frame, always.  The baseline is the one that omits
+ * some — it drops anything the reference tool did not report, because a baseline that
+ * fabricates a value asserts a thing the reference never said.  So the ArkTS test walks the
+ * BASELINE's keys and compares those, and a field the baseline does not have is simply not
+ * asserted.  That asymmetry is the design, and it is why nothing here is optional. */
+static void set_frame(napi_env env, napi_value obj, const struct decode_frame *f) {
+  set_i64(env, obj, "pts_us", f->pts_us);
+  set_i64(env, obj, "duration_us", f->duration_us);
+  set_i32(env, obj, "key", f->key);
+  set_str(env, obj, "pix_fmt", f->pix_fmt);
+  set_str(env, obj, "pict_type", f->pict_type);
+  set_i32(env, obj, "width", f->width);
+  set_i32(env, obj, "height", f->height);
+  set_str(env, obj, "sample_fmt", f->sample_fmt);
+  set_i32(env, obj, "sample_rate", f->sample_rate);
+  set_i32(env, obj, "channels", f->channels);
+  set_str(env, obj, "channel_layout", f->channel_layout);
+  set_i32(env, obj, "nb_samples", f->nb_samples);
+  set_str(env, obj, "checksum", f->checksum);
+}
+
+static void set_stats(napi_env env, napi_value obj, const struct decode_stats *s) {
+  set_i64(env, obj, "window_min_us", s->window_min_us);
+  set_i64(env, obj, "window_max_us", s->window_max_us);
+  set_i64(env, obj, "peak_buffered_us", s->peak_buffered_us);
+  set_i64(env, obj, "dropped_nonkey", s->dropped_nonkey);
+  set_i32(env, obj, "shrank", s->shrank);
+}
+
+/* decodeStream(url, streamIndex, windowMinS, windowMaxS, cap) — the two verifications task 2.2
+ * names: a wide-open window (0/0, no ceiling) so the frame sequence is the decoder's own and
+ * can be compared to the reference tool's, and a small one so the queue genuinely overflows
+ * and the shrink is observable.  Window in SECONDS, because that is the unit the spec uses. */
+static napi_value decodeStream(napi_env env, napi_callback_info info) {
+  #define NARG 5
+  napi_value argv[NARG];
+  size_t argc = NARG;
+  char url[1024], err[256];
+  double mn, mx;
+  int32_t idx;
+  uint32_t cap, i;
+  struct decode_result *r;
+  napi_value out, arr, item, stats;
+
+  if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) != napi_ok || argc < NARG) {
+    napi_throw_error(env, NULL, "decodeStream(url, streamIndex, windowMinS, windowMaxS, cap)");
+    return NULL;
+  }
+  if (!arg_str(env, argv, 0, url, sizeof url)) {
+    napi_throw_error(env, NULL, "decodeStream: url must be a string");
+    return NULL;
+  }
+  if (napi_get_value_int32(env, argv[1], &idx) != napi_ok ||
+      napi_get_value_double(env, argv[2], &mn) != napi_ok ||
+      napi_get_value_double(env, argv[3], &mx) != napi_ok ||
+      napi_get_value_uint32(env, argv[4], &cap) != napi_ok) {
+    napi_throw_error(env, NULL, "decodeStream: streamIndex, windowMinS, windowMaxS, cap must be numbers");
+    return NULL;
+  }
+
+  /* ~20 KB, and decode.h says callers on small stacks should heap-allocate it.  This is a NAPI
+   * callback on the JS thread — exactly the stack worth not spending it on. */
+  r = malloc(sizeof *r);
+  if (!r) {
+    napi_throw_error(env, NULL, "out of memory");
+    return NULL;
+  }
+
+  if (decode_stream(url, (int)idx, mn, mx, cap, r, err, sizeof err) != 0) {
+    OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, LOG_TAG, "decode %{public}s[%{public}d]: %{public}s",
+                 url, idx, err);
+    napi_throw_error(env, NULL, err[0] ? err : "decode failed");
+    free(r);
+    return NULL;
+  }
+
+  OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
+               "decode %{public}s[%{public}d]: %{public}u frames, window %{public}lld us, "
+               "peak %{public}lld us, dropped %{public}lld",
+               url, idx, r->nb_frames, r->stats.window_max_us, r->stats.peak_buffered_us,
+               r->stats.dropped_nonkey);
+
+  napi_create_object(env, &out);
+  napi_create_object(env, &stats);
+  set_stats(env, stats, &r->stats);
+  napi_set_named_property(env, out, "stats", stats);
+
+  napi_create_array_with_length(env, r->nb_frames, &arr);
+  for (i = 0; i < r->nb_frames; i++) {
+    napi_create_object(env, &item);
+    set_i32(env, item, "n", (int32_t)i);
+    set_frame(env, item, &r->frames[i]);
+    napi_set_element(env, arr, i, item);
+  }
+  napi_set_named_property(env, out, "frames", arr);
+
+  set_i32(env, out, "nb_frames", (int32_t)r->nb_frames);
+  set_i32(env, out, "stream_index", idx);
+
+  free(r);
+  return out;
+  #undef NARG
+}
+
 static napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor desc[] = {
     { "avVersion",    NULL, avVersion,    NULL, NULL, NULL, napi_default, NULL },
     { "depsReport",   NULL, depsReport,   NULL, NULL, NULL, napi_default, NULL },
     { "smbProbe",     NULL, smbProbe,     NULL, NULL, NULL, napi_default, NULL },
     { "probeStreams", NULL, probeStreams, NULL, NULL, NULL, napi_default, NULL },
+    { "decodeStream", NULL, decodeStream, NULL, NULL, NULL, napi_default, NULL },
   };
   napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
   return exports;

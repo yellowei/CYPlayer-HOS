@@ -1,4 +1,5 @@
 import goldenDemuxTest from './GoldenDemux.test';
+import goldenDecodeTest from './GoldenDecode.test';
 import abilityTest from './Ability.test';
 
 export default function testsuite() {
@@ -7,4 +8,5 @@ export default function testsuite() {
   // different diagnosis from "nothing in this module runs".
   abilityTest();
   goldenDemuxTest();
+  goldenDecodeTest();
 }

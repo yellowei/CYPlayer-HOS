@@ -26,8 +26,8 @@ and the three subtitle cues.
       "width": 320,
       "height": 240,
       "pix_fmt": "yuv420p",
-      "duration": "2.000000",
-      "nb_frames": "50",
+      "duration": "8.000000",
+      "nb_frames": "200",
       "tags": {
         "language": "eng"
       }
@@ -40,8 +40,8 @@ and the three subtitle cues.
       "width": 320,
       "height": 240,
       "pix_fmt": "yuv420p",
-      "duration": "2.000000",
-      "nb_frames": "50",
+      "duration": "8.000000",
+      "nb_frames": "200",
       "tags": {
         "language": "fra"
       }
@@ -54,8 +54,8 @@ and the three subtitle cues.
       "sample_rate": "44100",
       "channels": 1,
       "channel_layout": "mono",
-      "duration": "2.000000",
-      "nb_frames": "88",
+      "duration": "8.000000",
+      "nb_frames": "346",
       "tags": {
         "language": "eng"
       }
@@ -68,8 +68,8 @@ and the three subtitle cues.
       "sample_rate": "44100",
       "channels": 1,
       "channel_layout": "mono",
-      "duration": "2.000000",
-      "nb_frames": "88",
+      "duration": "8.000000",
+      "nb_frames": "346",
       "tags": {
         "language": "spa"
       }
@@ -78,8 +78,8 @@ and the three subtitle cues.
       "index": 4,
       "codec_name": "mov_text",
       "codec_type": "subtitle",
-      "duration": "6.000000",
-      "nb_frames": "7",
+      "duration": "8.000000",
+      "nb_frames": "9",
       "tags": {
         "language": "fra"
       }
@@ -89,8 +89,8 @@ and the three subtitle cues.
     "filename": "/mnt/e/GitHub/CYPlayer-HOS/tests/golden/golden.mp4",
     "nb_streams": 5,
     "format_name": "mov,mp4,m4a,3gp,3g2,mj2",
-    "duration": "2.000000",
-    "size": "276215",
+    "duration": "8.000000",
+    "size": "777940",
     "tags": {
       "major_brand": "isom",
       "minor_version": "512",
@@ -160,7 +160,7 @@ and the three subtitle cues.
       "index": 4,
       "codec_name": "ass",
       "codec_type": "subtitle",
-      "duration": "6.023000",
+      "duration": "8.023000",
       "tags": {
         "language": "fra"
       }
@@ -170,8 +170,8 @@ and the three subtitle cues.
     "filename": "/mnt/e/GitHub/CYPlayer-HOS/tests/golden/golden.mkv",
     "nb_streams": 5,
     "format_name": "matroska,webm",
-    "duration": "6.023000",
-    "size": "275255",
+    "duration": "8.023000",
+    "size": "776854",
     "tags": {
       "COMPATIBLE_BRANDS": "isomiso2mp41",
       "MAJOR_BRAND": "isom",
@@ -199,10 +199,10 @@ literally: it is what the playlist says, not what the stream says.
 #EXTM3U
 #EXT-X-VERSION:7
 #EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="sub",NAME="subtitle_0",DEFAULT=YES,LANGUAGE="eng",URI="low_vtt.m3u8"
-#EXT-X-STREAM-INF:BANDWIDTH=497633,AVERAGE-BANDWIDTH=453855,RESOLUTION=160x120,AUDIO="group_aud",SUBTITLES="sub"
+#EXT-X-STREAM-INF:BANDWIDTH=409195,AVERAGE-BANDWIDTH=390102,RESOLUTION=160x120,AUDIO="group_aud",SUBTITLES="sub"
 low.m3u8
 
-#EXT-X-STREAM-INF:BANDWIDTH=642508,AVERAGE-BANDWIDTH=638735,RESOLUTION=320x240,AUDIO="group_aud",SUBTITLES="sub"
+#EXT-X-STREAM-INF:BANDWIDTH=607112,AVERAGE-BANDWIDTH=597073,RESOLUTION=320x240,AUDIO="group_aud",SUBTITLES="sub"
 high.m3u8
 
 ```
@@ -238,3 +238,4 @@ times, the subtitle path works end to end.
 | 00:00:00.500 | 00:00:02.000 | GOLDEN-CUE-ONE |
 | 00:00:02.500 | 00:00:04.000 | GOLDEN-CUE-TWO |
 | 00:00:04.500 | 00:00:06.000 | GOLDEN-CUE-THREE |
+| 00:00:06.500 | 00:00:08.000 | GOLDEN-CUE-FOUR |

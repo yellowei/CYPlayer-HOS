@@ -66,3 +66,43 @@ export function smbProbe(server: string, share: string, path: string,
 export function probeStreams(url: string): ProbeResult {
   return native.probeStreams(url);
 }
+
+/* Mirrors the .d.ts — see the note at the top of the file. */
+export interface FrameInfo {
+  n: number;
+  pts_us: number;
+  duration_us: number;
+  key: number;
+  pix_fmt: string;
+  pict_type: string;
+  width: number;
+  height: number;
+  sample_fmt: string;
+  sample_rate: number;
+  channels: number;
+  channel_layout: string;
+  nb_samples: number;
+  checksum: string;
+}
+
+/* Mirrors the .d.ts — see the note at the top of the file. */
+export interface DecodeStats {
+  window_min_us: number;
+  window_max_us: number;
+  peak_buffered_us: number;
+  dropped_nonkey: number;
+  shrank: number;
+}
+
+/* Mirrors the .d.ts — see the note at the top of the file. */
+export interface DecodeResult {
+  stream_index: number;
+  nb_frames: number;
+  frames: FrameInfo[];
+  stats: DecodeStats;
+}
+
+export function decodeStream(url: string, streamIndex: number, windowMinS: number,
+                             windowMaxS: number, cap: number): DecodeResult {
+  return native.decodeStream(url, streamIndex, windowMinS, windowMaxS, cap);
+}

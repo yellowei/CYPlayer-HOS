@@ -3,7 +3,9 @@
  *
  * One routing rule, and it is the whole point of D3: smbp:// goes through the bridge,
  * everything else goes straight to avformat.  Above this file a source is a source; the
- * difference stops here.
+ * difference stops here.  It lives in demux_open now, and only there — 2.2's decode layer
+ * opens its sources through that function rather than getting a second copy of the rule to
+ * drift out of sync with the first.
  *
  * Two ownership facts read off the source rather than recalled, because both are the kind
  * that silently double-free:
@@ -178,40 +180,41 @@ static void fill_stream(struct demux_stream *ds, const AVStream *st) {
  * user-supplied context on failure and sets the caller's pointer to NULL, so a hand-written
  * per-branch cleanup either double-frees or leaks, and it is the double-free that shows up
  * three days later.  The bridge is ours on every path — avformat never owned it, which is
- * exactly what AVFMT_FLAG_CUSTOM_IO records. */
-static void release(AVFormatContext **pfmt, AVIOContext **pbridge) {
-  if (*pfmt)
-    avformat_close_input(pfmt);   /* sets it to NULL itself */
-  if (*pbridge) {
-    avio_smbp_close(*pbridge);
-    *pbridge = NULL;
+ * exactly what AVFMT_FLAG_CUSTOM_IO records.
+ *
+ * The order is load-bearing too: the format context can still reach through pb while it
+ * closes, so the bridge has to outlive it.  Public now because the decode layer opens its
+ * sources through demux_open, and whatever opens has to close. */
+void demux_close(struct demux_source *src) {
+  if (src->fmt)
+    avformat_close_input(&src->fmt);   /* sets it to NULL itself */
+  if (src->bridge) {
+    avio_smbp_close(src->bridge);
+    src->bridge = NULL;
   }
 }
 
-int demux_probe(const char *url, struct demux_info *out, char *err, size_t errlen) {
+int demux_open(const char *url, struct demux_source *src, char *err, size_t errlen) {
   struct smbp_parts pp;
   struct smb_target t;
-  AVIOContext *bridge = NULL;
-  AVFormatContext *fmt = NULL;
-  int is_smbp, i, ret;
+  int is_smbp, ret;
 
+  memset(src, 0, sizeof *src);
   err[0] = '\0';
-  memset(out, 0, sizeof *out);
-  out->duration_us = DEMUX_NO_DURATION;
 
   if (!url || !url[0])
     FAIL("no url given");
 
   is_smbp = (strncmp(url, SMBP_PREFIX, strlen(SMBP_PREFIX)) == 0);
 
-  fmt = avformat_alloc_context();
-  if (!fmt)
+  src->fmt = avformat_alloc_context();
+  if (!src->fmt)
     FAIL("out of memory");
 
   if (is_smbp) {
     if (parse_smbp(url, &pp, err, errlen) != 0) {   /* parse wrote the reason */
-      avformat_free_context(fmt);
-      fmt = NULL;
+      avformat_free_context(src->fmt);
+      src->fmt = NULL;
       return -1;
     }
 
@@ -223,44 +226,61 @@ int demux_probe(const char *url, struct demux_info *out, char *err, size_t errle
     t.password = pp.password[0] ? pp.password : NULL;
     t.timeout_s = 10;
 
-    bridge = avio_smbp_open(&t, err, errlen);
-    if (!bridge) {
-      avformat_free_context(fmt);
-      fmt = NULL;
+    src->bridge = avio_smbp_open(&t, err, errlen);
+    if (!src->bridge) {
+      avformat_free_context(src->fmt);
+      src->fmt = NULL;
       return -1;
     }
 
-    fmt->pb = bridge;
-    fmt->flags |= AVFMT_FLAG_CUSTOM_IO;   /* load-bearing — see the file header */
+    src->fmt->pb = src->bridge;
+    src->fmt->flags |= AVFMT_FLAG_CUSTOM_IO;   /* load-bearing — see the file header */
   }
 
   /* url is NULL on the bridge path: the input is already open, it is just not a URL. */
-  ret = avformat_open_input(&fmt, is_smbp ? NULL : url, NULL, NULL);
+  ret = avformat_open_input(&src->fmt, is_smbp ? NULL : url, NULL, NULL);
   if (ret < 0) {
     snprintf(err, errlen, "avformat_open_input failed (%d)", ret);
-    release(&fmt, &bridge);
+    demux_close(src);
     return -1;
   }
 
-  ret = avformat_find_stream_info(fmt, NULL);
+  ret = avformat_find_stream_info(src->fmt, NULL);
   if (ret < 0) {
     snprintf(err, errlen, "avformat_find_stream_info failed (%d)", ret);
-    release(&fmt, &bridge);
+    demux_close(src);
     return -1;
   }
 
-  put(out->container, sizeof out->container, fmt->iformat ? fmt->iformat->name : NULL);
-  out->duration_us = (fmt->duration == AV_NOPTS_VALUE) ? DEMUX_NO_DURATION
-                                                       : (long long)fmt->duration;
-
-  out->nb_streams = fmt->nb_streams > DEMUX_MAX_STREAMS ? DEMUX_MAX_STREAMS : fmt->nb_streams;
-  for (i = 0; i < (int)out->nb_streams; i++)
-    fill_stream(&out->streams[i], fmt->streams[i]);
-
-  release(&fmt, &bridge);
   return 0;
 
 fail:
-  release(&fmt, &bridge);
+  demux_close(src);   /* nothing is set yet after the FAILs above, so this is a no-op */
   return -1;
+}
+
+int demux_probe(const char *url, struct demux_info *out, char *err, size_t errlen) {
+  struct demux_source src;
+  int i;
+
+  memset(out, 0, sizeof *out);
+  out->duration_us = DEMUX_NO_DURATION;
+
+  if (demux_open(url, &src, err, errlen) != 0)   /* demux_open wrote the reason */
+    return -1;
+
+  put(out->container, sizeof out->container,
+      src.fmt->iformat ? src.fmt->iformat->name : NULL);
+  out->duration_us = (src.fmt->duration == AV_NOPTS_VALUE)
+                         ? DEMUX_NO_DURATION
+                         : (long long)src.fmt->duration;
+
+  out->nb_streams = src.fmt->nb_streams > DEMUX_MAX_STREAMS
+                        ? DEMUX_MAX_STREAMS
+                        : src.fmt->nb_streams;
+  for (i = 0; i < (int)out->nb_streams; i++)
+    fill_stream(&out->streams[i], src.fmt->streams[i]);
+
+  demux_close(&src);
+  return 0;
 }

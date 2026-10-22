@@ -7,7 +7,7 @@
         "golden.mp4"
       ],
       "container": "mov,mp4,m4a,3gp,3g2,mj2",
-      "duration_us": 2000000,
+      "duration_us": 8000000,
       "nb_streams": 5,
       "streams": [
         {
@@ -21,8 +21,8 @@
           "sample_rate": 0,
           "channels": 0,
           "channel_layout": "",
-          "duration_us": 2000000,
-          "nb_frames": 50,
+          "duration_us": 8000000,
+          "nb_frames": 200,
           "language": "eng"
         },
         {
@@ -36,8 +36,8 @@
           "sample_rate": 0,
           "channels": 0,
           "channel_layout": "",
-          "duration_us": 2000000,
-          "nb_frames": 50,
+          "duration_us": 8000000,
+          "nb_frames": 200,
           "language": "fra"
         },
         {
@@ -51,8 +51,8 @@
           "sample_rate": 44100,
           "channels": 1,
           "channel_layout": "mono",
-          "duration_us": 2000000,
-          "nb_frames": 88,
+          "duration_us": 8000000,
+          "nb_frames": 346,
           "language": "eng"
         },
         {
@@ -66,8 +66,8 @@
           "sample_rate": 44100,
           "channels": 1,
           "channel_layout": "mono",
-          "duration_us": 2000000,
-          "nb_frames": 88,
+          "duration_us": 8000000,
+          "nb_frames": 346,
           "language": "spa"
         },
         {
@@ -81,8 +81,8 @@
           "sample_rate": 0,
           "channels": 0,
           "channel_layout": "",
-          "duration_us": 6000000,
-          "nb_frames": 7,
+          "duration_us": 8000000,
+          "nb_frames": 9,
           "language": "fra"
         }
       ]
@@ -93,7 +93,7 @@
         "golden.mkv"
       ],
       "container": "matroska,webm",
-      "duration_us": 6023000,
+      "duration_us": 8023000,
       "nb_streams": 5,
       "streams": [
         {
@@ -167,7 +167,7 @@
           "sample_rate": 0,
           "channels": 0,
           "channel_layout": "",
-          "duration_us": 6023000,
+          "duration_us": 8023000,
           "nb_frames": 0,
           "language": "fra"
         }
@@ -181,6 +181,7 @@
         "high0.m4s",
         "high1.m4s",
         "high2.m4s",
+        "high3.m4s",
         "init_0.mp4",
         "init_1.mp4",
         "low.m3u8",
@@ -190,10 +191,12 @@
         "low1.vtt",
         "low2.m4s",
         "low2.vtt",
+        "low3.m4s",
+        "low3.vtt",
         "low_vtt.m3u8"
       ],
       "container": "hls",
-      "duration_us": 6000000,
+      "duration_us": 8000000,
       "nb_streams": 4,
       "streams": [
         {

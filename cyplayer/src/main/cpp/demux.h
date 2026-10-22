@@ -50,6 +50,27 @@ struct demux_info {
   struct demux_stream streams[DEMUX_MAX_STREAMS];
 };
 
+/* An OPENED source — the avformat context plus, on the bridge path, the AVIOContext that
+ * backs it.  They are owned together because the ownership rules in demux.c's header comment
+ * only make sense together: the bridge is ours (AVFMT_FLAG_CUSTOM_IO says so) and the context
+ * may or may not be, depending on which call failed.
+ *
+ * This exists so the smbp routing rule lives in exactly one place.  2.2's decode layer opens
+ * sources through here rather than re-implementing it, and demux_probe does too.  The struct
+ * tags are used instead of FFmpeg's typedefs so this header stays free of libavformat —
+ * re-typedef'ing the same tag is legal C11 but it is a thing to get wrong, and the tag form
+ * is the same type either way. */
+struct demux_source {
+  struct AVFormatContext *fmt;
+  struct AVIOContext *bridge;   /* NULL unless the url was smbp:// */
+};
+
+/* Opens `url` — through the D3 bridge if it is smbp://, straight to avformat otherwise — and
+ * runs avformat_find_stream_info.  On success the caller owns `src` and must close it; on
+ * failure nothing is left behind.  Returns 0, or -1 with a reason in `err`. */
+int  demux_open(const char *url, struct demux_source *src, char *err, size_t errlen);
+void demux_close(struct demux_source *src);
+
 /* Opens `url`, runs avformat_find_stream_info, and fills `out`.  Returns 0 on success, or
  * -1 with a reason in `err` — the reason is the point, because "it did not open" without
  * one cannot be told apart from a wrong path.  Everything it allocates is freed before it
