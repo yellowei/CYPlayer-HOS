@@ -149,6 +149,14 @@ OHOS sysroot 里**没有 OpenSSL**，只有鸿蒙自己的 `libohcrypto` / `libn
 
 选 **mbedtls**：纯 C、CMake 构建（本机 cmake 3.28 现成）、不碰 autotools 不碰 python、许可证干净（双许可取 Apache-2.0 侧）。备选 OpenSSL 功能最全但交叉编译重（perl + 汇编）；GnuTLS 要拖 libgpg-error / libgcrypt / nettle 整条链，放弃。
 
+### D15: HLS 的轨道选择读播放列表，不读流元数据
+2.1 的 golden-file 测试第一次跑红时量出来的（2026-10-21，设备侧 vs 原生 ffprobe 基线）。两条都是 FFmpeg HLS 路径自己的行为，不是我们的枚举写错——同一套枚举在 mp4 和 mkv 上与基线逐字段一致，语言标签也在。
+
+- **HLS 里没有任何流带语言。** golden 文件每条轨都要求了 eng/fra/spa，mp4 和 mkv 都带出来了；HLS 路径在写进 fMP4 track 的路上把它们丢了——直接 ffprobe `init_0.mp4`，两条流都答 `und`。语言只剩在 master 的 `EXT-X-MEDIA` 行里。
+- **字幕 rendition 在 master 层面不被枚举成流。** 探 master 答 4 条流 = 两个变体各自的 video+audio；`EXT-X-MEDIA:TYPE=SUBTITLES` 是播放列表结构，不进流列表。单独探 `low_vtt.m3u8` 它才答 webvtt——数据在，是 master 这一层看不见。
+
+**结论：`player-core-ffmpeg` 的"字幕轨的枚举与切换"在 HLS 上不能从 avformat 的流列表满足。** 轨道列表必须由播放列表构建（`EXT-X-MEDIA` / `EXT-X-STREAM-INF`），流列表只给单个变体内部的东西。落到实现：2.9（字幕解码与解析）、数据驱动的菜单树、以及任何"按语言选轨"的 UI 都要走这条路。原始测量记在 `tests/golden/expected.md` 的 HLS 一节。
+
 ## Risks / Trade-offs
 
 - [XComponent 回收与渲染生命周期是主打场景的最大不确定点] → D10 的 bind/unbind 契约先做 spike 验证（滚动 100 次无泄漏），再铺 UI。

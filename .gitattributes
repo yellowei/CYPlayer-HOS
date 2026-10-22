@@ -7,3 +7,8 @@
 *.mp4 binary
 *.mkv binary
 *.m4s binary
+# The HLS golden's playlists and subtitle files are text to a human, but the same rule
+# applies: the device test ran on the bytes FFmpeg wrote (LF), so a checkout that hands
+# back CRLF is testing something else.  Say so rather than trusting the parsers to cope.
+*.m3u8 binary
+*.vtt binary

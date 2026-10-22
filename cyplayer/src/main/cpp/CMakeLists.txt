@@ -55,7 +55,8 @@ set(DEP_LIBS
 
 add_library(cyplayer_native SHARED
   cyplayer_napi.c
-  avio_smbp.c)
+  avio_smbp.c
+  demux.c)
 
 target_link_libraries(cyplayer_native
   PRIVATE

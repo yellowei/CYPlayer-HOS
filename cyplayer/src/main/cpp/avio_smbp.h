@@ -25,7 +25,9 @@
 #include <libavformat/avio.h>
 
 /* Everything the bridge needs to reach one file.  `server` is host[:port]; `share` is the
- * share name; `path` is the path inside the share, leading '/'. */
+ * share name; `path` is the path inside the share with NO leading '/'.  That last part is
+ * measured, not stylistic — smb2_open fails when the path carries one (2026-10-21), which
+ * is why demux.c's URL parser strips it rather than passing the URL through. */
 struct smb_target {
   const char *server;
   const char *share;

@@ -3,13 +3,16 @@
  * ArkTS -> NAPI -> a .so that links FFmpeg, mbedtls, libsmb2, sonic and zlib, and calls
  * into each of them.
  *
- * Three functions:
- *   avVersion()   -> av_version_info().  The task's first verification point.
- *   depsReport()  -> touches mbedtls, zlib and sonic by name.  Without this the spec's
- *                    "静态链入交付的 .so" claim is vacuous for those three: a static
- *                    archive contributes only what is referenced, so an unreferenced one
- *                    simply is not in the .so at all, and nothing would notice.
- *   smbProbe()    -> the D3 bridge.  The task's second verification point.
+ * Four functions:
+ *   avVersion()    -> av_version_info().  The task's first verification point.
+ *   depsReport()   -> touches mbedtls, zlib and sonic by name.  Without this the spec's
+ *                     "静态链入交付的 .so" claim is vacuous for those three: a static
+ *                     archive contributes only what is referenced, so an unreferenced one
+ *                     simply is not in the .so at all, and nothing would notice.
+ *   smbProbe()     -> the D3 bridge.  The task's second verification point.
+ *   probeStreams() -> task 2.1's demux layer, exposed so the golden-file test can assert on
+ *                     it from ArkTS.  Thin on purpose: the thing under test is demux.c, and
+ *                     this function only marshals.
  *
  * The device half of 1.2 is what reads these; the build half is what this file is.
  */
@@ -28,6 +31,7 @@
 #include <sonic.h>
 
 #include "avio_smbp.h"
+#include "demux.h"
 
 /* hilog/log.h defines both of these itself (as 0 and NULL), so they have to be dropped
  * before they can be set — otherwise -Wmacro-redefined fires on every line. */
@@ -55,6 +59,22 @@ static char *arg_str(napi_env env, const napi_value *argv, size_t idx, char *buf
 static void set_str(napi_env env, napi_value obj, const char *key, const char *val) {
   napi_value v;
   napi_create_string_utf8(env, val ? val : "", val ? strlen(val) : 0, &v);
+  napi_set_named_property(env, obj, key, v);
+}
+
+/* Numbers go out as JS numbers, not strings, so the ArkTS test can compare them with ===
+ * against the baseline.  int64 is exact for every value here — the largest is a duration in
+ * microseconds of a six-second file, six million, nowhere near 2^53 — so there is no
+ * precision argument for stringifying them, and stringifying them would only add a parse. */
+static void set_i32(napi_env env, napi_value obj, const char *key, int32_t val) {
+  napi_value v;
+  napi_create_int32(env, val, &v);
+  napi_set_named_property(env, obj, key, v);
+}
+
+static void set_i64(napi_env env, napi_value obj, const char *key, long long val) {
+  napi_value v;
+  napi_create_int64(env, (int64_t)val, &v);
   napi_set_named_property(env, obj, key, v);
 }
 
@@ -176,11 +196,75 @@ static napi_value smbProbe(napi_env env, napi_callback_info info) {
   #undef NARG
 }
 
+/* Field names here are the demux.h struct fields verbatim, and that is deliberate: the
+ * baseline in tests/golden/expected.json is written with these same names so the ArkTS
+ * comparison is field-for-field with no mapping layer in between.  A mapping layer is where
+ * a test starts agreeing with itself instead of agreeing with the reference tool. */
+static void set_stream(napi_env env, napi_value obj, const struct demux_stream *s) {
+  set_i32(env, obj, "index", s->index);
+  set_str(env, obj, "codec_type", s->codec_type);
+  set_str(env, obj, "codec_name", s->codec_name);
+  set_str(env, obj, "profile", s->profile);
+  set_i32(env, obj, "width", s->width);
+  set_i32(env, obj, "height", s->height);
+  set_str(env, obj, "pix_fmt", s->pix_fmt);
+  set_i32(env, obj, "sample_rate", s->sample_rate);
+  set_i32(env, obj, "channels", s->channels);
+  set_str(env, obj, "channel_layout", s->channel_layout);
+  set_i64(env, obj, "duration_us", s->duration_us);
+  set_i64(env, obj, "nb_frames", s->nb_frames);
+  set_str(env, obj, "language", s->language);
+}
+
+static napi_value probeStreams(napi_env env, napi_callback_info info) {
+  napi_value argv[1];
+  size_t argc = 1;
+  char url[1024], err[256];
+  struct demux_info di;
+  napi_value out, arr, item;
+  uint32_t i;
+
+  if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) != napi_ok || argc < 1) {
+    napi_throw_error(env, NULL, "probeStreams(url)");
+    return NULL;
+  }
+  if (!arg_str(env, argv, 0, url, sizeof url)) {
+    napi_throw_error(env, NULL, "probeStreams: url must be a string");
+    return NULL;
+  }
+
+  if (demux_probe(url, &di, err, sizeof err) != 0) {
+    OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, LOG_TAG, "probe %{public}s: %{public}s",
+                 url, err);
+    napi_throw_error(env, NULL, err[0] ? err : "probe failed");
+    return NULL;
+  }
+
+  OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "probe %{public}s: %{public}u streams",
+               url, di.nb_streams);
+
+  napi_create_object(env, &out);
+  set_str(env, out, "container", di.container);
+  set_i64(env, out, "duration_us", di.duration_us);
+  set_i32(env, out, "nb_streams", (int32_t)di.nb_streams);
+
+  napi_create_array_with_length(env, di.nb_streams, &arr);
+  for (i = 0; i < di.nb_streams; i++) {
+    napi_create_object(env, &item);
+    set_stream(env, item, &di.streams[i]);
+    napi_set_element(env, arr, i, item);
+  }
+  napi_set_named_property(env, out, "streams", arr);
+
+  return out;
+}
+
 static napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor desc[] = {
-    { "avVersion",   NULL, avVersion,   NULL, NULL, NULL, napi_default, NULL },
-    { "depsReport",  NULL, depsReport,  NULL, NULL, NULL, napi_default, NULL },
-    { "smbProbe",    NULL, smbProbe,    NULL, NULL, NULL, napi_default, NULL },
+    { "avVersion",    NULL, avVersion,    NULL, NULL, NULL, napi_default, NULL },
+    { "depsReport",   NULL, depsReport,   NULL, NULL, NULL, napi_default, NULL },
+    { "smbProbe",     NULL, smbProbe,     NULL, NULL, NULL, napi_default, NULL },
+    { "probeStreams", NULL, probeStreams, NULL, NULL, NULL, napi_default, NULL },
   };
   napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
   return exports;

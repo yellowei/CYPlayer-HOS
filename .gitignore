@@ -19,4 +19,8 @@
 /.clang-tidy
 **/.test
 /.appanalyzer
-/oh-package-lock.json5
+# The template ignores the ROOT lock while the module locks (entry/, cyplayer/) are
+# tracked — which leaves the one dependency that lives only at the root unpinned. As of
+# 2.1 that is @ohos/hypium, so the root lock is un-ignored: the test dependency's resolved
+# version and integrity hash belong in the repo, or the next machine resolves them fresh.
+# (This repo pins things on purpose — see the sonic pin in third_party/build/.)

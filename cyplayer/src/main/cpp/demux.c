@@ -1,0 +1,266 @@
+/*
+ * Task 2.1's demux layer — see demux.h for what it is for.
+ *
+ * One routing rule, and it is the whole point of D3: smbp:// goes through the bridge,
+ * everything else goes straight to avformat.  Above this file a source is a source; the
+ * difference stops here.
+ *
+ * Two ownership facts read off the source rather than recalled, because both are the kind
+ * that silently double-free:
+ *   - avformat_open_input's documented custom-IO path is "preallocate the format context
+ *     and set its pb field", and a user-supplied context is freed on failure — so the
+ *     failure paths here must not free it again.
+ *   - avformat_close_input calls avio_close() on s->pb UNLESS AVFMT_FLAG_CUSTOM_IO is set
+ *     (libavformat/demux.c:384).  We supplied the pb, so the flag is not optional; without
+ *     it the bridge's AVIOContext gets closed by avformat and again by us.
+ */
+#include "demux.h"
+#include "avio_smbp.h"
+
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+
+#include <libavformat/avformat.h>
+#include <libavformat/avio.h>
+
+#include <libavcodec/codec_par.h>
+#include <libavcodec/codec_desc.h> /* AVCodecDescriptor, avcodec_descriptor_get */
+#include <libavcodec/codec_id.h>   /* avcodec_profile_name */
+#include <libavcodec/defs.h>       /* AV_PROFILE_UNKNOWN — it lives here, not in codec_id.h */
+
+#include <libavutil/avutil.h>      /* av_get_media_type_string, AV_NOPTS_VALUE, AV_TIME_BASE */
+#include <libavutil/channel_layout.h>
+#include <libavutil/dict.h>
+#include <libavutil/error.h>
+#include <libavutil/mathematics.h> /* av_rescale_q */
+#include <libavutil/pixdesc.h>
+#include <libavutil/rational.h>
+
+#define SMBP_PREFIX "smbp://"
+
+/* Fixed buffers, no allocation on the path under test — the smoke test should be failing
+ * for reasons to do with demuxing, not with our bookkeeping. */
+struct smbp_parts {
+  char server[256], share[256], path[256];
+  char user[128], password[128];
+};
+
+static void put(char *dst, size_t n, const char *src) {
+  if (!dst || n == 0)
+    return;
+  if (!src) {
+    dst[0] = '\0';
+    return;
+  }
+  snprintf(dst, n, "%s", src);
+}
+
+#define FAIL(reason) do { snprintf(err, errlen, "%s", (reason)); goto fail; } while (0)
+
+/* Per-stream duration lives in the stream's own time base, so it needs rescaling; and for
+ * some containers avformat does not report it at all (matroska among them — measured on the
+ * golden files, ffprobe answers N/A there where mp4 answers 2.000000).  "Not reported" is
+ * therefore a value of its own, not zero: a baseline that cannot tell those apart cannot
+ * catch a regression that turns a reported duration into an unreported one. */
+static long long duration_to_us(int64_t d, AVRational tb) {
+  const AVRational us = { 1, 1000000 };
+
+  if (d == AV_NOPTS_VALUE || d == 0)
+    return DEMUX_NO_DURATION;
+  if (tb.num <= 0 || tb.den <= 0)
+    return DEMUX_NO_DURATION;
+  return (long long)av_rescale_q(d, tb, us);
+}
+
+/* smbp://[user[:password]@]server[:port]/share/path
+ *
+ * `path` comes out share-relative with NO leading slash.  That is measured, not stylistic:
+ * libsmb2's smb2_open fails when the path carries one (2026-10-21, the probe went through
+ * the moment the slash came off), so the URL form and the bridge argument differ here and
+ * the conversion belongs in this function. */
+static int parse_smbp(const char *url, struct smbp_parts *pp, char *err, size_t errlen) {
+  const char *p = url + strlen(SMBP_PREFIX);
+  const char *at = strchr(p, '@');
+  const char *slash, *seg2;
+  size_t n;
+
+  memset(pp, 0, sizeof *pp);
+
+  if (at) {
+    const char *c = strchr(p, ':');
+    if (c && c < at) {                                   /* user:password@ */
+      n = (size_t)(c - p);
+      if (n >= sizeof pp->user) FAIL("smbp: user too long");
+      memcpy(pp->user, p, n); pp->user[n] = '\0';
+      n = (size_t)(at - c - 1);
+      if (n >= sizeof pp->password) FAIL("smbp: password too long");
+      memcpy(pp->password, c + 1, n); pp->password[n] = '\0';
+    } else {
+      n = (size_t)(at - p);
+      if (n >= sizeof pp->user) FAIL("smbp: user too long");
+      memcpy(pp->user, p, n); pp->user[n] = '\0';
+    }
+    p = at + 1;
+  }
+
+  slash = strchr(p, '/');
+  if (!slash || !slash[1])
+    FAIL("smbp url needs server and share: smbp://[user[:pass]@]server/share/path");
+
+  n = (size_t)(slash - p);
+  if (n >= sizeof pp->server) FAIL("smbp: server too long");
+  memcpy(pp->server, p, n); pp->server[n] = '\0';
+  /* A :port stays attached — smb_target.server is documented as host[:port], so splitting
+   * it here would only add a place to be wrong. */
+
+  seg2 = slash + 1;
+  slash = strchr(seg2, '/');
+  if (!slash || !slash[1])
+    FAIL("smbp url needs a path inside the share");
+
+  n = (size_t)(slash - seg2);
+  if (n >= sizeof pp->share) FAIL("smbp: share too long");
+  memcpy(pp->share, seg2, n); pp->share[n] = '\0';
+
+  /* No leading slash — see the comment above. */
+  put(pp->path, sizeof pp->path, slash + 1);
+
+  return 0;
+
+fail:
+  return -1;
+}
+
+static void fill_stream(struct demux_stream *ds, const AVStream *st) {
+  const AVCodecParameters *par = st->codecpar;
+  const AVDictionaryEntry *lang;
+  char buf[128];
+
+  ds->index = (int)st->index;
+  put(ds->codec_type, sizeof ds->codec_type, av_get_media_type_string(par->codec_type));
+
+  /* The descriptor gives the codec name without opening a decoder, which is the whole
+   * idea of a probe — opening a decoder per stream is 2.2's job. */
+  if (par->codec_id != AV_CODEC_ID_NONE) {
+    const AVCodecDescriptor *desc = avcodec_descriptor_get(par->codec_id);
+    put(ds->codec_name, sizeof ds->codec_name, desc ? desc->name : NULL);
+  }
+
+  /* avcodec_profile_name takes the id directly, which is what we have; the codec-based
+   * av_get_profile_name would need a opened AVCodec, which a probe does not have. */
+  if (par->profile != AV_PROFILE_UNKNOWN)
+    put(ds->profile, sizeof ds->profile, avcodec_profile_name(par->codec_id, par->profile));
+
+  if (par->codec_type == AVMEDIA_TYPE_VIDEO) {
+    ds->width = par->width;
+    ds->height = par->height;
+    if (par->format != AV_PIX_FMT_NONE)
+      put(ds->pix_fmt, sizeof ds->pix_fmt, av_get_pix_fmt_name(par->format));
+  }
+
+  if (par->codec_type == AVMEDIA_TYPE_AUDIO) {
+    ds->sample_rate = par->sample_rate;
+    ds->channels = par->ch_layout.nb_channels;
+    if (par->ch_layout.nb_channels > 0 &&
+        av_channel_layout_describe(&par->ch_layout, buf, sizeof buf) > 0)
+      put(ds->channel_layout, sizeof ds->channel_layout, buf);
+  }
+
+  ds->duration_us = duration_to_us(st->duration, st->time_base);
+  ds->nb_frames = (long long)st->nb_frames;
+
+  lang = av_dict_get(st->metadata, "language", NULL, 0);
+  put(ds->language, sizeof ds->language, lang ? lang->value : NULL);
+}
+
+/* One cleanup path, used by every exit.  It has to be one path: avformat_open_input frees a
+ * user-supplied context on failure and sets the caller's pointer to NULL, so a hand-written
+ * per-branch cleanup either double-frees or leaks, and it is the double-free that shows up
+ * three days later.  The bridge is ours on every path — avformat never owned it, which is
+ * exactly what AVFMT_FLAG_CUSTOM_IO records. */
+static void release(AVFormatContext **pfmt, AVIOContext **pbridge) {
+  if (*pfmt)
+    avformat_close_input(pfmt);   /* sets it to NULL itself */
+  if (*pbridge) {
+    avio_smbp_close(*pbridge);
+    *pbridge = NULL;
+  }
+}
+
+int demux_probe(const char *url, struct demux_info *out, char *err, size_t errlen) {
+  struct smbp_parts pp;
+  struct smb_target t;
+  AVIOContext *bridge = NULL;
+  AVFormatContext *fmt = NULL;
+  int is_smbp, i, ret;
+
+  err[0] = '\0';
+  memset(out, 0, sizeof *out);
+  out->duration_us = DEMUX_NO_DURATION;
+
+  if (!url || !url[0])
+    FAIL("no url given");
+
+  is_smbp = (strncmp(url, SMBP_PREFIX, strlen(SMBP_PREFIX)) == 0);
+
+  fmt = avformat_alloc_context();
+  if (!fmt)
+    FAIL("out of memory");
+
+  if (is_smbp) {
+    if (parse_smbp(url, &pp, err, errlen) != 0) {   /* parse wrote the reason */
+      avformat_free_context(fmt);
+      fmt = NULL;
+      return -1;
+    }
+
+    memset(&t, 0, sizeof t);
+    t.server = pp.server;
+    t.share = pp.share;
+    t.path = pp.path;
+    t.user = pp.user[0] ? pp.user : NULL;
+    t.password = pp.password[0] ? pp.password : NULL;
+    t.timeout_s = 10;
+
+    bridge = avio_smbp_open(&t, err, errlen);
+    if (!bridge) {
+      avformat_free_context(fmt);
+      fmt = NULL;
+      return -1;
+    }
+
+    fmt->pb = bridge;
+    fmt->flags |= AVFMT_FLAG_CUSTOM_IO;   /* load-bearing — see the file header */
+  }
+
+  /* url is NULL on the bridge path: the input is already open, it is just not a URL. */
+  ret = avformat_open_input(&fmt, is_smbp ? NULL : url, NULL, NULL);
+  if (ret < 0) {
+    snprintf(err, errlen, "avformat_open_input failed (%d)", ret);
+    release(&fmt, &bridge);
+    return -1;
+  }
+
+  ret = avformat_find_stream_info(fmt, NULL);
+  if (ret < 0) {
+    snprintf(err, errlen, "avformat_find_stream_info failed (%d)", ret);
+    release(&fmt, &bridge);
+    return -1;
+  }
+
+  put(out->container, sizeof out->container, fmt->iformat ? fmt->iformat->name : NULL);
+  out->duration_us = (fmt->duration == AV_NOPTS_VALUE) ? DEMUX_NO_DURATION
+                                                       : (long long)fmt->duration;
+
+  out->nb_streams = fmt->nb_streams > DEMUX_MAX_STREAMS ? DEMUX_MAX_STREAMS : fmt->nb_streams;
+  for (i = 0; i < (int)out->nb_streams; i++)
+    fill_stream(&out->streams[i], fmt->streams[i]);
+
+  release(&fmt, &bridge);
+  return 0;
+
+fail:
+  release(&fmt, &bridge);
+  return -1;
+}

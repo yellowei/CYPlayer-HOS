@@ -4,5 +4,7 @@
   "version": "1.0.0",
   "description": "CYPlayer ported to HarmonyOS — HAR library + demo entry module",
   "dependencies": {},
-  "devDependencies": {}
+  "devDependencies": {
+    "@ohos/hypium": "1.0.30"
+  }
 }

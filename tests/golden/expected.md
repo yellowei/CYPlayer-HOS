@@ -191,8 +191,9 @@ the group keys are the full words `agroup:` / `sgroup:` / `language:`; no output
 stream may be referenced by two variant definitions; and a subtitle cannot be a
 variant of its own, so it rides inside one and inherits that variant language.
 
-So the HLS subtitle is eng, not the fra the other two files carry.  That is the
-muxer limit, not sloppiness.
+So the HLS subtitle is authored as eng, not the fra the other two files carry.  That is
+the muxer limit, not sloppiness — and read the next section before taking `eng`
+literally: it is what the playlist says, not what the stream says.
 
 ```
 #EXTM3U
@@ -205,6 +206,26 @@ low.m3u8
 high.m3u8
 
 ```
+
+Two things the probe cannot see here.  Both were measured 2026-10-21, and both are
+FFmpeg's own behaviour rather than ours — which is exactly why they are written down
+instead of being smoothed over:
+
+- **No stream in the HLS golden carries a language.**  golden.sh asks for eng/fra/spa
+  on every track, and the mp4 and the mkv both come out with them; the HLS path drops
+  them on the way into the fMP4 tracks — ffprobe on `init_0.mp4` answers `und` for
+  both of its streams.  The language survives only in the master playlist's own
+  EXT-X-MEDIA line.  So a player that wants HLS track selection has to read the
+  language off the playlist, not off the stream — which is a design fact, not a
+  test-fixture quirk.
+- **The subtitle rendition is not enumerated as a stream at all.**  Probing the master
+  answers four streams: the two variants' video and audio.  The HLS demuxer builds its
+  stream list from variant streams only, and an EXT-X-MEDIA `TYPE=SUBTITLES` rendition
+  is playlist structure, not a stream.  Probed on its own, `low_vtt.m3u8` does answer
+  webvtt — so the data is there, it is the master-level view that does not carry it.
+
+So the HLS row of the baseline is four streams, every one of them `und`.  The mp4 and
+the mkv are what carry the language-tagging requirement; HLS cannot.
 
 ## The subtitle cues — the checkable part
 

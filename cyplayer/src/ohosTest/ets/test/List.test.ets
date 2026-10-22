@@ -1,0 +1,10 @@
+import goldenDemuxTest from './GoldenDemux.test';
+import abilityTest from './Ability.test';
+
+export default function testsuite() {
+  // The placeholder runs first on purpose: if the golden suite fails to even load the
+  // .so, this one still reports, and "the harness works, the golden is wrong" is a
+  // different diagnosis from "nothing in this module runs".
+  abilityTest();
+  goldenDemuxTest();
+}

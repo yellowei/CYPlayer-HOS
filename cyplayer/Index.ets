@@ -26,6 +26,30 @@ export interface SmbProbeResult {
   head: string;
 }
 
+/* Mirrors the .d.ts — see the note at the top of the file. */
+export interface StreamInfo {
+  index: number;
+  codec_type: string;
+  codec_name: string;
+  profile: string;
+  width: number;
+  height: number;
+  pix_fmt: string;
+  sample_rate: number;
+  channels: number;
+  channel_layout: string;
+  duration_us: number;   /* -1 when the container does not report it */
+  nb_frames: number;
+  language: string;
+}
+
+export interface ProbeResult {
+  container: string;
+  duration_us: number;
+  nb_streams: number;
+  streams: StreamInfo[];
+}
+
 export function avVersion(): string {
   return native.avVersion();
 }
@@ -37,4 +61,8 @@ export function depsReport(): DepsReport {
 export function smbProbe(server: string, share: string, path: string,
                          user?: string, password?: string, domain?: string): SmbProbeResult {
   return native.smbProbe(server, share, path, user, password, domain);
+}
+
+export function probeStreams(url: string): ProbeResult {
+  return native.probeStreams(url);
 }
