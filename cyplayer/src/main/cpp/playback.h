@@ -21,6 +21,7 @@
 #define CYPLAYER_PLAYBACK_H
 
 #include <stddef.h>
+#include <stdint.h>   /* the rgb sink's uint8_t pixels */
 
 /* Start playing stream_index of url through the registered XComponent's surface, in mode
  * (render_gles.h's three).  Returns 0, or -1 with the reason in err.  Asynchronous: the call
@@ -30,6 +31,16 @@ int playback_start(const char *url, int stream_index, int mode, char *err, size_
 /* Switch the adaptation mode during playback — the spec's "switchable mid-playback"; the next
  * frame uses it. */
 void playback_set_mode(int mode);
+
+/* The RGB fallback path (task 2.5, D4's "回退路径用 ArkUI Image + PixelMap"): a frame whose
+ * format is not yuv420p is converted to RGBA (swscale) and handed to this sink — the UI layer
+ * displays it.  The per-frame copy to the UI layer is the fallback's cost; the YUV main path is
+ * the one that must not pay it (the spec's YUV requirement says exactly that).  The sink runs on
+ * the playback thread and must not block long — the NAPI layer registers a threadsafe-function
+ * sink here; the ArkTS side builds a PixelMap per frame.  The fallback event is logged once, the
+ * first time a session takes this path.  NULL sink: fallback frames are logged and skipped. */
+typedef void (*playback_rgb_sink_fn)(const uint8_t *rgba, int w, int h, int stride);
+void playback_set_rgb_sink(playback_rgb_sink_fn fn);
 
 /* Stop, join, tear the pipeline down.  Idempotent when nothing is running. */
 void playback_stop(void);

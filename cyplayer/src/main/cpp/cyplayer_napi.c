@@ -49,6 +49,88 @@
 #include "xcomp.h"
 #include "playback.h"
 
+/* The RGB fallback bridge (task 2.5) — see playback.h's playback_set_rgb_sink.  The playback
+ * thread posts RGBA frames through a threadsafe function; the JS thread builds a PixelMap per
+ * frame (D4's "回退路径用 ArkUI Image + PixelMap").  The per-frame copy is the fallback's cost —
+ * the YUV main path is the one that must not pay it (design line 11). */
+typedef struct {
+  int w, h, stride;
+  size_t len;
+  uint8_t data[];              /* the RGBA pixels, copied here by the sink — the caller's buffer
+                                  dies the moment the sink returns */
+} rgb_pkt;
+
+static napi_threadsafe_function g_rgb_tsfn;
+static napi_ref g_rgb_jsfn;
+
+static void rgb_buf_finalize(napi_env env, void *info, void *hint) {
+  (void)env; (void)info;
+  free(hint);                  /* the packet — the ArrayBuffer wrapped its payload */
+}
+
+static void rgb_call_js(napi_env env, napi_value js_cb, void *context, void *data) {
+  rgb_pkt *pkt = (rgb_pkt *)data;
+  napi_value buf, w_v, h_v, s_v, global, argv[4];
+
+  (void)context;
+  if (!js_cb) { free(pkt); return; }   /* the tsfn is torn down — nothing to call */
+  if (napi_create_external_arraybuffer(env, pkt->data, pkt->len, rgb_buf_finalize, pkt,
+                                       &buf) != napi_ok) {
+    free(pkt);
+    return;
+  }
+  napi_create_int32(env, pkt->w, &w_v);
+  napi_create_int32(env, pkt->h, &h_v);
+  napi_create_int32(env, pkt->stride, &s_v);
+  argv[0] = buf; argv[1] = w_v; argv[2] = h_v; argv[3] = s_v;
+  napi_get_global(env, &global);
+  napi_call_function(env, global, js_cb, 4, argv, NULL);
+  /* the packet's lifetime now belongs to the ArrayBuffer's finalize */
+}
+
+static void rgb_sink(const uint8_t *rgba, int w, int h, int stride) {
+  rgb_pkt *pkt;
+  size_t len = (size_t)h * (size_t)stride;
+
+  if (!g_rgb_tsfn)
+    return;
+  pkt = malloc(offsetof(rgb_pkt, data) + len);
+  if (!pkt)
+    return;
+  pkt->w = w; pkt->h = h; pkt->stride = stride; pkt->len = len;
+  memcpy(pkt->data, rgba, len);
+  if (napi_call_threadsafe_function(g_rgb_tsfn, pkt, napi_tsfn_nonblocking) != napi_ok)
+    free(pkt);   /* queue full or closed — drop the frame; the fallback must not block the pipeline */
+}
+
+static napi_value setRgbFallbackCallback(napi_env env, napi_callback_info info) {
+  napi_value argv[1], resource_name;
+  size_t argc = 1;
+
+  if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) != napi_ok || argc < 1) {
+    napi_throw_error(env, NULL, "setRgbFallbackCallback(fn)");
+    return NULL;
+  }
+  if (g_rgb_tsfn) {
+    napi_release_threadsafe_function(g_rgb_tsfn, napi_tsfn_release);
+    g_rgb_tsfn = NULL;
+  }
+  if (g_rgb_jsfn) {
+    napi_delete_reference(env, g_rgb_jsfn);
+    g_rgb_jsfn = NULL;
+  }
+  napi_create_reference(env, argv[0], 1, &g_rgb_jsfn);   /* keep the JS fn alive across frames */
+  napi_create_string_utf8(env, "cyplayer_rgb_fallback", NAPI_AUTO_LENGTH, &resource_name);
+  if (napi_create_threadsafe_function(env, argv[0], NULL, resource_name, 0, 1, NULL, NULL, NULL,
+                                      rgb_call_js, &g_rgb_tsfn) != napi_ok) {
+    napi_throw_error(env, NULL, "setRgbFallbackCallback: threadsafe function failed");
+    return NULL;
+  }
+  playback_set_rgb_sink(rgb_sink);
+  OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "rgb fallback bridge up");
+  return NULL;
+}
+
 /* hilog/log.h defines both of these itself (as 0 and NULL), so they have to be dropped
  * before they can be set — otherwise -Wmacro-redefined fires on every line. */
 #undef LOG_DOMAIN
@@ -555,6 +637,7 @@ static napi_value Init(napi_env env, napi_value exports) {
     { "playVideo",    NULL, playVideo,    NULL, NULL, NULL, napi_default, NULL },
     { "setMode",      NULL, setMode,      NULL, NULL, NULL, napi_default, NULL },
     { "stopVideo",    NULL, stopVideo,    NULL, NULL, NULL, napi_default, NULL },
+    { "setRgbFallbackCallback", NULL, setRgbFallbackCallback, NULL, NULL, NULL, napi_default, NULL },
   };
   napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
   return exports;

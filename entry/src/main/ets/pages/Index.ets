@@ -8,8 +8,9 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
+import { image } from '@kit.ImageKit';
 import { CYPLAYER_SCAFFOLD, avVersion, depsReport, smbProbe, DepsReport, SmbProbeResult,
-  registerXComponent, playVideo, setMode, stopVideo,
+  registerXComponent, playVideo, setMode, stopVideo, setRgbFallbackCallback,
   RENDER_MODE_LETTERBOX, RENDER_MODE_CROPFILL, RENDER_MODE_STRETCH } from 'cyplayer';
 
 const DOMAIN = 0xC123;
@@ -56,22 +57,62 @@ struct Index {
   @State playStream: number = 0;   /* golden.mp4's video stream — see tests/golden/expected.json */
   @State playMode: number = RENDER_MODE_LETTERBOX;
   @State playOut: string = '(not started)';
+  /* Task 2.5's RGB fallback display (D4: ArkUI Image + PixelMap).  The native bridge calls the
+   * callback per fallback frame; the PixelMap here is what the Image component shows. */
+  @State fallbackPix: image.PixelMap | null = null;
+  @State showFallback: boolean = false;
+
+  aboutToAppear() {
+    setRgbFallbackCallback((buf: ArrayBuffer, w: number, h: number, stride: number) => {
+      try {
+        /* InitializationOptions has no stride field — createPixelMapSync wants packed rows.
+         * The native side's dst stride is w*4 (playback.c's swscale), so the buffer usually
+         * already is packed; repack the rows when it isn't. */
+        let data = buf;
+        if (stride !== w * 4) {
+          data = new ArrayBuffer(w * 4 * h);
+          const dst = new Uint8Array(data);
+          for (let y = 0; y < h; y++)
+            dst.set(new Uint8Array(buf, y * stride, w * 4), y * w * 4);
+        }
+        const pm = image.createPixelMapSync(data, {
+          size: { width: w, height: h },
+          pixelFormat: image.PixelMapFormat.RGBA_8888,
+        });
+        if (this.fallbackPix)
+          this.fallbackPix.release();   /* fire-and-forget — the fallback path, test rates */
+        this.fallbackPix = pm;
+        this.showFallback = true;
+        hilog.info(DOMAIN, TAG, 'fallback frame %{public}dx%{public}d stride %{public}d',
+          w, h, stride);
+      } catch (e) {
+        hilog.error(DOMAIN, TAG, 'fallback PixelMap failed: %{public}s', (e as Error).message);
+      }
+    });
+  }
 
   /* The demo ships its sample (golden.mp4 in rawfile — the canonical golden, the one
    * tests/golden/expected.json's baseline was generated from); the first Play copies it into the
    * sandbox so the native side gets a plain path.  A typed path is used as-is — the tester's own
    * file is theirs to place. */
   private ensureSample(): string {
-    if (this.playPath)
-      return this.playPath;
     const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-    const dst = ctx.filesDir + '/golden.mp4';
+    let name = 'golden.mp4';
+    if (this.playPath) {
+      /* A bare rawfile name (e.g. 'rgbmov.mov' — the constructed non-YUV source) = a shipped
+       * sample; a path with slashes is used as-is. */
+      if (!this.playPath.includes('/'))
+        name = this.playPath;
+      else
+        return this.playPath;
+    }
+    const dst = ctx.filesDir + '/' + name;
     if (!fs.accessSync(dst)) {
-      const data = ctx.resourceManager.getRawFileContentSync('golden.mp4');
+      const data = ctx.resourceManager.getRawFileContentSync(name);
       const fd = fs.openSync(dst, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE);
       fs.writeSync(fd.fd, data.buffer);
       fs.closeSync(fd);
-      hilog.info(DOMAIN, TAG, 'copied rawfile golden.mp4 -> %{public}s', dst);
+      hilog.info(DOMAIN, TAG, 'copied rawfile %{public}s -> %{public}s', name, dst);
     }
     return dst;
   }
@@ -156,6 +197,13 @@ struct Index {
         })
         .width('100%')
         .height(200)
+
+      /* The RGB fallback display — appears when a frame's format cannot take the YUV path. */
+      if (this.showFallback) {
+        Image(this.fallbackPix)
+          .width('100%')
+          .height(200)
+      }
 
       TextInput({ text: this.playPath, placeholder: 'empty = shipped golden.mp4; or a path the app can open' })
         .onChange((v: string) => { this.playPath = v; })

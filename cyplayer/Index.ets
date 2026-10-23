@@ -179,3 +179,9 @@ export function setMode(mode: number): void {
 export function stopVideo(): void {
   native.stopVideo();
 }
+
+/* Mirrors the .d.ts — see the note at the top of the file. */
+export function setRgbFallbackCallback(cb: (buffer: ArrayBuffer, width: number, height: number,
+                                            stride: number) => void): void {
+  native.setRgbFallbackCallback(cb);
+}

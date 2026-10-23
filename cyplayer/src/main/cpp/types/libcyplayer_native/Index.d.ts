@@ -163,3 +163,10 @@ export function registerXComponent(surfaceId: string, width: number, height: num
 export function playVideo(url: string, streamIndex: number, mode: number): void;
 export function setMode(mode: number): void;
 export function stopVideo(): void;
+
+/* Task 2.5's RGB fallback bridge: the callback runs on the JS thread once per frame whose format
+ * cannot take the YUV main path (the frame arrives as RGBA, stride in bytes per row).  The
+ * ArkTS side builds a PixelMap per frame and shows it via an Image component (D4).  The buffer
+ * is only valid during the call — copy what you keep. */
+export function setRgbFallbackCallback(cb: (buffer: ArrayBuffer, width: number, height: number,
+                                            stride: number) => void): void;

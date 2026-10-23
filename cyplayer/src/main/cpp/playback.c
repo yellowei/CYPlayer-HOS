@@ -18,6 +18,7 @@
 #include <string.h>
 #include <pthread.h>
 #include <time.h>
+#include <unistd.h>   /* usleep — the surface wait and the EOF hold */
 
 #include <libavformat/avformat.h>
 #include <libavformat/avio.h>
@@ -31,7 +32,9 @@
 #include <libavutil/error.h>
 #include <libavutil/frame.h>
 #include <libavutil/mem.h>
+#include <libavutil/pixdesc.h>   /* (not needed for the call itself, but swscale's enums want pixfmt) */
 #include <libavutil/rational.h>
+#include <libswscale/swscale.h>  /* the RGB fallback's format conversion (task 2.5) */
 
 #include <hilog/log.h>
 
@@ -48,13 +51,60 @@ struct playback {
   volatile int stop;
   int stream_index;
   AVRational tb;                  /* the stream's time base — the same conversion decode.c uses */
+  int fallback_logged;            /* the spec's one log event, once per session */
 };
 
 static struct playback *g_pb;     /* single instance for 2.4 — see playback.h */
 
+static playback_rgb_sink_fn g_rgb_sink;   /* set by the NAPI layer — see playback.h */
+
+void playback_set_rgb_sink(playback_rgb_sink_fn fn) {
+  g_rgb_sink = fn;
+}
+
+/* Task 2.5's RGB fallback — see playback.h: swscale converts the frame to RGBA (the format the
+ * UI layer's PixelMap wants), the sink crosses the bridge.  The buffer is freed the moment the
+ * sink returns — the sink must take what it needs before returning (the NAPI side copies into
+ * its packet; the fallback path is allowed to copy, that is what makes it the fallback). */
+static void rgb_fallback(struct playback *p, AVFrame *f) {
+  struct SwsContext *sws;
+  uint8_t *rgba = NULL;
+  uint8_t *dst[4];
+  int dst_ls[4];
+
+  if (!g_rgb_sink) {
+    OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
+                 "playback: frame format %d is not yuv420p and no fallback sink is set — skipped",
+                 f->format);
+    return;
+  }
+  if (!p->fallback_logged) {
+    p->fallback_logged = 1;
+    OH_LOG_Print(LOG_APP, LOG_WARN, LOG_DOMAIN, LOG_TAG,
+                 "playback: RGB fallback engaged — frame format %{public}d cannot take the YUV path",
+                 f->format);
+  }
+  rgba = malloc((size_t)f->width * (size_t)f->height * 4);
+  if (!rgba)
+    return;
+  dst_ls[0] = f->width * 4;
+  dst[0] = rgba;
+  sws = sws_getContext(f->width, f->height, (enum AVPixelFormat)f->format,
+                       f->width, f->height, AV_PIX_FMT_RGBA, SWS_POINT, NULL, NULL, NULL);
+  if (sws) {
+    if (sws_scale(sws, (const uint8_t *const *)f->data, f->linesize, 0, f->height, dst, dst_ls) > 0)
+      g_rgb_sink(rgba, f->width, f->height, dst_ls[0]);
+    sws_freeContext(sws);
+  } else {
+    OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, LOG_TAG,
+                 "playback: sws_getContext(%d -> RGBA) failed", f->format);
+  }
+  free(rgba);
+}
+
 /* Draw when the frame's pts comes due against a CLOCK_MONOTONIC clock anchored at the first
  * frame's pts.  A frame with no pts draws immediately (there is nothing to pace against). */
-static void pace(struct playback *p, long long pts_us, int *have_t0, struct timespec *t0) {
+static void pace(long long pts_us, int *have_t0, struct timespec *t0) {
   struct timespec now, ts;
   long long elapsed_us, due_us;
 
@@ -81,17 +131,16 @@ static void draw_frame(struct playback *p, struct renderer *r, int *have_t0,
   AVFrame *f = p->frame;
   long long pts_us;
 
-  if (f->format != AV_PIX_FMT_YUV420P) {
-    OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
-                 "playback: frame format %d is not yuv420p — skipped (the fallback path is 2.5's)",
-                 f->format);
-    return;
-  }
+  /* Pace first, then route — the schedule is the pipeline's; the path is the frame's. */
   pts_us = (f->pts == AV_NOPTS_VALUE) ? -1
          : (long long)av_rescale_q(f->pts, p->tb, (AVRational){ 1, 1000000 });
-  pace(p, pts_us, have_t0, t0);
+  pace(pts_us, have_t0, t0);
   if (p->stop)
     return;
+  if (f->format != AV_PIX_FMT_YUV420P) {
+    rgb_fallback(p, f);
+    return;
+  }
   renderer_draw(r, f->data[0], f->linesize[0], f->data[1], f->linesize[1],
                 f->data[2], f->linesize[2], f->width, f->height);
 }
