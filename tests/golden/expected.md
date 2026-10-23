@@ -90,7 +90,7 @@ and the three subtitle cues.
     "nb_streams": 5,
     "format_name": "mov,mp4,m4a,3gp,3g2,mj2",
     "duration": "8.000000",
-    "size": "777940",
+    "size": "873005",
     "tags": {
       "major_brand": "isom",
       "minor_version": "512",
@@ -171,7 +171,7 @@ and the three subtitle cues.
     "nb_streams": 5,
     "format_name": "matroska,webm",
     "duration": "8.023000",
-    "size": "776854",
+    "size": "871945",
     "tags": {
       "COMPATIBLE_BRANDS": "isomiso2mp41",
       "MAJOR_BRAND": "isom",
@@ -199,10 +199,10 @@ literally: it is what the playlist says, not what the stream says.
 #EXTM3U
 #EXT-X-VERSION:7
 #EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="sub",NAME="subtitle_0",DEFAULT=YES,LANGUAGE="eng",URI="low_vtt.m3u8"
-#EXT-X-STREAM-INF:BANDWIDTH=409195,AVERAGE-BANDWIDTH=390102,RESOLUTION=160x120,AUDIO="group_aud",SUBTITLES="sub"
+#EXT-X-STREAM-INF:BANDWIDTH=488446,AVERAGE-BANDWIDTH=467939,RESOLUTION=160x120,AUDIO="group_aud",SUBTITLES="sub"
 low.m3u8
 
-#EXT-X-STREAM-INF:BANDWIDTH=607112,AVERAGE-BANDWIDTH=597073,RESOLUTION=320x240,AUDIO="group_aud",SUBTITLES="sub"
+#EXT-X-STREAM-INF:BANDWIDTH=715409,AVERAGE-BANDWIDTH=699649,RESOLUTION=320x240,AUDIO="group_aud",SUBTITLES="sub"
 high.m3u8
 
 ```

@@ -57,6 +57,14 @@
  * a byte budget in disguise: 128 records is a bound on the queue, the window is a bound on
  * the buffering, and neither is a memory target.
  *
+ * THE HARDWARE PATH (task 2.3, design D6) shares this struct and this queue, and reports a
+ * SUBSET per frame — which is the contract the 2.3 test compares on, and the reason it does not
+ * compare the rest.  Verified against the installed SDK headers (2026-10-23), full table in
+ * decode_hw.c's header: pts, key, width, height are honest on both paths; pix_fmt is each path's
+ * own (they differ by construction); duration and pict_type are hardware blind spots.  The
+ * switch (use_hw below) applies to h264 and h265 sources only — D6 names exactly those two —
+ * and default software is the spec's own default, not a preference.
+ *
  * ONE THREAD PER CALL, decoding ONE STREAM.  A running player wants one demux thread feeding
  * N per-stream queues (av_read_frame is per-AVFormatContext, so N threads cannot each call it
  * on the same context and be safe), and that fan-out is 2.8's concurrency model — it is named
@@ -125,6 +133,13 @@ struct decode_stats {
   long long peak_buffered_us;   /* high-water mark of queued duration, over the whole run */
   long long dropped_nonkey;     /* frames the policy dropped — the shrink the spec asks for */
   int shrank;                   /* 1 if the policy ever fired at all */
+  int fell_back;                /* task 2.3's 回退 event, reported once per run: 1 if hardware
+                                   was asked for, the codec WAS h264/h265 (the switch only
+                                   applies to those two — on anything else it is a no-op, and a
+                                   no-op is not an event), and the hardware init failed.  The
+                                   run CONTINUES on the software path — the spec's 不中断播放.
+                                   The full event bridge to ArkTS is 2.7; this field is the
+                                   observable until then. */
 };
 
 struct decode_result {
@@ -133,8 +148,15 @@ struct decode_result {
   struct decode_stats stats;
 };
 
-/* ~20 KB, so callers on small stacks should heap-allocate it rather than declare one. */
+/* ~20 KB, so callers on small stacks should heap-allocate it rather than declare one.
+ *
+ * use_hw: 0 = software (the spec's default), 1 = ask for the OH_AVCodec hardware path — which
+ * applies to h264/h265 sources only (D6's two names).  On those, an init failure falls back to
+ * software for this run and reports it via stats.fell_back; on any other codec the request is a
+ * no-op and no event fires.  The queue, the window policy and the consumer are shared between
+ * the two paths — decode_internal.h is where they live so they cannot drift. */
 int decode_stream(const char *url, int stream_index, double window_min_s, double window_max_s,
-                  unsigned int cap, struct decode_result *out, char *err, size_t errlen);
+                  unsigned int cap, int use_hw, struct decode_result *out, char *err,
+                  size_t errlen);
 
 #endif /* CYPLAYER_DECODE_H */

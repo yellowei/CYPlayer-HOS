@@ -4,14 +4,20 @@
 # exactly what 2.1 has to enumerate.  Every track gets a language tag: an enumeration
 # test where the tracks are indistinguishable tests nothing.
 #
-# Runs in WSL against the NATIVE build (~/cybuild/native), not the OHOS cross build —
+# Runs in WSL against the NATIVE build (~/cybuild — the libx264/libx265 rebuild of the same
+# source and flags, see native-x26x.sh; ~/cybuild/native is the older no-external-libs
+# install and cannot encode the two task-2.3 fixtures), not the OHOS cross build —
 # the native one is the independent reference.  If the golden snapshot came from our own
 # device build the test could only catch regressions, never wrongness.
 #
 # Content is synthesised (lavfi testsrc/testsrc2, sine at two frequencies) so it is
-# specified rather than found.  Encoders are all FFmpeg's own — mpeg4, aac, mov_text,
+# specified rather than found.  The three original files' encoders are all FFmpeg's own — mpeg4, aac, mov_text,
 # ass, webvtt — so no external library is pulled in and the asm-disabled reference build
-# is good enough (asm costs speed here, not correctness).
+# is good enough (asm costs speed here, not correctness).  The two task-2.3 fixtures are the
+# exception and say so at their point of use: FFmpeg has no native h264/h265 encoder, so
+# those two go through libx264/libx265 — GPL on the reference-tool side is fine (D12 keeps
+# the shipped cross build LGPL), and the fixtures are committed once, so encoder
+# determinism never touches the baseline.
 #
 # 8 SECONDS, and that number is a requirement, not a taste: 2.1's snapshot tests are happy
 # at 2 s, but 2.2's is "decode the first 100 frames and match the baseline" — at 25 fps a
@@ -25,7 +31,7 @@
 
 set -e
 
-FF="${FF:-$HOME/cybuild/native/bin/ffmpeg}"
+FF="${FF:-$HOME/cybuild/bin/ffmpeg}"
 OUT="${OUT:-/mnt/e/GitHub/CYPlayer-HOS/tests/golden}"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -163,6 +169,26 @@ mkdir -p "$OUT/golden-hls"
 cp "$WORK/hls/golden.m3u8" "$OUT/golden-hls/" 2>/dev/null || true
 cp "$WORK/hls"/*.m3u8 "$WORK/hls"/*.m4s "$WORK/hls"/*.mp4 "$OUT/golden-hls/" 2>/dev/null || true
 cp "$WORK/hls"/* "$OUT/golden-hls/" 2>/dev/null || true
+
+# --- golden-h264.mp4 / golden-h265.mp4: task 2.3's fixtures ----------------------------
+# One video + one audio stream each: these files exist for the DECODER path, not for
+# enumeration, so they stay single-stream (the 2.1 snapshot scope stays the three originals).
+# testsrc at the same size/rate as the existing sources, 8 s, so the frame count matches the
+# baseline's scale.
+#
+# -bf 0: no B-frames, so decode order == display order — the property golden-frames.sh's
+# header states for the whole set.  -g 25 -sc_threshold 0: a deterministic keyframe pattern
+# (frames 0, 25, ... , 175 — eight of them), because the window policy needs key frames at
+# known positions and scene-cut detection would make the pattern content-dependent.
+#
+# libx264/libx265 are the reference TOOL's encoders — the only way, FFmpeg has no native
+# h264/h265 encoder — and GPL on the tool side is fine (D12).  The fixtures are committed
+# once; the baseline is the reference DECODER's output on the committed fixture, so which
+# encoder made the fixture never touches the baseline's determinism.
+$FF -y -f lavfi -i "testsrc=s=320x240:r=25:d=8" -f lavfi -i "sine=frequency=440:duration=8" \
+  -map 0:v -map 1:a -c:v libx264 -bf 0 -g 25 -sc_threshold 0 -c:a aac "$OUT/golden-h264.mp4" >/dev/null
+$FF -y -f lavfi -i "testsrc=s=320x240:r=25:d=8" -f lavfi -i "sine=frequency=440:duration=8" \
+  -map 0:v -map 1:a -c:v libx265 -bf 0 -g 25 -sc_threshold 0 -c:a aac "$OUT/golden-h265.mp4" >/dev/null
 
 echo "=== written ==="
 ls -la "$OUT" "$OUT/golden-hls"

@@ -25,6 +25,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <stdbool.h>   /* the optional useHw arg (task 2.3) — the napi headers do not pull it in */
 
 #include <napi/native_api.h>
 #include <node_api.h>          /* struct napi_module, NAPI_MODULE, napi_module_register */
@@ -297,6 +298,7 @@ static void set_stats(napi_env env, napi_value obj, const struct decode_stats *s
   set_i64(env, obj, "peak_buffered_us", s->peak_buffered_us);
   set_i64(env, obj, "dropped_nonkey", s->dropped_nonkey);
   set_i32(env, obj, "shrank", s->shrank);
+  set_i32(env, obj, "fell_back", s->fell_back);   /* task 2.3's fallback event, reported once */
 }
 
 /* decodeStream(url, streamIndex, windowMinS, windowMaxS, cap) — the two verifications task 2.2
@@ -304,18 +306,21 @@ static void set_stats(napi_env env, napi_value obj, const struct decode_stats *s
  * can be compared to the reference tool's, and a small one so the queue genuinely overflows
  * and the shrink is observable.  Window in SECONDS, because that is the unit the spec uses. */
 static napi_value decodeStream(napi_env env, napi_callback_info info) {
-  #define NARG 5
+  #define NARG 6
   napi_value argv[NARG];
   size_t argc = NARG;
   char url[1024], err[256];
   double mn, mx;
   int32_t idx;
   uint32_t cap, i;
+  int use_hw = 0;
   struct decode_result *r;
   napi_value out, arr, item, stats;
 
-  if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) != napi_ok || argc < NARG) {
-    napi_throw_error(env, NULL, "decodeStream(url, streamIndex, windowMinS, windowMaxS, cap)");
+  /* Five required, the sixth (useHw) optional — the existing five-arg callers must keep
+   * working, and the spec's default is software, so an absent useHw is 0, not an error. */
+  if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) != napi_ok || argc < NARG - 1) {
+    napi_throw_error(env, NULL, "decodeStream(url, streamIndex, windowMinS, windowMaxS, cap[, useHw])");
     return NULL;
   }
   if (!arg_str(env, argv, 0, url, sizeof url)) {
@@ -329,6 +334,12 @@ static napi_value decodeStream(napi_env env, napi_callback_info info) {
     napi_throw_error(env, NULL, "decodeStream: streamIndex, windowMinS, windowMaxS, cap must be numbers");
     return NULL;
   }
+  if (argc >= NARG && argv[5] != NULL) {
+    bool b = false;
+    if (napi_get_value_bool(env, argv[5], &b) == napi_ok)
+      use_hw = b ? 1 : 0;
+    /* not a bool (undefined, say) — the default stands: software */
+  }
 
   /* ~20 KB, and decode.h says callers on small stacks should heap-allocate it.  This is a NAPI
    * callback on the JS thread — exactly the stack worth not spending it on. */
@@ -338,7 +349,7 @@ static napi_value decodeStream(napi_env env, napi_callback_info info) {
     return NULL;
   }
 
-  if (decode_stream(url, (int)idx, mn, mx, cap, r, err, sizeof err) != 0) {
+  if (decode_stream(url, (int)idx, mn, mx, cap, use_hw, r, err, sizeof err) != 0) {
     OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, LOG_TAG, "decode %{public}s[%{public}d]: %{public}s",
                  url, idx, err);
     napi_throw_error(env, NULL, err[0] ? err : "decode failed");

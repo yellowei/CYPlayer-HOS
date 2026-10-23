@@ -134,6 +134,14 @@ export default function goldenDecodeTest() {
           staged++;
         }
       }
+      /* Task 2.3's fixtures are in the frames baseline but not in the 2.1 stage list — the 2.1
+       * snapshot scope stayed the three originals — and each is a single self-contained file, so
+       * the frames baseline's own file list is what needs staging.  The originals get staged
+       * twice (TRUNC, same bytes); harmless. */
+      for (const f of baseline.files) {
+        stage(base(f.file));
+        staged++;
+      }
       hilog.info(0xC123, 'cyplayer', 'decode test: staged %{public}d files, baseline has ' +
         '%{public}d streams at cap %{public}d in %{public}s order',
         staged, baseline.files.length, baseline.cap, baseline.order);

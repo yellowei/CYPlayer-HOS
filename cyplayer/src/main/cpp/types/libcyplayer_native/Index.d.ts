@@ -85,6 +85,7 @@ export interface DecodeStats {
   peak_buffered_us: number;
   dropped_nonkey: number;    /* frames the window policy dropped */
   shrank: number;            /* 1 if the policy fired at all */
+  fell_back: number;         /* task 2.3: 1 when hardware was asked, init failed, and this run ran on software */
 }
 
 export interface DecodeResult {
@@ -100,7 +101,8 @@ export function probeStreams(url: string): ProbeResult;
  * ceiling, which is what the baseline-matching run passes so the frame sequence is the
  * decoder's own. */
 export function decodeStream(url: string, streamIndex: number, windowMinS: number,
-                             windowMaxS: number, cap: number): DecodeResult;
+                             windowMaxS: number, cap: number,
+                             useHw?: boolean): DecodeResult;
 
 /* Task 2.3's spike — the OH_AVCodec init ladder run on THIS device, one entry per step
  * (create, setcallback, configure, prepare, start).  result is the call's OH_AVErrCode

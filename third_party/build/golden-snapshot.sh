@@ -9,7 +9,7 @@
 #
 # Run after golden.sh.  Both run in WSL.
 
-FP="${FP:-$HOME/cybuild/native/bin/ffprobe}"
+FP="${FP:-$HOME/cybuild/bin/ffprobe}"
 G="${G:-/mnt/e/GitHub/CYPlayer-HOS/tests/golden}"
 E="$G/expected.md"
 
@@ -180,7 +180,7 @@ echo "wrote $J"
 RAW="${RAW:-$G/../../cyplayer/src/ohosTest/resources/rawfile}"
 if [ -d "$(dirname "$RAW")" ] || [ -d "$RAW" ]; then
   mkdir -p "$RAW"
-  cp "$G/golden.mp4" "$G/golden.mkv" "$J" "$RAW/"
+  cp "$G/golden.mp4" "$G/golden.mkv" "$G/golden-h264.mp4" "$G/golden-h265.mp4" "$J" "$RAW/"
   cp "$G"/golden-hls/* "$RAW/"
   echo "synced $(ls "$RAW" | wc -l) files to $RAW"
 else

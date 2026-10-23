@@ -41,8 +41,8 @@
 
 set -e
 
-FF="${FF:-$HOME/cybuild/native/bin/ffmpeg}"
-FP="${FP:-$HOME/cybuild/native/bin/ffprobe}"
+FF="${FF:-$HOME/cybuild/bin/ffmpeg}"
+FP="${FP:-$HOME/cybuild/bin/ffprobe}"
 G="${G:-/mnt/e/GitHub/CYPlayer-HOS/tests/golden}"
 CAP=100
 
@@ -89,7 +89,7 @@ trap 'rm -rf "$W"' EXIT
 OUT="$G/expected_frames.json"
 : > "$W/parts"
 
-for f in golden.mp4 golden.mkv golden-hls/golden.m3u8; do
+for f in golden.mp4 golden.mkv golden-hls/golden.m3u8 golden-h264.mp4 golden-h265.mp4; do
   # Which streams to walk: video and audio only.
   #
   # Read the top-level `streams` array out of JSON, NOT csv=p=0.  Measured 2026-10-22:

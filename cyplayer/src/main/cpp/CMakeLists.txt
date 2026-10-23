@@ -58,6 +58,8 @@ add_library(cyplayer_native SHARED
   avio_smbp.c
   demux.c
   decode.c
+  decode_internal.c
+  decode_hw.c
   hwprobe.c)
 
 target_link_libraries(cyplayer_native

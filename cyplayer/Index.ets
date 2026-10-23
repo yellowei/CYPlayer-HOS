@@ -92,6 +92,7 @@ export interface DecodeStats {
   peak_buffered_us: number;
   dropped_nonkey: number;
   shrank: number;
+  fell_back: number;   /* mirrors the .d.ts — task 2.3's fallback event, reported once */
 }
 
 /* Mirrors the .d.ts — see the note at the top of the file. */
@@ -103,8 +104,9 @@ export interface DecodeResult {
 }
 
 export function decodeStream(url: string, streamIndex: number, windowMinS: number,
-                             windowMaxS: number, cap: number): DecodeResult {
-  return native.decodeStream(url, streamIndex, windowMinS, windowMaxS, cap);
+                             windowMaxS: number, cap: number,
+                             useHw?: boolean): DecodeResult {
+  return native.decodeStream(url, streamIndex, windowMinS, windowMaxS, cap, useHw ?? false);
 }
 
 /* Mirrors the .d.ts — see the note at the top of the file. */

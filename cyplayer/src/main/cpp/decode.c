@@ -1,22 +1,26 @@
 /*
  * Task 2.2's decode layer — see decode.h for the shape and for what the spec asks for.
+ * Task 2.3 added the second backend (decode_hw.c, the OH_AVCodec path) and the dispatch below;
+ * the queue + window policy moved to decode_internal.h so the two backends share one copy of it.
  *
  * The split this file exists to make: a real pthread does the reading and the decoding, and
  * the queue between it and the caller is where the buffering window lives.  The window policy
  * runs on the producer side, because a buffer policy that runs on the consumer side is just a
  * consumer that stopped asking.
  *
- * Locking: one mutex, over the queue only.  The FFmpeg side (the format context, the codec
- * context, swresample, the frames) is touched by the decode thread and nobody else — which is
- * why av_read_frame is not a race here.  It is also why the real player wants one demux thread
- * feeding N queues rather than N threads each calling av_read_frame on the same context; that
- * fan-out is 2.8's, and this file is deliberately one stream per call until then.
+ * Locking: one mutex, over the queue only (decode_internal.h).  The FFmpeg side (the format
+ * context, the codec context, swresample, the frames) is touched by the decode thread and nobody
+ * else — which is why av_read_frame is not a race here.  It is also why the real player wants one
+ * demux thread feeding N queues rather than N threads each calling av_read_frame on the same
+ * context; that fan-out is 2.8's, and this file is deliberately one stream per call until then.
  *
  * No allocation on the queue path: the queue is a fixed array of fixed-size records, so the
  * test exercises the policy and not our bookkeeping (the same rule demux.h states for the
  * probe).  The heap here is the decoder struct itself and swresample's own buffers.
  */
 #include "decode.h"
+#include "decode_internal.h"
+#include "decode_hw.h"
 #include "demux.h"
 
 #include <errno.h>
@@ -30,7 +34,8 @@
 
 #include <libavcodec/avcodec.h>
 #include <libavcodec/codec.h>    /* AVCodec, avcodec_find_decoder */
-#include <libavcodec/codec_id.h> /* enum AVCodecID */
+#include <libavcodec/codec_id.h> /* enum AVCodecID — the dispatch names H264/H265 explicitly */
+#include <libavcodec/codec_par.h> /* AVCodecParameters (codec_id on the stream) */
 #include <libavcodec/packet.h>   /* AVPacket, av_packet_alloc/unref/free */
 
 #include <libavutil/avutil.h>    /* AV_NOPTS_VALUE, av_get_picture_type_char, av_rescale_q */
@@ -51,20 +56,10 @@
 #define S16_CAP (8192 * 8 * 2)
 
 struct decoder {
-  /* --- the queue.  Producer = the decode thread, consumer = decode_stream's caller. --- */
-  struct decode_frame slot[DECODE_QUEUE_MAX];
-  int head, count;
-  long long buffered_us;
-  long long window_min_us;      /* the lower bound; feeds the max < min rule, see decode.h */
-  long long window_max_us;      /* EFFECTIVE ceiling, after the max < min rule; 0 = none */
-  long long peak_buffered_us;
-  long long dropped_nonkey;
-  int shrank;
-  int eof;                      /* producer is done; set under the mutex before signalling */
-  int stop;                     /* consumer is done; set under the mutex */
-  pthread_mutex_t m;
-  pthread_cond_t cv_space;      /* producer waits here at capacity */
-  pthread_cond_t cv_data;       /* consumer waits here when nothing is queued */
+  /* --- the queue + window policy, shared with the hardware backend (decode_internal.h).
+         Producer = the decode thread (or the hardware backend's feeder), consumer =
+         decode_stream's caller. --- */
+  struct decode_queue q;
 
   /* --- the FFmpeg side: the decode thread only. --- */
   struct demux_source src;
@@ -186,51 +181,6 @@ static void audio_checksum(struct decoder *d, const AVFrame *f, char *hex) {
     snprintf(hex + i * 2, 3, "%02x", digest[i]);
 }
 
-/* Queue one record, applying the window policy on the way in.  Returns 1 if it was queued,
- * 0 if the policy dropped it.  decode.h has the policy in prose; the parts of it that are the
- * spec's are marked, and so is the part that is a measurement. */
-static int push(struct decoder *d, const struct decode_frame *rec) {
-  int dropped = 0;
-
-  pthread_mutex_lock(&d->m);
-  if (!d->stop && d->window_max_us > 0 &&
-      d->buffered_us + rec->duration_us > d->window_max_us) {
-    d->shrank = 1;                       /* the policy fired — the observable half of 2.2 */
-    if (!rec->key) {
-      d->dropped_nonkey++;               /* the spec's lever: drop non-key data */
-      dropped = 1;
-    } else {
-      /* A key frame is kept and evicts from the oldest end.  A key frame at the head stops the
-       * shrink — dropping it would orphan every frame behind it that was decoded against it. */
-      while (d->count > 0 && d->buffered_us + rec->duration_us > d->window_max_us) {
-        if (d->slot[d->head].key)
-          break;
-        d->buffered_us -= d->slot[d->head].duration_us;
-        d->head = (d->head + 1) % DECODE_QUEUE_MAX;
-        d->count--;
-        d->dropped_nonkey++;
-      }
-    }
-  }
-
-  if (!dropped && !d->stop) {
-    while (d->count == DECODE_QUEUE_MAX && !d->stop)
-      pthread_cond_wait(&d->cv_space, &d->m);   /* capacity, not a byte budget */
-    if (!d->stop) {
-      int tail = (d->head + d->count) % DECODE_QUEUE_MAX;
-
-      d->slot[tail] = *rec;
-      d->count++;
-      d->buffered_us += rec->duration_us;
-      if (d->buffered_us > d->peak_buffered_us)
-        d->peak_buffered_us = d->buffered_us;
-      pthread_cond_signal(&d->cv_data);
-    }
-  }
-  pthread_mutex_unlock(&d->m);
-  return !dropped;
-}
-
 /* Drain whatever the decoder has ready.  FFmpeg's documented loop, run from both sides of the
  * send: after a packet it took, and after a send that asked for room. */
 static void drain(struct decoder *d) {
@@ -247,16 +197,16 @@ static void drain(struct decoder *d) {
     if (d->audio)
       audio_checksum(d, d->frame, rec.checksum);
     av_frame_unref(d->frame);
-    push(d, &rec);
+    dq_push(&d->q, &rec);
   }
 }
 
 static int stopped(struct decoder *d) {
   int s;
 
-  pthread_mutex_lock(&d->m);
-  s = d->stop;
-  pthread_mutex_unlock(&d->m);
+  pthread_mutex_lock(&d->q.m);
+  s = d->q.stop;
+  pthread_mutex_unlock(&d->q.m);
   return s;
 }
 
@@ -266,10 +216,7 @@ static void decode_thread(struct decoder *d) {
 
   pkt = av_packet_alloc();
   if (!pkt) {
-    pthread_mutex_lock(&d->m);
-    d->eof = 1;
-    pthread_cond_signal(&d->cv_data);
-    pthread_mutex_unlock(&d->m);
+    dq_eof(&d->q);
     return;
   }
 
@@ -305,10 +252,7 @@ static void decode_thread(struct decoder *d) {
   if (!stopped(d) && avcodec_send_packet(d->avctx, NULL) >= 0)
     drain(d);
 
-  pthread_mutex_lock(&d->m);
-  d->eof = 1;
-  pthread_cond_signal(&d->cv_data);
-  pthread_mutex_unlock(&d->m);
+  dq_eof(&d->q);
 
   av_packet_free(&pkt);
 }
@@ -320,11 +264,14 @@ static void *decode_thread_start(void *opaque) {
 }
 
 int decode_stream(const char *url, int stream_index, double window_min_s, double window_max_s,
-                  unsigned int cap, struct decode_result *out, char *err, size_t errlen) {
+                  unsigned int cap, int use_hw, struct decode_result *out, char *err,
+                  size_t errlen) {
   struct decoder *d;
+  struct hw_decoder *hw = NULL;
   const AVStream *st;
   const AVCodec *codec;
   double eff_max;
+  int hw_run = 0;
   int ret;
 
   memset(out, 0, sizeof *out);
@@ -353,7 +300,7 @@ int decode_stream(const char *url, int stream_index, double window_min_s, double
   if (stream_index < 0 || (unsigned int)stream_index >= d->src.fmt->nb_streams) {
     snprintf(err, errlen, "no stream %d (this source has %u)", stream_index,
              d->src.fmt->nb_streams);
-    goto fail_src;
+    goto fail_free;
   }
   st = d->src.fmt->streams[stream_index];
   d->stream_index = stream_index;
@@ -361,65 +308,100 @@ int decode_stream(const char *url, int stream_index, double window_min_s, double
   d->tb = st->time_base;   /* taken after find_stream_info, which is what demux_open ran — the
                               same point ffprobe reads it from */
 
-  codec = avcodec_find_decoder(st->codecpar->codec_id);
-  if (!codec) {
-    snprintf(err, errlen, "no decoder for codec id %d", (int)st->codecpar->codec_id);
-    goto fail_src;
-  }
-
-  d->avctx = avcodec_alloc_context3(codec);
-  if (!d->avctx) {
-    snprintf(err, errlen, "out of memory");
-    goto fail_src;
-  }
-  if ((ret = avcodec_parameters_to_context(d->avctx, st->codecpar)) < 0) {
-    reason(err, errlen, "avcodec_parameters_to_context", ret);
-    goto fail_codec;
-  }
-  if ((ret = avcodec_open2(d->avctx, codec, NULL)) < 0) {
-    reason(err, errlen, "avcodec_open2", ret);
-    goto fail_codec;
-  }
-  d->frame = av_frame_alloc();
-  if (!d->frame) {
-    snprintf(err, errlen, "out of memory");
-    goto fail_codec;
-  }
-
-  if (d->audio) {
-    if ((ret = swr_alloc_set_opts2(&d->swr, &d->avctx->ch_layout, AV_SAMPLE_FMT_S16,
-                                   d->avctx->sample_rate, &d->avctx->ch_layout,
-                                   d->avctx->sample_fmt, d->avctx->sample_rate, 0, NULL)) < 0) {
-      reason(err, errlen, "swr_alloc_set_opts2", ret);
-      goto fail_frame;
-    }
-    if ((ret = swr_init(d->swr)) < 0) {
-      reason(err, errlen, "swr_init", ret);
-      goto fail_frame;
-    }
-    d->s16buf = av_mallocz(S16_CAP);
-    if (!d->s16buf) {
-      snprintf(err, errlen, "out of memory");
-      goto fail_frame;
-    }
-  }
-
   /* The spec's rule, and the only arithmetic in this file: max < min means 2 x min.  0/0 stays
    * 0, which decode.h defines as "no ceiling" — the baseline run's setting.  The lower bound is
-   * NOT doubled by it; it stays the lower bound, and the rule only ever moves the ceiling. */
-  d->window_min_us = (long long)(window_min_s * 1000000.0);
+   * NOT doubled by it; it stays the lower bound, and the rule only ever moves the ceiling.
+   * The queue itself — and the policy that runs on it — is decode_internal.h's, shared with the
+   * hardware backend. */
   eff_max = window_max_s;
   if (window_min_s > 0 && window_max_s > 0 && window_max_s < window_min_s)
     eff_max = 2.0 * window_min_s;
-  d->window_max_us = (long long)(eff_max * 1000000.0);
+  dq_init(&d->q, (long long)(window_min_s * 1000000.0), (long long)(eff_max * 1000000.0));
 
-  pthread_mutex_init(&d->m, NULL);
-  pthread_cond_init(&d->cv_space, NULL);
-  pthread_cond_init(&d->cv_data, NULL);
+  /* --- the dispatch (task 2.3).  The hardware path applies to D6's two codecs and nothing
+     else; on them, an init failure falls back to software for this run and reports the event
+     once (stats.fell_back) — the spec's 不中断播放, so the run continues here rather than
+     returning.  On any other codec the request is a no-op and no event fires: nothing failed.
+     The ladder runs synchronously inside hw_backend_open — every one of its calls answers on
+     the spot — so this decision is made before a single extra thread exists. --- */
+  if (use_hw && (st->codecpar->codec_id == AV_CODEC_ID_H264 ||
+                 st->codecpar->codec_id == AV_CODEC_ID_H265)) {
+    int step = hw_backend_open(&hw, &d->q, &d->src, stream_index);
+    if (step == -1) {
+      hw_run = 1;
+    } else if (step == -2) {
+      snprintf(err, errlen, "hardware backend: out of memory");   /* ours, not the framework's */
+      goto fail_queue;
+    } else {
+      out->stats.fell_back = 1;     /* the event, reported once — then the software path below */
+      if (step == HW_STEP_BUFFERS &&
+          av_seek_frame(d->src.fmt, stream_index,
+                        st->start_time >= 0 ? st->start_time : 0, AVSEEK_FLAG_BACKWARD) < 0) {
+        /* The probe read the stream's first packet to ask its question, and on this path that
+         * packet is gone — the software decoder would start at the second one and miss frame 0
+         * (measured 2026-10-23: the first frame came back at pts 1000000 — the next IDR — with
+         * everything before it undecodable without the lost reference).  Rewind before the
+         * software path runs. */
+        snprintf(err, errlen, "hardware fallback: cannot rewind the demuxer");
+        goto fail_queue;
+      }
+    }
+  }
 
-  if (pthread_create(&d->th, NULL, decode_thread_start, d) != 0) {
+  if (!hw_run) {
+    codec = avcodec_find_decoder(st->codecpar->codec_id);
+    if (!codec) {
+      snprintf(err, errlen, "no decoder for codec id %d", (int)st->codecpar->codec_id);
+      goto fail_queue;
+    }
+
+    d->avctx = avcodec_alloc_context3(codec);
+    if (!d->avctx) {
+      snprintf(err, errlen, "out of memory");
+      goto fail_queue;
+    }
+    if ((ret = avcodec_parameters_to_context(d->avctx, st->codecpar)) < 0) {
+      reason(err, errlen, "avcodec_parameters_to_context", ret);
+      goto fail_sw;
+    }
+    if ((ret = avcodec_open2(d->avctx, codec, NULL)) < 0) {
+      reason(err, errlen, "avcodec_open2", ret);
+      goto fail_sw;
+    }
+    d->frame = av_frame_alloc();
+    if (!d->frame) {
+      snprintf(err, errlen, "out of memory");
+      goto fail_sw;
+    }
+
+    if (d->audio) {
+      if ((ret = swr_alloc_set_opts2(&d->swr, &d->avctx->ch_layout, AV_SAMPLE_FMT_S16,
+                                     d->avctx->sample_rate, &d->avctx->ch_layout,
+                                     d->avctx->sample_fmt, d->avctx->sample_rate, 0, NULL)) < 0) {
+        reason(err, errlen, "swr_alloc_set_opts2", ret);
+        goto fail_sw;
+      }
+      if ((ret = swr_init(d->swr)) < 0) {
+        reason(err, errlen, "swr_init", ret);
+        goto fail_sw;
+      }
+      d->s16buf = av_mallocz(S16_CAP);
+      if (!d->s16buf) {
+        snprintf(err, errlen, "out of memory");
+        goto fail_sw;
+      }
+    }
+  }
+
+  /* --- the producer: one thread per call, whichever backend runs. --- */
+  if (hw_run) {
+    if (hw_backend_start(hw) != 0) {     /* the backend freed itself on failure */
+      snprintf(err, errlen, "hardware backend: pthread_create failed");
+      goto fail_sw;
+    }
+  } else if (pthread_create(&d->th, NULL, decode_thread_start, d) != 0) {
     snprintf(err, errlen, "pthread_create failed");
-    goto fail_sync;
+    goto fail_sw;
   }
 
   /* THE CONSUMER DRAINS WHEN THE QUEUE IS FULL OR THE PRODUCER IS DONE — not on every push.
@@ -434,60 +416,63 @@ int decode_stream(const char *url, int stream_index, double window_min_s, double
    * Both wake conditions need to exist for the same reason: a run with no ceiling fills the
    * queue to capacity and blocks the producer, and a run that ends early has a partial queue
    * that would never be drained by a full-queue rule alone. */
-  pthread_mutex_lock(&d->m);
-  while (out->nb_frames < cap && !d->stop) {
-    while (!d->eof && d->count < DECODE_QUEUE_MAX)
-      pthread_cond_wait(&d->cv_data, &d->m);
-    while (d->count > 0 && out->nb_frames < cap) {
-      out->frames[out->nb_frames++] = d->slot[d->head];
-      d->buffered_us -= d->slot[d->head].duration_us;
-      d->head = (d->head + 1) % DECODE_QUEUE_MAX;
-      d->count--;
+  pthread_mutex_lock(&d->q.m);
+  while (out->nb_frames < cap && !d->q.stop) {
+    while (!d->q.eof && d->q.count < DECODE_QUEUE_MAX)
+      pthread_cond_wait(&d->q.cv_data, &d->q.m);
+    while (d->q.count > 0 && out->nb_frames < cap) {
+      out->frames[out->nb_frames++] = d->q.slot[d->q.head];
+      d->q.buffered_us -= d->q.slot[d->q.head].duration_us;
+      d->q.head = (d->q.head + 1) % DECODE_QUEUE_MAX;
+      d->q.count--;
     }
-    pthread_cond_broadcast(&d->cv_space);   /* the producer may be blocked at capacity */
-    if (d->eof && d->count == 0)
+    pthread_cond_broadcast(&d->q.cv_space);   /* the producer may be blocked at capacity */
+    if (d->q.eof && d->q.count == 0)
       break;
   }
-  d->stop = 1;
-  pthread_cond_broadcast(&d->cv_space);
-  pthread_cond_signal(&d->cv_data);
-  out->stats.window_min_us    = d->window_min_us;
-  out->stats.window_max_us    = d->window_max_us;
-  out->stats.peak_buffered_us = d->peak_buffered_us;
-  out->stats.dropped_nonkey   = d->dropped_nonkey;
-  out->stats.shrank           = d->shrank;
-  pthread_mutex_unlock(&d->m);
+  d->q.stop = 1;
+  pthread_cond_broadcast(&d->q.cv_space);
+  pthread_cond_signal(&d->q.cv_data);
+  out->stats.window_min_us    = d->q.window_min_us;
+  out->stats.window_max_us    = d->q.window_max_us;
+  out->stats.peak_buffered_us = d->q.peak_buffered_us;
+  out->stats.dropped_nonkey   = d->q.dropped_nonkey;
+  out->stats.shrank           = d->q.shrank;
+  /* fell_back was set during the dispatch, before the run — it is the event, reported once */
+  pthread_mutex_unlock(&d->q.m);
 
-  pthread_join(d->th, NULL);
+  if (hw_run) {
+    hw_backend_stop(hw);          /* wake the feeder's waits, then it tears the codec down */
+    hw_backend_join(hw);
+  } else {
+    pthread_join(d->th, NULL);
+  }
 
-  pthread_cond_destroy(&d->cv_data);
-  pthread_cond_destroy(&d->cv_space);
-  pthread_mutex_destroy(&d->m);
+  dq_destroy(&d->q);
   if (d->swr)
     swr_free(&d->swr);
   if (d->s16buf)
     av_freep(&d->s16buf);
-  av_frame_free(&d->frame);
-  avcodec_free_context(&d->avctx);
+  if (d->frame)
+    av_frame_free(&d->frame);
+  if (d->avctx)
+    avcodec_free_context(&d->avctx);
   demux_close(&d->src);
   free(d);
   return 0;
 
-fail_sync:
-  pthread_cond_destroy(&d->cv_data);
-  pthread_cond_destroy(&d->cv_space);
-  pthread_mutex_destroy(&d->m);
+fail_sw:
   if (d->swr)
     swr_free(&d->swr);
   if (d->s16buf)
     av_freep(&d->s16buf);
-fail_frame:
   if (d->frame)
     av_frame_free(&d->frame);
-fail_codec:
   if (d->avctx)
     avcodec_free_context(&d->avctx);
-fail_src:
+fail_queue:
+  dq_destroy(&d->q);
+fail_free:
   demux_close(&d->src);
   free(d);
   return -1;
