@@ -11,6 +11,7 @@
 #include "render_gles.h"
 #include "xcomp.h"
 #include "demux.h"
+#include "audio.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -52,6 +53,11 @@ struct playback {
   int stream_index;
   AVRational tb;                  /* the stream's time base — the same conversion decode.c uses */
   int fallback_logged;            /* the spec's one log event, once per session */
+  struct audio *audio;            /* task 2.6: NULL when the source has no audio stream —
+                                     video-only sources pace on the monotonic clock / speed */
+  int audio_index;                /* the audio stream's avformat index, -1 when none */
+  double speed;                   /* [0.5, 2.0] — the user decision from the settings discussion */
+  long long last_drawn_pts;       /* the video clock: pts of the last frame handed to the screen */
 };
 
 static struct playback *g_pb;     /* single instance for 2.4 — see playback.h */
@@ -102,28 +108,51 @@ static void rgb_fallback(struct playback *p, AVFrame *f) {
   free(rgba);
 }
 
-/* Draw when the frame's pts comes due against a CLOCK_MONOTONIC clock anchored at the first
- * frame's pts.  A frame with no pts draws immediately (there is nothing to pace against). */
-static void pace(long long pts_us, int *have_t0, struct timespec *t0) {
+/* Draw when the frame's pts comes due — or drop it, which is the other half of sync: a frame
+ * the clock is more than the budget past is not worth drawing late.  With audio, pace to the
+ * audio clock (the hardware truth — audio.h); without, the monotonic clock divided by speed
+ * (the spec's video-only rule).  Returns 1 to draw, 0 to drop. */
+#define SYNC_BUDGET_US 100000   /* the spec's number — the same budget the 10-min test asserts */
+
+static int pace(struct playback *p, long long pts_us, int *have_t0, struct timespec *t0) {
   struct timespec now, ts;
   long long elapsed_us, due_us;
 
   if (pts_us < 0)
-    return;
+    return 1;   /* no pts — draw immediately (there is nothing to pace against) */
+  if (p->audio) {
+    long long clock = audio_clock_us(p->audio);
+    if (clock < 0)
+      return 1;   /* not anchored yet — draw.  Waiting here would deadlock: the clock
+                   * anchors when the audio thread decodes its first packet, and that
+                   * needs THIS thread — the demux loop — to read past the first frames. */
+    for (;;) {
+      if (p->stop)
+        return 0;
+      if (clock >= pts_us)
+        return (clock - pts_us <= SYNC_BUDGET_US) ? 1 : 0;
+      long long wait_us = pts_us - clock;
+      usleep((unsigned)(wait_us > 20000 ? 20000 : wait_us));
+      clock = audio_clock_us(p->audio);
+    }
+  }
   if (!*have_t0) {
     clock_gettime(CLOCK_MONOTONIC, t0);
     *have_t0 = 1;
-    return;
+    return 1;
   }
   clock_gettime(CLOCK_MONOTONIC, &now);
   elapsed_us = (long long)(now.tv_sec - t0->tv_sec) * 1000000LL +
                (now.tv_nsec - t0->tv_nsec) / 1000;
-  due_us = pts_us - elapsed_us;
+  due_us = (long long)(pts_us / p->speed) - elapsed_us;
+  if (due_us < -SYNC_BUDGET_US)
+    return 0;   /* monotonic path can fall behind too — same budget, same rule */
   if (due_us > 0) {
     ts.tv_sec = (time_t)(due_us / 1000000);
     ts.tv_nsec = (long)(due_us % 1000000) * 1000;
     nanosleep(&ts, NULL);
   }
+  return 1;
 }
 
 static void draw_frame(struct playback *p, struct renderer *r, int *have_t0,
@@ -134,9 +163,11 @@ static void draw_frame(struct playback *p, struct renderer *r, int *have_t0,
   /* Pace first, then route — the schedule is the pipeline's; the path is the frame's. */
   pts_us = (f->pts == AV_NOPTS_VALUE) ? -1
          : (long long)av_rescale_q(f->pts, p->tb, (AVRational){ 1, 1000000 });
-  pace(pts_us, have_t0, t0);
+  if (!pace(p, pts_us, have_t0, t0))
+    return;   /* dropped: the clock ran more than the budget past this frame */
   if (p->stop)
     return;
+  p->last_drawn_pts = pts_us;   /* the video clock: what the screen is showing */
   if (f->format != AV_PIX_FMT_YUV420P) {
     rgb_fallback(p, f);
     return;
@@ -187,6 +218,14 @@ static void *playback_thread(void *opaque) {
       break;
     if (ret < 0)
       break;
+    if (p->audio && pkt->stream_index == p->audio_index) {
+      while (audio_push(p->audio, pkt) != 0 && !p->stop)
+        usleep(20000);            /* back-pressure: the queue is full — slow the read (audio.h) */
+      if (p->stop) {
+        av_packet_unref(pkt);
+        break;
+      }
+    }
     if (pkt->stream_index == p->stream_index) {
       if (avcodec_send_packet(p->avctx, pkt) == 0)
         drain_draw(p, r, &have_t0, &t0);
@@ -198,6 +237,8 @@ static void *playback_thread(void *opaque) {
    * held picture, and the state machine (2.7) is what formalizes "completed". */
   if (!p->stop && avcodec_send_packet(p->avctx, NULL) >= 0)
     drain_draw(p, r, &have_t0, &t0);
+  if (!p->stop && p->audio)
+    audio_drain(p->audio);   /* flush Sonic, run the ring dry (bounded: the ring is 2 s) */
   OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "playback: EOF, holding until stop");
   while (!p->stop)
     usleep(100000);
@@ -272,6 +313,25 @@ int playback_start(const char *url, int stream_index, int mode, char *err, size_
     goto fail_src;
   }
 
+  /* Task 2.6: the audio stream — first audio stream wins (track selection is 3.3's; the
+   * enumeration the spec wants already lives in the demux layer).  Best-effort: a decoder
+   * that will not open costs us sound, not the picture. */
+  p->audio_index = -1;
+  p->speed = 1.0;
+  for (unsigned int i = 0; i < p->src.fmt->nb_streams; i++) {
+    const AVStream *as = p->src.fmt->streams[i];
+    if (as->codecpar->codec_type != AVMEDIA_TYPE_AUDIO)
+      continue;
+    p->audio_index = (int)i;
+    p->audio = audio_open(as->codecpar, as->time_base.num, as->time_base.den, err, errlen);
+    if (!p->audio) {
+      OH_LOG_Print(LOG_APP, LOG_WARN, LOG_DOMAIN, LOG_TAG,
+                   "playback: audio open failed (%{public}s) — video-only this session", err);
+      err[0] = '\0';   /* the start still succeeds — the log line was the point */
+    }
+    break;
+  }
+
   renderer_set_mode(r, mode);
   g_pb = p;
   if (pthread_create(&p->th, NULL, playback_thread, p) != 0) {
@@ -308,6 +368,7 @@ void playback_stop(void) {
   g_pb = NULL;
   p->stop = 1;
   pthread_join(p->th, NULL);
+  audio_close(p->audio);   /* joins the audio thread, stops the renderer, frees the path */
   if (p->frame)
     av_frame_free(&p->frame);
   if (p->avctx)
@@ -315,4 +376,30 @@ void playback_stop(void) {
   demux_close(&p->src);
   free(p);
   OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "playback: stopped");
+}
+
+/* Task 2.6: speed in [0.5, 2.0] — the range the settings discussion settled on.  On the
+ * audio path it is Sonic's speed/pitch pair (audio.h); on the video-only path the pace
+ * division (pace() above).  Safe to call during playback. */
+void playback_set_speed(double speed) {
+  struct playback *p = g_pb;
+
+  if (!p || speed < 0.5 || speed > 2.0)
+    return;
+  p->speed = speed;
+  if (p->audio)
+    audio_set_speed(p->audio, speed);
+}
+
+/* The two clocks, microseconds — the sync measurement reads these (audio.h: audio is the
+ * hardware truth; video is the last frame handed to the screen). */
+void playback_clocks(long long *audio_us, long long *video_us) {
+  struct playback *p = g_pb;
+
+  if (!p) {
+    *audio_us = *video_us = -1;
+    return;
+  }
+  *audio_us = p->audio ? audio_clock_us(p->audio) : -1;
+  *video_us = p->last_drawn_pts;
 }

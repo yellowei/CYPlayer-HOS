@@ -153,6 +153,35 @@ export interface RenderProbeResult {
 
 export function renderProbe(): RenderProbeResult;
 
+/* Task 2.6's spike — the ohaudio renderer ladder run on THIS device (see
+ * cyplayer/src/main/cpp/audiospike.h for the question).  Every step field is the
+ * AUDIOSTREAM_Result code it returned (0 = AUDIOSTREAM_SUCCESS); callbacks_seen is how many
+ * times the audio framework asked for data during the 2 s window, frame_position/
+ * timestamp_ns are the hardware clock reading the sync measurement will rest on, and
+ * underflow_count is the real-time answer.  Takes ~2 s — runs on the caller's thread. */
+export interface AudioSpikeResult {
+  builder_create: number;
+  set_sampling_rate: number;
+  set_channel_count: number;
+  set_sample_format: number;
+  set_encoding_type: number;
+  set_frame_size: number;
+  set_write_callback: number;
+  set_renderer_info: number;
+  generate_renderer: number;
+  start: number;
+  callbacks_seen: number;
+  get_timestamp: number;
+  frame_position: number;
+  timestamp_ns: number;
+  underflow_count: number;
+  stop: number;
+  release: number;
+  note: string;
+}
+
+export function audioSpike(): AudioSpikeResult;
+
 /* Task 2.4's surface binding and playback controls — the demo page's buttons.  These throw on
  * failure (the file's existing convention); playVideo returns once the pipeline is up and the
  * playback thread runs on.  mode is the HAR's exported RENDER_MODE_* constants — the same three
@@ -170,3 +199,18 @@ export function stopVideo(): void;
  * is only valid during the call — copy what you keep. */
 export function setRgbFallbackCallback(cb: (buffer: ArrayBuffer, width: number, height: number,
                                             stride: number) => void): void;
+
+/* Task 2.6: speed in [0.5, 2.0] — Sonic's speed/pitch pair on the audio path (pitch is the
+ * compensation multiplier that keeps the tone), pace division on the video-only path.
+ * Throws on out-of-range.  Safe during playback. */
+export function setSpeed(rate: number): void;
+
+/* Task 2.6: the two clocks, microseconds — audio = what the hardware is playing
+ * (GetTimestamp mapped through the speed), video = pts of the last frame handed to the
+ * screen.  -1 = not running / no such path.  The 10-minute 2x sync run samples these. */
+export interface ClocksResult {
+  audio_us: number;
+  video_us: number;
+}
+
+export function clocks(): ClocksResult;

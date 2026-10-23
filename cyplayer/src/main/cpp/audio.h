@@ -1,0 +1,70 @@
+/*
+ * Task 2.6's audio pipeline — D5's single path: decoder -> swresample -> Sonic -> ring ->
+ * OH_AudioRenderer.  PCM flows only inside native (design line 11); only control, state and
+ * events cross the bridge.
+ *
+ * Threading, three parties, one lock (the Sonic mutex):
+ *   - the playback/demux thread hands audio packets over (audio_push, ownership moves in);
+ *   - the audio thread decodes, resamples, runs Sonic, fills the ring;
+ *   - the audio framework's callback thread drains the ring into the buffer IT sized
+ *     (the spike measured the callback asking for ~15.7 ms when told 20 — size every
+ *     callback from the size it is given, never from the configured frame size).
+ * Sonic lives on the audio thread; setSpeed takes the lock because the NAPI thread calls it.
+ * The callback never touches Sonic — the ring is post-Sonic.
+ *
+ * The clock is the hardware truth: GetTimestamp's framePosition (the spike proved it
+ * advances) mapped to media time through the speed, re-anchored on every speed change.
+ * The video side paces against this clock when audio is present; video-only sources pace
+ * on their own monotonic clock divided by speed (the spec's "no audio track adjusts video
+ * pace only").
+ *
+ * Pause/resume/seek and volume are the state machine's and settings-api's (2.7) — this
+ * layer gives them the primitives (start/stop/speed/clock) and nothing else.
+ */
+#ifndef CYPLAYER_AUDIO_H
+#define CYPLAYER_AUDIO_H
+
+#include <stddef.h>
+
+struct AVPacket;          /* opaque here — the header stays free of libavcodec (same rule as demux.h) */
+struct AVCodecParameters; /* ditto — and NOT an accident: the decoder needs the codecpar whole.
+                             AAC's extradata (the AudioSpecificConfig) lives on it; open a decoder
+                             from name+rate+channels alone and the decoder decodes nothing at all
+                             (measured 2026-10-23: the clock never anchored, no SYNC line ever fired). */
+
+struct audio;
+
+/* Open the audio path for one stream.  `par` is the stream's codecpar — the decoder opens
+ * from it (avcodec_parameters_to_context: extradata and all), and the renderer opens at the
+ * stream's own rate/channels so the common case needs no resample (swresample covers the
+ * rest).  tb_num/tb_den are the stream's timebase so pts arrives convertible to us.
+ * The decoder opens, the renderer is created and started, the thread runs — data flows
+ * as soon as audio_push delivers.  Returns NULL on failure with the reason in err. */
+struct audio *audio_open(const struct AVCodecParameters *par, int tb_num, int tb_den,
+                         char *err, size_t errlen);
+
+/* Hand one packet over — the queue CLONES it (the caller keeps ownership and unrefs as
+ * usual; storing the caller's pointer instead is a race — the caller's next av_read_frame
+ * refills the same object).  Called from the playback/demux thread.  Returns 0; -1 if the
+ * queue is past its depth cap, meaning the caller should slow its read (back-pressure, the
+ * same idea as 2.2's buffering window). */
+int audio_push(struct audio *a, struct AVPacket *pkt);
+
+/* The media-time clock, microseconds: what the hardware is playing right now.
+ * -1 before the first sample has been fed (nothing to anchor to). */
+long long audio_clock_us(struct audio *a);
+
+/* Speed in [0.5, 2.0] — Sonic's speed/pitch pair (speed = tempo, pitch = the compensation
+ * multiplier that restores the original pitch: 2x is setSpeed(2)+setPitch(0.5), the README's
+ * own pairing).  Re-anchors the clock so the mapping stays honest across the change.
+ * Takes the Sonic lock — safe from the NAPI thread. */
+int audio_set_speed(struct audio *a, double speed);
+
+/* Drain: after the last packet, flush Sonic, let the ring run out, then stop the renderer.
+ * Blocks until the hardware has played what it was given (bounded: the ring is two seconds). */
+void audio_drain(struct audio *a);
+
+/* Stop now (no drain) and free.  Idempotent. */
+void audio_close(struct audio *a);
+
+#endif /* CYPLAYER_AUDIO_H */

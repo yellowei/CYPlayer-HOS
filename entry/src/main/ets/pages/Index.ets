@@ -11,6 +11,7 @@ import { common } from '@kit.AbilityKit';
 import { image } from '@kit.ImageKit';
 import { CYPLAYER_SCAFFOLD, avVersion, depsReport, smbProbe, DepsReport, SmbProbeResult,
   registerXComponent, playVideo, setMode, stopVideo, setRgbFallbackCallback,
+  audioSpike, AudioSpikeResult, setSpeed, clocks, ClocksResult,
   RENDER_MODE_LETTERBOX, RENDER_MODE_CROPFILL, RENDER_MODE_STRETCH } from 'cyplayer';
 
 const DOMAIN = 0xC123;
@@ -23,6 +24,7 @@ struct Index {
   @State ffmpeg: string = '(not probed)';
   @State deps: string = '(not probed)';
   @State probeOut: string = '(not probed)';
+  @State audioOut: string = '(not probed)';
   /* Defaults now point at a real, reachable target — the fields are still editable, but
    * on a 2 GB emulator guest the input method gets killed (measured: ImsaKit OnImeDied),
    * so typing is not a reliable path here.  smbProbe exercises the AVIO bridge
@@ -61,6 +63,27 @@ struct Index {
    * callback per fallback frame; the PixelMap here is what the Image component shows. */
   @State fallbackPix: image.PixelMap | null = null;
   @State showFallback: boolean = false;
+
+  /* Task 2.6's sync sampler: every 15 s during playback, log both clocks and their diff.
+   * The 10-minute 2x run parses these SYNC lines from hilog and asserts |diff| < 100 ms
+   * throughout — the spec's number, measured automatically. */
+  private syncTimer: number = -1;
+  private startSyncSampler() {
+    if (this.syncTimer >= 0)
+      return;
+    this.syncTimer = setInterval(() => {
+      const c: ClocksResult = clocks();
+      if (c.audio_us >= 0 && c.video_us >= 0)
+        hilog.info(DOMAIN, TAG, 'SYNC audio=%{public}d video=%{public}d diff=%{public}d',
+          c.audio_us, c.video_us, c.audio_us - c.video_us);
+    }, 15000);
+  }
+  private stopSyncSampler() {
+    if (this.syncTimer >= 0) {
+      clearInterval(this.syncTimer);
+      this.syncTimer = -1;
+    }
+  }
 
   aboutToAppear() {
     setRgbFallbackCallback((buf: ArrayBuffer, w: number, h: number, stride: number) => {
@@ -177,6 +200,21 @@ struct Index {
       Text(this.probeOut)
         .fontSize(14)
 
+      Button('audioSpike() - can this device produce sound?')
+        .onClick(() => {
+          try {
+            const r: AudioSpikeResult = audioSpike();
+            this.audioOut = `gen=${r.generate_renderer} start=${r.start} cb=${r.callbacks_seen} ` +
+              `under=${r.underflow_count} | ${r.note}`;
+            hilog.info(DOMAIN, TAG, 'audioSpike() -> %{public}s', this.audioOut);
+          } catch (e) {
+            this.audioOut = 'FAILED: ' + (e as Error).message;
+            hilog.error(DOMAIN, TAG, 'audioSpike() -> %{public}s', this.audioOut);
+          }
+        })
+      Text(this.audioOut)
+        .fontSize(14)
+
       Divider().margin({ top: 8, bottom: 8 })
 
       /* Task 2.4: the XComponent surface, registered on load; the buttons drive the pipeline.
@@ -213,6 +251,7 @@ struct Index {
             try {
               playVideo(this.ensureSample(), this.playStream, this.playMode);
               this.playOut = `playing stream ${this.playStream} mode ${this.playMode}`;
+              this.startSyncSampler();
               hilog.info(DOMAIN, TAG, 'playVideo -> %{public}s', this.playOut);
             } catch (e) {
               this.playOut = 'FAILED: ' + (e as Error).message;
@@ -223,6 +262,7 @@ struct Index {
           .onClick(() => {
             try {
               stopVideo();
+              this.stopSyncSampler();
               this.playOut = 'stopped';
               hilog.info(DOMAIN, TAG, 'stopVideo ok');
             } catch (e) {
@@ -238,6 +278,14 @@ struct Index {
           .onClick(() => { this.playMode = RENDER_MODE_CROPFILL; setMode(this.playMode); })
         Button('Stretch')
           .onClick(() => { this.playMode = RENDER_MODE_STRETCH; setMode(this.playMode); })
+      }
+      /* Task 2.6's speed buttons — the full speed UI is 3.x's; these exist so the 2x
+       * verification run is a button tap, not a typing session (the IME gets killed here). */
+      Row({ space: 8 }) {
+        Button('1x')
+          .onClick(() => { setSpeed(1.0); this.playOut = 'speed 1x'; })
+        Button('2x')
+          .onClick(() => { setSpeed(2.0); this.playOut = 'speed 2x'; })
       }
       Text(this.playOut)
         .fontSize(14)

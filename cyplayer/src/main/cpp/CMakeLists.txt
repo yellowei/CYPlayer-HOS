@@ -62,6 +62,8 @@ add_library(cyplayer_native SHARED
   decode_hw.c
   hwprobe.c
   renderprobe.c
+  audiospike.c
+  audio.c
   render_gles.c
   xcomp.c
   playback.c)
@@ -91,6 +93,8 @@ target_link_libraries(cyplayer_native
     libEGL.so
     libnative_window.so
     libace_ndk.z.so
+    # Task 2.6's audio layer (audiospike.c first) — the ohaudio NDK, sysroot lib for both abis.
+    libohaudio.so
     # libm/libpthread/libdl are folded into musl's libc here; there is no libm.so file,
     # so they must be passed as driver flags, not as library names CMake would search.
     "-lm" "-lpthread" "-ldl")

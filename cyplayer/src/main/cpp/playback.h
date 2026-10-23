@@ -42,6 +42,16 @@ void playback_set_mode(int mode);
 typedef void (*playback_rgb_sink_fn)(const uint8_t *rgba, int w, int h, int stride);
 void playback_set_rgb_sink(playback_rgb_sink_fn fn);
 
+/* Task 2.6: speed in [0.5, 2.0] — Sonic's speed/pitch pair on the audio path, pace division
+ * on the video-only path (the spec's video-only rule).  Out-of-range values are ignored.
+ * Safe to call during playback. */
+void playback_set_speed(double speed);
+
+/* The two clocks, microseconds — the sync measurement's primitives.  audio = what the
+ * hardware is playing (GetTimestamp mapped through the speed — audio.h); video = pts of the
+ * last frame handed to the screen.  -1 = not running / no such path. */
+void playback_clocks(long long *audio_us, long long *video_us);
+
 /* Stop, join, tear the pipeline down.  Idempotent when nothing is running. */
 void playback_stop(void);
 

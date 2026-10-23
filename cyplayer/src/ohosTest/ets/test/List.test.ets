@@ -3,6 +3,7 @@ import goldenDecodeTest from './GoldenDecode.test';
 import hwProbeTest from './HwProbe.test';
 import hwDecodeTest from './HwDecode.test';
 import renderProbeTest from './RenderProbe.test';
+import audioSpikeTest from './AudioSpike.test';
 import abilityTest from './Ability.test';
 
 export default function testsuite() {
@@ -15,4 +16,5 @@ export default function testsuite() {
   hwProbeTest();
   hwDecodeTest();
   renderProbeTest();
+  audioSpikeTest();
 }

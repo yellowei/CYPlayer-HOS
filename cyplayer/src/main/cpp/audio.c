@@ -1,0 +1,430 @@
+/*
+ * Task 2.6's audio pipeline — see audio.h for the shape and the threading rules.
+ * Everything here was checked against the installed headers (ohaudio/*, sonic.h, the
+ * FFmpeg 7.x API), not from memory — the same rule the demux layer's header states.
+ */
+#include "audio.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <pthread.h>
+#include <time.h>
+
+#include <libavcodec/avcodec.h>
+#include <libavcodec/codec_par.h>
+#include <libavcodec/packet.h>
+#include <libavutil/channel_layout.h>
+#include <libavutil/frame.h>
+#include <libavutil/mem.h>
+#include <libavutil/rational.h>
+#include <libswresample/swresample.h>
+
+#include <sonic.h>
+
+#include <ohaudio/native_audiostreambuilder.h>
+#include <ohaudio/native_audiorenderer.h>
+#include <ohaudio/native_audiostream_base.h>
+
+#define RING_BYTES   (48000 * 2 * 2 * 2)   /* 2 s at 48 kHz stereo S16 — the max config */
+#define QUEUE_MAX    64                    /* packets — the back-pressure cap */
+
+struct pkt_node {
+  struct AVPacket *pkt;          /* owned by the queue (moved in by audio_push) */
+  struct pkt_node *next;
+};
+
+struct audio {
+  /* decoder + resampler (the audio thread's tools) */
+  struct AVCodecContext *ctx;
+  struct AVFrame *frame;
+  struct SwrContext *swr;        /* NULL when the source already matches the renderer */
+  int rate, channels;            /* renderer format = the stream's own; S16 interleaved */
+  int tb_num, tb_den;
+
+  /* packet queue: playback thread produces, audio thread consumes */
+  pthread_mutex_t qlock;
+  pthread_cond_t qcond;
+  struct pkt_node *qhead, *qtail;
+  int qcount, qmax;
+  int eof, stop;                 /* eof: drain requested; stop: quit now */
+  int running;                   /* audio thread alive */
+  pthread_t tid;
+
+  /* ring: post-Sonic PCM bytes; audio thread produces, framework callback consumes */
+  pthread_mutex_t rlock;
+  pthread_cond_t rcond_space;
+  unsigned char ring[RING_BYTES];
+  size_t head, fill;
+
+  /* Sonic — single-threaded by contract; the audio thread runs it, setSpeed takes slock */
+  pthread_mutex_t slock;
+  sonicStream sonic;
+  double speed;
+
+  /* clock: media = anchor_media_us + (pos - anchor_pos) * 1e6 / rate * speed */
+  long long anchor_media_us, anchor_pos;
+  int anchored;
+
+  OH_AudioStreamBuilder *builder;
+  OH_AudioRenderer *renderer;
+};
+
+/* ---- ring (bytes in, bytes out, circular) ---- */
+
+static size_t ring_space(struct audio *a) { return RING_BYTES - a->fill; }
+
+/* caller holds rlock */
+static void ring_write(struct audio *a, const unsigned char *p, size_t n) {
+  size_t tail = (a->head + a->fill) % RING_BYTES;
+  size_t first = n < RING_BYTES - tail ? n : RING_BYTES - tail;
+  memcpy(a->ring + tail, p, first);
+  if (n > first)
+    memcpy(a->ring, p + first, n - first);
+  a->fill += n;
+}
+
+/* ---- the framework callback — runs on the audio framework's thread ---- */
+
+static OH_AudioData_Callback_Result on_write(OH_AudioRenderer *renderer, void *user_data,
+                                             void *audio_data, int32_t audio_data_size) {
+  struct audio *a = (struct audio *)user_data;
+  (void)renderer;
+  pthread_mutex_lock(&a->rlock);
+  size_t n = a->fill < (size_t)audio_data_size ? a->fill : (size_t)audio_data_size;
+  size_t first = n < RING_BYTES - a->head ? n : RING_BYTES - a->head;
+  memcpy(audio_data, a->ring + a->head, first);
+  if (n > first)
+    memcpy((unsigned char *)audio_data + first, a->ring, n - first);
+  a->head = (a->head + n) % RING_BYTES;
+  a->fill -= n;
+  if (n < (size_t)audio_data_size)
+    memset((unsigned char *)audio_data + n, 0, audio_data_size - n);  /* silence = underflow */
+  if (n)
+    pthread_cond_signal(&a->rcond_space);
+  pthread_mutex_unlock(&a->rlock);
+  return AUDIO_DATA_CALLBACK_RESULT_VALID;
+}
+
+/* ---- the audio thread: decode -> swr -> Sonic -> ring ---- */
+
+/* feed n_samples (total, all channels) of interleaved S16 through Sonic into the ring.
+ * Holds slock for the Sonic calls; the ring lock nests inside it (never the reverse). */
+static void sonic_feed(struct audio *a, const short *samples, int n_samples) {
+  pthread_mutex_lock(&a->slock);
+  sonicWriteShortToStream(a->sonic, samples, n_samples);
+  int avail = sonicSamplesAvailable(a->sonic);
+  pthread_mutex_unlock(&a->slock);
+  if (avail <= 0)
+    return;
+  short *out = malloc((size_t)avail * sizeof(short));
+  if (!out)
+    return;
+  pthread_mutex_lock(&a->slock);
+  int got = sonicReadShortFromStream(a->sonic, out, avail);
+  pthread_mutex_unlock(&a->slock);
+  if (got <= 0) {
+    free(out);
+    return;
+  }
+  pthread_mutex_lock(&a->rlock);
+  while (ring_space(a) < (size_t)got * sizeof(short) && !a->stop)
+    pthread_cond_wait(&a->rcond_space, &a->rlock);   /* the producer may block; the callback may not */
+  if (ring_space(a) >= (size_t)got * sizeof(short))
+    ring_write(a, (const unsigned char *)out, (size_t)got * sizeof(short));
+  pthread_mutex_unlock(&a->rlock);
+  free(out);
+}
+
+static long long pkt_pts_us(struct audio *a, struct AVPacket *pkt) {
+  if (pkt->pts == AV_NOPTS_VALUE)
+    return -1;
+  return av_rescale_q(pkt->pts, (AVRational){ a->tb_num, a->tb_den },
+                      (AVRational){ 1, 1000000 });
+}
+
+static void *audio_thread(void *opaque) {
+  struct audio *a = (struct audio *)opaque;
+
+  for (;;) {
+    pthread_mutex_lock(&a->qlock);
+    while (!a->qcount && !a->eof && !a->stop)
+      pthread_cond_wait(&a->qcond, &a->qlock);
+    if (a->stop || (!a->qcount && a->eof)) {
+      pthread_mutex_unlock(&a->qlock);
+      break;
+    }
+    struct pkt_node *node = a->qhead;
+    a->qhead = node->next;
+    if (!a->qhead)
+      a->qtail = NULL;
+    a->qcount--;
+    pthread_mutex_unlock(&a->qlock);
+
+    struct AVPacket *pkt = node->pkt;
+    long long pts = pkt_pts_us(a, pkt);
+
+    if (avcodec_send_packet(a->ctx, pkt) == 0) {
+      while (avcodec_receive_frame(a->ctx, a->frame) == 0) {
+        /* the first frame anchors the clock (audio.h: the hardware truth, mapped) */
+        if (!a->anchored && pts >= 0) {
+          a->anchor_media_us = pts;
+          a->anchor_pos = 0;      /* the counter starts at zero at Start */
+          a->anchored = 1;
+        }
+        if (a->swr) {
+          int max_out = a->frame->nb_samples;
+          short *buf = malloc((size_t)max_out * a->channels * sizeof(short));
+          if (buf) {
+            int got = swr_convert(a->swr, (uint8_t **)&buf, max_out,
+                                  (const uint8_t **)a->frame->extended_data,
+                                  a->frame->nb_samples);
+            if (got > 0)
+              sonic_feed(a, buf, got * a->channels);
+            free(buf);
+          }
+        } else {
+          sonic_feed(a, (const short *)a->frame->extended_data[0],
+                     a->frame->nb_samples * a->channels);
+        }
+        av_frame_unref(a->frame);
+      }
+    }
+    av_packet_unref(pkt);
+    free(node);
+  }
+
+  /* drain: flush Sonic so the tail reaches the ring, then let the callback run it out */
+  pthread_mutex_lock(&a->slock);
+  int flushed = sonicFlushStream(a->sonic);
+  pthread_mutex_unlock(&a->slock);
+  if (flushed > 0) {
+    short *out = malloc((size_t)flushed * sizeof(short));
+    if (out) {
+      pthread_mutex_lock(&a->slock);
+      int got = sonicReadShortFromStream(a->sonic, out, flushed);
+      pthread_mutex_unlock(&a->slock);
+      if (got > 0) {
+        pthread_mutex_lock(&a->rlock);
+        if (ring_space(a) >= (size_t)got * sizeof(short))
+          ring_write(a, (const unsigned char *)out, (size_t)got * sizeof(short));
+        pthread_mutex_unlock(&a->rlock);
+      }
+      free(out);
+    }
+  }
+  return NULL;
+}
+
+/* ---- public ---- */
+
+struct audio *audio_open(const struct AVCodecParameters *par, int tb_num, int tb_den,
+                         char *err, size_t errlen) {
+  int rate = par->sample_rate, channels = par->ch_layout.nb_channels;
+  struct audio *a = calloc(1, sizeof(*a));
+  if (!a) { snprintf(err, errlen, "audio: out of memory"); return NULL; }
+  a->rate = rate;
+  a->channels = channels;
+  a->tb_num = tb_num;
+  a->tb_den = tb_den;
+  a->qmax = QUEUE_MAX;
+  a->speed = 1.0;
+  pthread_mutex_init(&a->qlock, NULL);
+  pthread_cond_init(&a->qcond, NULL);
+  pthread_mutex_init(&a->rlock, NULL);
+  pthread_cond_init(&a->rcond_space, NULL);
+  pthread_mutex_init(&a->slock, NULL);
+
+  /* decoder — opened FROM the codecpar (extradata! — see audio.h), not from a name */
+  const struct AVCodec *codec = avcodec_find_decoder(par->codec_id);
+  if (!codec) {
+    snprintf(err, errlen, "audio: no decoder for codec id %d", (int)par->codec_id);
+    free(a);
+    return NULL;
+  }
+  a->ctx = avcodec_alloc_context3(codec);
+  a->frame = av_frame_alloc();
+  if (!a->ctx || !a->frame) {
+    snprintf(err, errlen, "audio: decoder alloc failed");
+    goto fail;
+  }
+  if (avcodec_parameters_to_context(a->ctx, par) < 0) {
+    snprintf(err, errlen, "audio: codecpar copy failed");
+    goto fail;
+  }
+  if (avcodec_open2(a->ctx, codec, NULL) < 0) {
+    snprintf(err, errlen, "audio: decoder open failed");
+    goto fail;
+  }
+
+  /* Sonic at the renderer format (the stream's own) */
+  a->sonic = sonicCreateStream(rate, channels);
+  if (!a->sonic) {
+    snprintf(err, errlen, "audio: sonic create failed");
+    goto fail;
+  }
+
+  /* swresample: decoder output -> S16 interleaved at the renderer rate/channels.
+   * NULL when the decoder already answers exactly that (the rare direct case). */
+  if (a->ctx->sample_fmt != AV_SAMPLE_FMT_S16 || a->ctx->sample_rate != rate ||
+      a->ctx->ch_layout.nb_channels != channels) {
+    struct AVChannelLayout out_layout;
+    av_channel_layout_default(&out_layout, channels);
+    if (swr_alloc_set_opts2(&a->swr, &out_layout, AV_SAMPLE_FMT_S16, rate,
+                            &a->ctx->ch_layout, a->ctx->sample_fmt, a->ctx->sample_rate,
+                            0, NULL) < 0 || swr_init(a->swr) < 0) {
+      snprintf(err, errlen, "audio: swr init failed");
+      goto fail;
+    }
+  }
+
+  /* renderer — the spike's proven ladder, at the stream's format */
+  if (OH_AudioStreamBuilder_Create(&a->builder, AUDIOSTREAM_TYPE_RENDERER) != AUDIOSTREAM_SUCCESS ||
+      OH_AudioStreamBuilder_SetSamplingRate(a->builder, rate) != AUDIOSTREAM_SUCCESS ||
+      OH_AudioStreamBuilder_SetChannelCount(a->builder, channels) != AUDIOSTREAM_SUCCESS ||
+      OH_AudioStreamBuilder_SetSampleFormat(a->builder, AUDIOSTREAM_SAMPLE_S16LE) != AUDIOSTREAM_SUCCESS ||
+      OH_AudioStreamBuilder_SetEncodingType(a->builder, AUDIOSTREAM_ENCODING_TYPE_RAW) != AUDIOSTREAM_SUCCESS ||
+      OH_AudioStreamBuilder_SetFrameSizeInCallback(a->builder, rate / 50) != AUDIOSTREAM_SUCCESS ||
+      OH_AudioStreamBuilder_SetRendererWriteDataCallback(a->builder, on_write, a) != AUDIOSTREAM_SUCCESS ||
+      OH_AudioStreamBuilder_SetRendererInfo(a->builder, AUDIOSTREAM_USAGE_MUSIC) != AUDIOSTREAM_SUCCESS ||
+      OH_AudioStreamBuilder_GenerateRenderer(a->builder, &a->renderer) != AUDIOSTREAM_SUCCESS) {
+    snprintf(err, errlen, "audio: renderer ladder failed");
+    goto fail;
+  }
+  OH_AudioStreamBuilder_Destroy(a->builder);
+  a->builder = NULL;
+  if (OH_AudioRenderer_Start(a->renderer) != AUDIOSTREAM_SUCCESS) {
+    snprintf(err, errlen, "audio: renderer start failed");
+    goto fail;
+  }
+
+  if (pthread_create(&a->tid, NULL, audio_thread, a) != 0) {
+    snprintf(err, errlen, "audio: thread create failed");
+    goto fail;
+  }
+  a->running = 1;
+  return a;
+
+fail:
+  if (a->swr) swr_free(&a->swr);
+  if (a->sonic) sonicDestroyStream(a->sonic);
+  if (a->ctx) avcodec_free_context(&a->ctx);
+  if (a->frame) av_frame_free(&a->frame);
+  if (a->renderer) OH_AudioRenderer_Release(a->renderer);
+  free(a);
+  return NULL;
+}
+
+int audio_push(struct audio *a, struct AVPacket *pkt) {
+  struct pkt_node *node = malloc(sizeof(*node));
+  if (!node)
+    return -1;
+  node->next = NULL;   /* must be initialized: the first node of an empty queue keeps its
+                        * next, and the consumer follows it (measured: SIGSEGV at the second
+                        * pop, qhead had become malloc's garbage 0x54) */
+  /* The queue owns its own ref (audio.h's contract — and the reason): the caller reuses its
+   * own AVPacket object on the next av_read_frame, so storing its POINTER is a race that
+   * reads a half-refilled packet (measured: SIGSEGV in audio_thread, first packet in). */
+  node->pkt = av_packet_alloc();
+  if (!node->pkt || av_packet_ref(node->pkt, pkt) < 0) {
+    if (node->pkt) av_packet_free(&node->pkt);
+    free(node);
+    return -1;
+  }
+  pthread_mutex_lock(&a->qlock);
+  if (a->qcount >= a->qmax) {
+    pthread_mutex_unlock(&a->qlock);
+    free(node);
+    return -1;   /* back-pressure: the caller slows its read (audio.h) */
+  }
+  if (a->qtail)
+    a->qtail->next = node;
+  else
+    a->qhead = node;
+  a->qtail = node;
+  a->qcount++;
+  pthread_cond_signal(&a->qcond);
+  pthread_mutex_unlock(&a->qlock);
+  return 0;
+}
+
+long long audio_clock_us(struct audio *a) {
+  if (!a->anchored)
+    return -1;
+  long long pos = 0, ts = 0;
+  if (OH_AudioRenderer_GetTimestamp(a->renderer, CLOCK_MONOTONIC, &pos, &ts) != AUDIOSTREAM_SUCCESS)
+    return a->anchor_media_us;   /* the clock existed; this read failed — answer the anchor */
+  double out_s = (double)(pos - a->anchor_pos) / a->rate;
+  return a->anchor_media_us + (long long)(out_s * a->speed * 1000000.0);
+}
+
+int audio_set_speed(struct audio *a, double speed) {
+  if (speed < 0.5 || speed > 2.0)
+    return -1;
+  pthread_mutex_lock(&a->slock);
+  /* re-anchor first: the clock at this instant becomes the new anchor's media time */
+  long long pos = 0, ts = 0;
+  if (a->anchored &&
+      OH_AudioRenderer_GetTimestamp(a->renderer, CLOCK_MONOTONIC, &pos, &ts) == AUDIOSTREAM_SUCCESS) {
+    double out_s = (double)(pos - a->anchor_pos) / a->rate;
+    a->anchor_media_us += (long long)(out_s * a->speed * 1000000.0);
+    a->anchor_pos = pos;
+  }
+  a->speed = speed;
+  sonicSetSpeed(a->sonic, (float)speed);
+  sonicSetPitch(a->sonic, (float)(1.0 / speed));   /* the README's pairing: pitch compensation */
+  pthread_mutex_unlock(&a->slock);
+  return 0;
+}
+
+void audio_drain(struct audio *a) {
+  pthread_mutex_lock(&a->qlock);
+  a->eof = 1;
+  pthread_cond_signal(&a->qcond);
+  pthread_mutex_unlock(&a->qlock);
+  pthread_join(a->tid, NULL);
+  a->running = 0;
+  /* the thread flushed Sonic on its way out; wait for the ring to run dry (bounded: 2 s) */
+  for (int i = 0; i < 220 && !a->stop; i++) {
+    pthread_mutex_lock(&a->rlock);
+    int empty = a->fill == 0;
+    pthread_mutex_unlock(&a->rlock);
+    if (empty)
+      break;
+    struct timespec ts = { 0, 10000000 };   /* 10 ms */
+    nanosleep(&ts, NULL);
+  }
+}
+
+void audio_close(struct audio *a) {
+  if (!a)
+    return;
+  pthread_mutex_lock(&a->qlock);
+  a->stop = 1;
+  pthread_cond_signal(&a->qcond);
+  pthread_mutex_unlock(&a->qlock);
+  pthread_mutex_lock(&a->rlock);
+  pthread_cond_broadcast(&a->rcond_space);   /* unblock a producer waiting on space */
+  pthread_mutex_unlock(&a->rlock);
+  if (a->running)
+    pthread_join(a->tid, NULL);
+  /* drain the queue's refs (packets we own) */
+  while (a->qhead) {
+    struct pkt_node *n = a->qhead;
+    a->qhead = n->next;
+    av_packet_unref(n->pkt);
+    free(n);
+  }
+  OH_AudioRenderer_Stop(a->renderer);
+  OH_AudioRenderer_Release(a->renderer);
+  if (a->swr) swr_free(&a->swr);
+  sonicDestroyStream(a->sonic);
+  avcodec_free_context(&a->ctx);
+  av_frame_free(&a->frame);
+  pthread_mutex_destroy(&a->qlock);
+  pthread_cond_destroy(&a->qcond);
+  pthread_mutex_destroy(&a->rlock);
+  pthread_cond_destroy(&a->rcond_space);
+  pthread_mutex_destroy(&a->slock);
+  free(a);
+}

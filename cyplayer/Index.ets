@@ -156,6 +156,32 @@ export function renderProbe(): RenderProbeResult {
   return native.renderProbe();
 }
 
+/* Mirrors the .d.ts — see the note at the top of the file.  Takes ~2 s. */
+export interface AudioSpikeResult {
+  builder_create: number;
+  set_sampling_rate: number;
+  set_channel_count: number;
+  set_sample_format: number;
+  set_encoding_type: number;
+  set_frame_size: number;
+  set_write_callback: number;
+  set_renderer_info: number;
+  generate_renderer: number;
+  start: number;
+  callbacks_seen: number;
+  get_timestamp: number;
+  frame_position: number;
+  timestamp_ns: number;
+  underflow_count: number;
+  stop: number;
+  release: number;
+  note: string;
+}
+
+export function audioSpike(): AudioSpikeResult {
+  return native.audioSpike();
+}
+
 /* The three adaptation modes as the ArkTS side names them — the same values render_gles.h
  * defines.  The demo page imports these instead of spelling numbers. */
 export const RENDER_MODE_LETTERBOX: number = 0;
@@ -184,4 +210,19 @@ export function stopVideo(): void {
 export function setRgbFallbackCallback(cb: (buffer: ArrayBuffer, width: number, height: number,
                                             stride: number) => void): void {
   native.setRgbFallbackCallback(cb);
+}
+
+/* Mirrors the .d.ts — see the note at the top of the file. */
+export function setSpeed(rate: number): void {
+  native.setSpeed(rate);
+}
+
+/* Mirrors the .d.ts — see the note at the top of the file. */
+export interface ClocksResult {
+  audio_us: number;
+  video_us: number;
+}
+
+export function clocks(): ClocksResult {
+  return native.clocks();
 }

@@ -46,6 +46,7 @@
 #include "decode.h"
 #include "hwprobe.h"
 #include "renderprobe.h"
+#include "audiospike.h"
 #include "xcomp.h"
 #include "playback.h"
 
@@ -624,6 +625,81 @@ static napi_value stopVideo(napi_env env, napi_callback_info info) {
   return NULL;
 }
 
+/* Task 2.6's spike — see audiospike.h for the question.  Runs ~2 s on the JS thread
+ * (the start -> sample window); the demo button and the suite both tolerate that. */
+static napi_value audioSpike(napi_env env, napi_callback_info info) {
+  struct audiospike_result r;
+  napi_value out;
+
+  (void)info;
+  audiospike_run(&r);
+  OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
+               "audiospike builder=%{public}d rate=%{public}d ch=%{public}d fmt=%{public}d "
+               "enc=%{public}d frame=%{public}d cb=%{public}d info=%{public}d gen=%{public}d "
+               "start=%{public}d seen=%{public}d ts=%{public}d pos=%{public}lld ns=%{public}lld "
+               "under=%{public}d stop=%{public}d rel=%{public}d | %{public}s",
+               r.builder_create, r.set_sampling_rate, r.set_channel_count, r.set_sample_format,
+               r.set_encoding_type, r.set_frame_size, r.set_write_callback, r.set_renderer_info,
+               r.generate_renderer, r.start, r.callbacks_seen, r.get_timestamp,
+               r.frame_position, r.timestamp_ns, r.underflow_count, r.stop, r.release,
+               r.note[0] ? r.note : "walked the whole chain");
+
+  napi_create_object(env, &out);
+  set_i32(env, out, "builder_create", r.builder_create);
+  set_i32(env, out, "set_sampling_rate", r.set_sampling_rate);
+  set_i32(env, out, "set_channel_count", r.set_channel_count);
+  set_i32(env, out, "set_sample_format", r.set_sample_format);
+  set_i32(env, out, "set_encoding_type", r.set_encoding_type);
+  set_i32(env, out, "set_frame_size", r.set_frame_size);
+  set_i32(env, out, "set_write_callback", r.set_write_callback);
+  set_i32(env, out, "set_renderer_info", r.set_renderer_info);
+  set_i32(env, out, "generate_renderer", r.generate_renderer);
+  set_i32(env, out, "start", r.start);
+  set_i32(env, out, "callbacks_seen", r.callbacks_seen);
+  set_i32(env, out, "get_timestamp", r.get_timestamp);
+  set_i64(env, out, "frame_position", r.frame_position);
+  set_i64(env, out, "timestamp_ns", r.timestamp_ns);
+  set_i32(env, out, "underflow_count", r.underflow_count);
+  set_i32(env, out, "stop", r.stop);
+  set_i32(env, out, "release", r.release);
+  set_str(env, out, "note", r.note);
+  return out;
+}
+
+/* Task 2.6: speed control — [0.5, 2.0], the range the settings discussion settled on.
+ * Sonic's pair on the audio path; pace division when there is no audio. */
+static napi_value setSpeed(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1];
+
+  napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
+  double rate = 1.0;
+  if (argc < 1 || napi_get_value_double(env, argv[0], &rate) != napi_ok) {
+    napi_throw_error(env, NULL, "setSpeed(rate: number) - rate in [0.5, 2.0]");
+    return NULL;
+  }
+  if (rate < 0.5 || rate > 2.0) {
+    napi_throw_error(env, NULL, "setSpeed: rate out of range [0.5, 2.0]");
+    return NULL;
+  }
+  playback_set_speed(rate);
+  return NULL;
+}
+
+/* Task 2.6: the two clocks — the sync measurement's primitives (playback.h).  The
+ * 10-minute 2x run samples these and asserts |diff| < 100 ms throughout. */
+static napi_value clocks(napi_env env, napi_callback_info info) {
+  long long audio_us = -1, video_us = -1;
+  napi_value out;
+
+  (void)info;
+  playback_clocks(&audio_us, &video_us);
+  napi_create_object(env, &out);
+  set_i64(env, out, "audio_us", audio_us);
+  set_i64(env, out, "video_us", video_us);
+  return out;
+}
+
 static napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor desc[] = {
     { "avVersion",    NULL, avVersion,    NULL, NULL, NULL, napi_default, NULL },
@@ -633,11 +709,14 @@ static napi_value Init(napi_env env, napi_value exports) {
     { "decodeStream", NULL, decodeStream, NULL, NULL, NULL, napi_default, NULL },
     { "hwProbe",      NULL, hwProbe,      NULL, NULL, NULL, napi_default, NULL },
     { "renderProbe",  NULL, renderProbe,  NULL, NULL, NULL, napi_default, NULL },
+    { "audioSpike",   NULL, audioSpike,   NULL, NULL, NULL, napi_default, NULL },
     { "registerXComponent", NULL, registerXComponent, NULL, NULL, NULL, napi_default, NULL },
     { "playVideo",    NULL, playVideo,    NULL, NULL, NULL, napi_default, NULL },
     { "setMode",      NULL, setMode,      NULL, NULL, NULL, napi_default, NULL },
     { "stopVideo",    NULL, stopVideo,    NULL, NULL, NULL, napi_default, NULL },
     { "setRgbFallbackCallback", NULL, setRgbFallbackCallback, NULL, NULL, NULL, napi_default, NULL },
+    { "setSpeed",  NULL, setSpeed,  NULL, NULL, NULL, napi_default, NULL },
+    { "clocks",    NULL, clocks,    NULL, NULL, NULL, napi_default, NULL },
   };
   napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
   return exports;
