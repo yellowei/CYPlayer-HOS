@@ -23,9 +23,31 @@
 #include <stddef.h>
 #include <stdint.h>   /* the rgb sink's uint8_t pixels */
 
+/* Task 2.7's lifecycle — the state machine's primitives (D9: the machine itself lives in
+ * ArkTS; native opens, starts, pauses, stops, and reports).  The split:
+ *   prepare  open demux + decoders + audio path, NOTHING flows (the idle -> prepared edge)
+ *   play     start the flow (prepared -> playing; also the paused -> playing resume)
+ *   pause    pacing flag + renderer pause (audio.h's backpressure-parks-the-producer note)
+ *   stop     join, tear down, free — the instance is idle again, ready to prepare anew
+ * The spec's "instance can be reset and used again" is stop-then-prepare; native holds no
+ * stopped-but-retained state.  Single instance until 2.8's multi-instance shape (the header
+ * note at the top of this file). */
+int playback_prepare(const char *url, int stream_index, char *err, size_t errlen);
+int playback_play(char *err, size_t errlen);
+void playback_pause(void);
+void playback_resume(void);
+
+/* Events to ArkTS (D7: NAPI callbacks go through a threadsafe function).  Called from the
+ * playback thread — the sink must not block long.  "completed" fires once at EOF after the
+ * drain; the error edge is synchronous (prepare/play return -1 with the reason) because the
+ * caller asked for it and can carry it right there. */
+typedef void (*playback_event_fn)(const char *event, int code, const char *msg);
+void playback_set_event_cb(playback_event_fn fn);
+
 /* Start playing stream_index of url through the registered XComponent's surface, in mode
  * (render_gles.h's three).  Returns 0, or -1 with the reason in err.  Asynchronous: the call
- * returns as soon as the pipeline is up; the demo UI stays responsive. */
+ * returns as soon as the pipeline is up; the demo UI stays responsive.  2.4's original entry,
+ * kept as prepare+play for the demo and the existing tests. */
 int playback_start(const char *url, int stream_index, int mode, char *err, size_t errlen);
 
 /* Switch the adaptation mode during playback — the spec's "switchable mid-playback"; the next

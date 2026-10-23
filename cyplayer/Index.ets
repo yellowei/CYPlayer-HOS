@@ -226,3 +226,10 @@ export interface ClocksResult {
 export function clocks(): ClocksResult {
   return native.clocks();
 }
+
+/* Task 2.7: the state machine, the event bridge consumer, and the settings model (D8/D9) live
+ * in src/main/ets/PlayerCore.ets — re-exported here rather than mirrored, because unlike the
+ * .d.ts shapes above, this one has behavior and duplicating behavior is duplicating bugs.
+ * The transition table and the one-way propagation rule are stated in that file's header. */
+export { PlayerCore, PlayerState, stateName, getGlobalDefaults, setGlobalDefault } from './src/main/ets/PlayerCore';
+export type { PlayerSettings } from './src/main/ets/PlayerCore';

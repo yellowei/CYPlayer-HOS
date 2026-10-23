@@ -1,0 +1,307 @@
+/*
+ * Task 2.7 — the ArkTS state machine, the event bridge consumer, and the settings model.
+ *
+ * D9 put the machine HERE (pure logic, cheap to test — the source project's 4700-line decoder
+ * had zero test coverage on exactly this); native only opens, starts, pauses, stops, and
+ * reports.  D8 replaced the source's process-level singleton with per-instance settings +
+ * global defaults, propagation strictly one-way: global -> instance.
+ *
+ * THE TRANSITION TABLE, stated exactly because "rejects illegal transitions" hides a decision:
+ *   Idle      -> Prepared   prepare(url) ok
+ *   Prepared  -> Playing    play()
+ *   Playing   -> Paused     pause()
+ *   Paused    -> Playing    resume()  (and play() — the spec's "pause then execute play")
+ *   Playing   -> Completed  the native 'completed' event, after the drain
+ *   Prepared | Playing | Paused | Completed -> Stopped   stop()
+ *   any live  -> Error      prepare/play failure (native throws; the reason rides the event)
+ *   Error | Stopped | Completed -> Idle   reset()  ("the instance can be reset and reused")
+ * Anything else is illegal: the call is REJECTED — return false, no state change, no callback.
+ * Every legal transition fires the state callback (the spec's "each transition notifies").
+ *
+ * Single instance at the NATIVE level until 2.8 (playback.h says so): at most one PlayerCore
+ * drives native at a time; the others are model-only, which is exactly what the dual-instance
+ * settings test needs.  Settings that have a native primitive today (speed, render mode) are
+ * applied to native when set on the instance that owns native; the buffer window, the hardware
+ * decode switch, and deinterlace are stored here and applied by the pipeline that consumes
+ * them — the playback loop does not run decode.c's window yet, and saying otherwise would be
+ * a comment lying in the code.
+ *
+ * Thread contract (settings-api): callbacks land on the JS thread — on HarmonyOS that is what
+ * the threadsafe function delivers them on (D7).  Callers must not assume main-thread-only.
+ */
+import native from 'libcyplayer_native.so';
+import { hilog } from '@kit.PerformanceAnalysisKit';
+
+const DOMAIN = 0xC123;
+const TAG = 'cyplayer';
+
+export enum PlayerState {
+  Idle = 0, Prepared, Playing, Paused, Completed, Error, Stopped,
+}
+
+export function stateName(s: PlayerState): string {
+  switch (s) {
+    case PlayerState.Idle: return 'idle';
+    case PlayerState.Prepared: return 'prepared';
+    case PlayerState.Playing: return 'playing';
+    case PlayerState.Paused: return 'paused';
+    case PlayerState.Completed: return 'completed';
+    case PlayerState.Error: return 'error';
+    case PlayerState.Stopped: return 'stopped';
+    default: return 'unknown';
+  }
+}
+
+/* The settings that exist today.  The icons/colors the settings-api spec lists are the UI
+ * layer's (3.x); these are the ones the native layers can act on.  Defaults match what the
+ * pipeline has always run with: speed 1.0, letterbox, no window ceiling (0/0 = the
+ * baseline-matching run's setting — decode.h), software decode, no deinterlace. */
+export interface PlayerSettings {
+  speed: number;            /* [0.5, 2.0] — the settings discussion's range */
+  renderMode: number;       /* the HAR's RENDER_MODE_* */
+  bufferMinS: number;       /* seconds; 0/0 = no ceiling */
+  bufferMaxS: number;
+  hardwareDecode: boolean;  /* h264/h265 only (D6); applied by the decode dispatch */
+  deinterlace: boolean;
+}
+
+/* Mirrors the .d.ts's PlayerEvent by hand — the same convention cyplayer/Index.ets states at
+ * its top: the published ArkTS API stays independent of the .so's internal shape.  (The
+ * default-import binding of the .so is a value; naming a type through it is not ArkTS.) */
+interface NativePlayerEvent {
+  type: string;
+  code: number;
+  message: string;
+}
+
+/* The global defaults object (D8).  setGlobalDefault propagates to live instances'
+ * NON-overridden items immediately; an instance's explicit override never leaks here and
+ * never writes back — the propagation is one-way, global -> instance, full stop. */
+const globalDefaults: PlayerSettings = {
+  speed: 1.0,
+  renderMode: 0,          /* RENDER_MODE_LETTERBOX */
+  bufferMinS: 0,
+  bufferMaxS: 0,
+  hardwareDecode: false,
+  deinterlace: false,
+};
+
+export function getGlobalDefaults(): PlayerSettings {
+  return {
+    speed: globalDefaults.speed,
+    renderMode: globalDefaults.renderMode,
+    bufferMinS: globalDefaults.bufferMinS,
+    bufferMaxS: globalDefaults.bufferMaxS,
+    hardwareDecode: globalDefaults.hardwareDecode,
+    deinterlace: globalDefaults.deinterlace,
+  };
+}
+
+/* The live-instance registry the propagation walks.  Module-level like the source project's
+ * singleton it replaces — but for DEFAULTS only; per-instance state lives on the instance. */
+const liveInstances: PlayerCore[] = [];
+
+/* The global default for one key, read through the switch rather than a Record cast —
+ * ArkTS treats interfaces nominally, and a cast to Record<string, ...> is the kind of thing
+ * that compiles today and argues tomorrow. */
+function globalDefault(key: string): number | boolean {
+  switch (key) {
+    case 'speed': return globalDefaults.speed;
+    case 'renderMode': return globalDefaults.renderMode;
+    case 'bufferMinS': return globalDefaults.bufferMinS;
+    case 'bufferMaxS': return globalDefaults.bufferMaxS;
+    case 'hardwareDecode': return globalDefaults.hardwareDecode;
+    case 'deinterlace': return globalDefaults.deinterlace;
+    default: return false;   /* unknown key — the truth is "no default" */
+  }
+}
+
+export function setGlobalDefault(key: string, value: number | boolean): void {
+  switch (key) {
+    case 'speed': globalDefaults.speed = value as number; break;
+    case 'renderMode': globalDefaults.renderMode = value as number; break;
+    case 'bufferMinS': globalDefaults.bufferMinS = value as number; break;
+    case 'bufferMaxS': globalDefaults.bufferMaxS = value as number; break;
+    case 'hardwareDecode': globalDefaults.hardwareDecode = value as boolean; break;
+    case 'deinterlace': globalDefaults.deinterlace = value as boolean; break;
+    default: return;   /* unknown key — nothing propagates */
+  }
+  for (const inst of liveInstances)
+    inst.applyGlobalDefault(key, value);
+}
+
+/* Which PlayerCore owns native right now (single instance until 2.8).  The native event
+ * bridge is global; the event belongs to whoever is driving. */
+let nativeOwner: PlayerCore | null = null;
+
+export class PlayerCore {
+  private state: PlayerState = PlayerState.Idle;
+  private overrides: Map<string, number | boolean> = new Map();
+  private stateCb: ((s: PlayerState) => void) | null = null;
+  private eventCb: ((type: string, code: number, message: string) => void) | null = null;
+  private settingsCb: ((key: string, value: number | boolean) => void) | null = null;
+
+  constructor() {
+    liveInstances.push(this);
+  }
+
+  /* D9's cheap insurance: the callbacks the spec's scenarios assert on. */
+  onStateChange(cb: (s: PlayerState) => void): void { this.stateCb = cb; }
+  onEvent(cb: (type: string, code: number, message: string) => void): void { this.eventCb = cb; }
+  onSettingsChange(cb: (key: string, value: number | boolean) => void): void { this.settingsCb = cb; }
+
+  getState(): PlayerState { return this.state; }
+
+  /* Effective value: explicit override, else global default (D8). */
+  setting(key: string): number | boolean {
+    const own = this.overrides.get(key);
+    if (own !== undefined)
+      return own;
+    return globalDefault(key);
+  }
+
+  /* Explicit override — this instance only; never writes back to global (D8's one-way rule). */
+  setSetting(key: string, value: number | boolean): void {
+    this.overrides.set(key, value);
+    this.applySetting(key, value);
+    if (this.settingsCb)
+      this.settingsCb(key, value);
+  }
+
+  /* The transitions.  Legal -> do it, notify.  Illegal -> return false, change nothing.
+   * The native calls throw on failure; the error edge is taken HERE (the spec's "callback
+   * carries distinguishable error info" — the reason string rides the event). */
+  prepare(url: string, streamIndex?: number): boolean {
+    if (this.state !== PlayerState.Idle)
+      return false;
+    if (!nativeOwner)
+      nativeOwner = this;
+    if (this !== nativeOwner) {
+      this.toError('native is single-instance until 2.8 — another player owns it');
+      return true;   /* the error edge IS a transition, so the call was not rejected */
+    }
+    try {
+      native.prepare(url, streamIndex === undefined ? 0 : streamIndex);
+    } catch (e) {
+      this.toError((e as Error).message);
+      return true;
+    }
+    this.transition(PlayerState.Prepared);
+    return true;
+  }
+
+  play(): boolean {
+    /* The spec's pause-then-play scenario: play from Paused is the resume edge. */
+    if (this.state !== PlayerState.Prepared && this.state !== PlayerState.Paused)
+      return false;
+    if (this.state === PlayerState.Paused)
+      return this.resume();
+    try {
+      native.play();
+    } catch (e) {
+      this.toError((e as Error).message);
+      return true;
+    }
+    this.transition(PlayerState.Playing);
+    return true;
+  }
+
+  pause(): boolean {
+    if (this.state !== PlayerState.Playing)
+      return false;
+    native.pause();
+    this.transition(PlayerState.Paused);
+    return true;
+  }
+
+  resume(): boolean {
+    if (this.state !== PlayerState.Paused)
+      return false;
+    native.resume();
+    this.transition(PlayerState.Playing);
+    return true;
+  }
+
+  stop(): boolean {
+    if (this.state === PlayerState.Idle)
+      return false;
+    native.stopVideo();
+    if (this === nativeOwner)
+      nativeOwner = null;
+    this.transition(PlayerState.Stopped);
+    return true;
+  }
+
+  /* "The instance can be reset and then used again" — native holds no stopped-but-retained
+   * state (stop tore it down), so reset is the machine's own edge back to Idle. */
+  reset(): boolean {
+    if (this.state !== PlayerState.Error && this.state !== PlayerState.Stopped &&
+        this.state !== PlayerState.Completed)
+      return false;
+    this.transition(PlayerState.Idle);
+    return true;
+  }
+
+  /* The native event bridge hands events here (the NAPI tsfn lands them on the JS thread).
+   * Only the instance that owns native takes them. */
+  handleEvent(type: string, code: number, message: string): void {
+    if (this !== nativeOwner)
+      return;
+    if (type === 'completed' && this.state === PlayerState.Playing) {
+      this.transition(PlayerState.Completed);   /* the table's event edge */
+    }
+    if (this.eventCb)
+      this.eventCb(type, code, message);
+  }
+
+  /* --- internals --- */
+
+  private transition(to: PlayerState): void {
+    hilog.info(DOMAIN, TAG, 'state %{public}s -> %{public}s', stateName(this.state), stateName(to));
+    this.state = to;
+    if (this.stateCb)
+      this.stateCb(to);
+  }
+
+  private toError(reason: string): void {
+    this.state = PlayerState.Error;
+    if (this.stateCb)
+      this.stateCb(PlayerState.Error);
+    if (this.eventCb)
+      this.eventCb('error', -1, reason);   /* the distinguishable info the spec wants */
+  }
+
+  /* Propagation lands here (setGlobalDefault walked us): only called for NON-overridden
+   * items — an override is exactly the thing the global change must not touch. */
+  applyGlobalDefault(key: string, value: number | boolean): void {
+    if (this.overrides.has(key))
+      return;
+    this.applySetting(key, value);
+    if (this.settingsCb)
+      this.settingsCb(key, value);
+  }
+
+  /* Apply to native where a primitive exists today (speed, mode — on the instance that owns
+   * native).  The rest are stored; the pipeline that consumes them is 2.8's (header note). */
+  private applySetting(key: string, value: number | boolean): void {
+    if (this !== nativeOwner)
+      return;
+    if (key === 'speed' && this.state !== PlayerState.Idle)
+      native.setSpeed(value as number);
+    if (key === 'renderMode')
+      native.setMode(value as number);
+  }
+}
+
+/* Wire the native event bridge to the registry — one JS callback, dispatched to the owner.
+ * Called once at module load; the demo and the tests both get events through it.  Guarded:
+ * a module-load throw would take the whole HAR import down with it, and a device without the
+ * bridge is a degraded player, not a broken import. */
+try {
+  native.setEventCallback((ev: NativePlayerEvent) => {
+    for (const inst of liveInstances)
+      inst.handleEvent(ev.type, ev.code, ev.message);
+  });
+} catch (e) {
+  hilog.warn(DOMAIN, TAG, 'event bridge not wired: %{public}s', (e as Error).message);
+}

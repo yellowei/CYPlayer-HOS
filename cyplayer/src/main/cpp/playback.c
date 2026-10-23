@@ -50,6 +50,8 @@ struct playback {
   AVFrame *frame;
   pthread_t th;
   volatile int stop;
+  volatile int paused;            /* task 2.7: the pacing flag — see the pause note in pace() */
+  int prepared;                   /* opened, thread not started (playback_play starts it) */
   int stream_index;
   AVRational tb;                  /* the stream's time base — the same conversion decode.c uses */
   int fallback_logged;            /* the spec's one log event, once per session */
@@ -61,6 +63,12 @@ struct playback {
 };
 
 static struct playback *g_pb;     /* single instance for 2.4 — see playback.h */
+
+static playback_event_fn g_event_cb;   /* task 2.7: the ArkTS event bridge (playback.h) */
+
+void playback_set_event_cb(playback_event_fn fn) {
+  g_event_cb = fn;
+}
 
 static playback_rgb_sink_fn g_rgb_sink;   /* set by the NAPI layer — see playback.h */
 
@@ -118,6 +126,16 @@ static int pace(struct playback *p, long long pts_us, int *have_t0, struct times
   struct timespec now, ts;
   long long elapsed_us, due_us;
 
+  /* Task 2.7's pause, the video side: hold here until resumed, then pace as if never
+   * interrupted.  The audio path needs nothing more — the renderer pause freezes the
+   * hardware clock and the sleeps below do the waiting (audio.h's mechanism) — but the
+   * monotonic path's elapsed clock keeps running through a pause, so without this flag a
+   * paused video-only source would fall out of the drop budget frame by frame. */
+  while (p->paused && !p->stop)
+    usleep(50000);
+  if (p->stop)
+    return 0;
+
   if (pts_us < 0)
     return 1;   /* no pts — draw immediately (there is nothing to pace against) */
   if (p->audio) {
@@ -172,6 +190,9 @@ static void draw_frame(struct playback *p, struct renderer *r, int *have_t0,
     rgb_fallback(p, f);
     return;
   }
+  if (!r)
+    return;   /* headless (task 2.7's test shape: no XComponent in the test process) — the
+               * pacing ran, the clock is honest, there is just no screen to pay */
   renderer_draw(r, f->data[0], f->linesize[0], f->data[1], f->linesize[1],
                 f->data[2], f->linesize[2], f->width, f->height);
 }
@@ -194,26 +215,33 @@ static void *playback_thread(void *opaque) {
   int have_t0 = 0;
   struct timespec t0;
 
-  if (!r) {
-    OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, LOG_TAG,
-                 "playback: no renderer — registerXComponent must run first");
-    return NULL;
-  }
+  /* Task 2.7: no renderer is legal now — headless playback (the state machine's tests run in
+   * a process with no XComponent; draw becomes a no-op, pacing stays honest). */
 
   /* Lifecycle scenario one: play before the surface is ready is legal — wait for the window.
    * (The demo page's onLoad registers and attaches before any Play, so this wait is normally
    * instant; it exists because the spec says it must.) */
-  while (!p->stop && !renderer_has_window(r))
-    usleep(100000);
-  if (p->stop)
-    return NULL;
+  if (r) {
+    while (!p->stop && !renderer_has_window(r))
+      usleep(100000);
+    if (p->stop)
+      return NULL;
+  }
 
   pkt = av_packet_alloc();
   if (!pkt)
     return NULL;
 
   while (!p->stop) {
-    int ret = av_read_frame(p->src.fmt, pkt);
+    int ret;
+    /* Task 2.7's pause, the demux side: stop reading while paused.  What is already queued
+     * drains to the audio thread and parks there (the ring is full, the callback is paused —
+     * audio.h); nothing is lost, everything freezes, resume unfreezes in order. */
+    while (!p->stop && p->paused)
+      usleep(50000);
+    if (p->stop)
+      break;
+    ret = av_read_frame(p->src.fmt, pkt);
     if (ret == AVERROR_EOF)
       break;
     if (ret < 0)
@@ -239,6 +267,12 @@ static void *playback_thread(void *opaque) {
     drain_draw(p, r, &have_t0, &t0);
   if (!p->stop && p->audio)
     audio_drain(p->audio);   /* flush Sonic, run the ring dry (bounded: the ring is 2 s) */
+  /* Task 2.7: the completed edge — the state machine's ArkTS side owns the transition, native
+   * just reports (D9).  Fired after the drain so the event means "the last sample has played",
+   * not "the last packet was read".  The hold below keeps the last frame on screen until stop,
+   * which is what the UI layer's replay entry screenshots. */
+  if (!p->stop && g_event_cb)
+    g_event_cb("completed", 0, "");
   OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "playback: EOF, holding until stop");
   while (!p->stop)
     usleep(100000);
@@ -247,20 +281,19 @@ static void *playback_thread(void *opaque) {
   return NULL;
 }
 
-int playback_start(const char *url, int stream_index, int mode, char *err, size_t errlen) {
+/* Task 2.7's prepare — open everything, flow nothing (the idle -> prepared edge).  The
+ * software decoder is the emulator's only path (the goldens' yuv420p is what the render layer
+ * eats); the hardware path's buffers are not app-addressable here — pinned in
+ * HwDecode.test.ets.  No renderer required at this edge: headless prepare is the test shape. */
+int playback_prepare(const char *url, int stream_index, char *err, size_t errlen) {
   struct playback *p;
   const AVStream *st;
   const AVCodec *codec;
-  struct renderer *r = xcomp_renderer();
   int ret;
 
   err[0] = '\0';
   if (g_pb) {
-    snprintf(err, errlen, "playback already running (2.4 is single-instance)");
-    return -1;
-  }
-  if (!r) {
-    snprintf(err, errlen, "no renderer — registerXComponent must run first");
+    snprintf(err, errlen, "playback already running (2.4 is single-instance until 2.8)");
     return -1;
   }
   if (!url || !url[0]) {
@@ -289,9 +322,6 @@ int playback_start(const char *url, int stream_index, int mode, char *err, size_
     goto fail_src;
   }
 
-  /* The software decoder — the emulator's only path, and the goldens' yuv420p output is what
-   * the render layer eats.  The hardware path (real devices) hands over NV12 buffers; feeding
-   * THAT to this loop is the next layer's job, not 2.4's. */
   codec = avcodec_find_decoder(st->codecpar->codec_id);
   if (!codec) {
     snprintf(err, errlen, "no decoder for codec id %d", (int)st->codecpar->codec_id);
@@ -315,7 +345,8 @@ int playback_start(const char *url, int stream_index, int mode, char *err, size_
 
   /* Task 2.6: the audio stream — first audio stream wins (track selection is 3.3's; the
    * enumeration the spec wants already lives in the demux layer).  Best-effort: a decoder
-   * that will not open costs us sound, not the picture. */
+   * that will not open costs us sound, not the picture.  Created, not started — the start
+   * is playback_play's (the 2.7 split; audio.h). */
   p->audio_index = -1;
   p->speed = 1.0;
   for (unsigned int i = 0; i < p->src.fmt->nb_streams; i++) {
@@ -327,20 +358,15 @@ int playback_start(const char *url, int stream_index, int mode, char *err, size_
     if (!p->audio) {
       OH_LOG_Print(LOG_APP, LOG_WARN, LOG_DOMAIN, LOG_TAG,
                    "playback: audio open failed (%{public}s) — video-only this session", err);
-      err[0] = '\0';   /* the start still succeeds — the log line was the point */
+      err[0] = '\0';   /* the prepare still succeeds — the log line was the point */
     }
     break;
   }
 
-  renderer_set_mode(r, mode);
+  p->prepared = 1;
   g_pb = p;
-  if (pthread_create(&p->th, NULL, playback_thread, p) != 0) {
-    g_pb = NULL;
-    snprintf(err, errlen, "pthread_create failed");
-    goto fail_src;
-  }
-  OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "playback: started %{public}s[%{public}d] mode %{public}d",
-               url, stream_index, mode);
+  OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "playback: prepared %{public}s[%{public}d]",
+               url, stream_index);
   return 0;
 
 fail_src:
@@ -351,6 +377,78 @@ fail_src:
   demux_close(&p->src);
   free(p);
   return -1;
+}
+
+/* Task 2.7's play — the prepared -> playing edge: start the audio path, start the thread.
+ * The renderer is optional here (headless); if one exists its mode is whatever
+ * playback_set_mode last set (the demo's) — mode is the renderer's, not the instance's. */
+int playback_play(char *err, size_t errlen) {
+  struct playback *p = g_pb;
+
+  err[0] = '\0';
+  if (!p || !p->prepared) {
+    snprintf(err, errlen, "play: nothing prepared");
+    return -1;
+  }
+  if (p->audio && audio_start(p->audio) != 0) {
+    OH_LOG_Print(LOG_APP, LOG_WARN, LOG_DOMAIN, LOG_TAG,
+                 "playback: audio start failed — video-only this session");
+    p->audio = NULL;   /* the same best-effort rule as prepare: sound is lost, not picture */
+  }
+  p->prepared = 0;
+  if (pthread_create(&p->th, NULL, playback_thread, p) != 0) {
+    p->prepared = 1;
+    if (p->audio)
+      audio_close(p->audio);
+    snprintf(err, errlen, "pthread_create failed");
+    return -1;
+  }
+  OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "playback: playing stream %{public}d",
+               p->stream_index);
+  return 0;
+}
+
+/* 2.4's original entry, kept for the demo: prepare + play.  It keeps the old contract that
+ * the surface must be registered first (the demo's onLoad guarantees it); prepare/play
+ * themselves are headless-legal for the tests. */
+int playback_start(const char *url, int stream_index, int mode, char *err, size_t errlen) {
+  struct renderer *r = xcomp_renderer();
+
+  if (!r) {
+    snprintf(err, errlen, "no renderer — registerXComponent must run first");
+    return -1;
+  }
+  if (playback_prepare(url, stream_index, err, errlen) != 0)
+    return -1;
+  renderer_set_mode(r, mode);
+  return playback_play(err, errlen);
+}
+
+/* Task 2.7's pause/resume.  Pause sets the video flag FIRST (stop the video at once), then
+ * the renderer (the audio freeze is the backpressure parking the producer — audio.h).
+ * Resume releases the renderer FIRST (data starts flowing), then the video flag — the other
+ * order would let the video thread race ahead of a still-frozen audio clock and pay for it
+ * in dropped frames at the first sample after resume. */
+void playback_pause(void) {
+  struct playback *p = g_pb;
+
+  if (!p || p->prepared)
+    return;   /* nothing playing to pause */
+  p->paused = 1;
+  if (p->audio)
+    audio_pause(p->audio);
+  OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "playback: paused");
+}
+
+void playback_resume(void) {
+  struct playback *p = g_pb;
+
+  if (!p || p->prepared)
+    return;
+  if (p->audio)
+    audio_resume(p->audio);
+  p->paused = 0;
+  OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "playback: resumed");
 }
 
 void playback_set_mode(int mode) {
@@ -367,7 +465,8 @@ void playback_stop(void) {
     return;
   g_pb = NULL;
   p->stop = 1;
-  pthread_join(p->th, NULL);
+  if (!p->prepared)
+    pthread_join(p->th, NULL);   /* prepared-but-never-played has no thread to join */
   audio_close(p->audio);   /* joins the audio thread, stops the renderer, frees the path */
   if (p->frame)
     av_frame_free(&p->frame);

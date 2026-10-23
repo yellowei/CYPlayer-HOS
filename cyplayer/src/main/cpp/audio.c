@@ -68,6 +68,8 @@ struct audio {
 
   OH_AudioStreamBuilder *builder;
   OH_AudioRenderer *renderer;
+  int started;                   /* renderer actually started (close must not Stop one that
+                                  * never started — ohaudio's state machine refuses it) */
 };
 
 /* ---- ring (bytes in, bytes out, circular) ---- */
@@ -293,17 +295,7 @@ struct audio *audio_open(const struct AVCodecParameters *par, int tb_num, int tb
   }
   OH_AudioStreamBuilder_Destroy(a->builder);
   a->builder = NULL;
-  if (OH_AudioRenderer_Start(a->renderer) != AUDIOSTREAM_SUCCESS) {
-    snprintf(err, errlen, "audio: renderer start failed");
-    goto fail;
-  }
-
-  if (pthread_create(&a->tid, NULL, audio_thread, a) != 0) {
-    snprintf(err, errlen, "audio: thread create failed");
-    goto fail;
-  }
-  a->running = 1;
-  return a;
+  return a;   /* created, not started — audio_start is the state machine's "play" step */
 
 fail:
   if (a->swr) swr_free(&a->swr);
@@ -313,6 +305,41 @@ fail:
   if (a->renderer) OH_AudioRenderer_Release(a->renderer);
   free(a);
   return NULL;
+}
+
+int audio_start(struct audio *a) {
+  if (a->running)
+    return 0;   /* already flowing */
+  if (OH_AudioRenderer_Start(a->renderer) != AUDIOSTREAM_SUCCESS)
+    return -1;
+  a->started = 1;
+  if (!a->tid) {   /* first start creates the thread; a resume from pause does not need a
+                    * new one — the old one is parked on qcond, alive (running stays 1
+                    * through pause for exactly this reason: close must still join it) */
+    if (pthread_create(&a->tid, NULL, audio_thread, a) != 0)
+      return -1;
+  }
+  a->running = 1;
+  return 0;
+}
+
+int audio_pause(struct audio *a) {
+  if (!a->started)
+    return 0;
+  /* Only the renderer is touched.  The callback stops, the ring holds what it holds, the
+   * audio thread parks on qcond (queue drains, producer stopped upstream), and close can
+   * still join it — running stays 1 across a pause.  audio.h pins the mechanism. */
+  return OH_AudioRenderer_Pause(a->renderer) == AUDIOSTREAM_SUCCESS ? 0 : -1;
+}
+
+int audio_resume(struct audio *a) {
+  if (!a->started)
+    return audio_start(a);
+  if (OH_AudioRenderer_Start(a->renderer) != AUDIOSTREAM_SUCCESS)   /* Paused -> running edge */
+    return -1;
+  /* The parked thread and the stopped producer wake on their own once data flows again:
+   * the callback drains, the producer pushes, the conds signal.  Nothing else to do. */
+  return 0;
 }
 
 int audio_push(struct audio *a, struct AVPacket *pkt) {
@@ -415,7 +442,8 @@ void audio_close(struct audio *a) {
     av_packet_unref(n->pkt);
     free(n);
   }
-  OH_AudioRenderer_Stop(a->renderer);
+  if (a->started)
+    OH_AudioRenderer_Stop(a->renderer);   /* ohaudio refuses Stop on a never-started renderer */
   OH_AudioRenderer_Release(a->renderer);
   if (a->swr) swr_free(&a->swr);
   sonicDestroyStream(a->sonic);

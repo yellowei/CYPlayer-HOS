@@ -700,6 +700,128 @@ static napi_value clocks(napi_env env, napi_callback_info info) {
   return out;
 }
 
+/* ---- Task 2.7: the event bridge and the lifecycle ---- */
+
+/* D7: native -> ArkTS events ride a threadsafe function (the same shape as the rgb bridge
+ * above).  The state machine itself lives in ArkTS (D9); native reports "completed" at EOF
+ * and the error edge stays synchronous — the caller asked for it and can carry it there. */
+typedef struct { char type[32]; int code; char msg[256]; } evt_pkt;
+static napi_threadsafe_function g_evt_tsfn;
+
+static void evt_call_js(napi_env env, napi_value js_cb, void *context, void *data) {
+  evt_pkt *pkt = (evt_pkt *)data;
+  napi_value obj, v, global, argv[1];
+
+  (void)context;
+  if (!js_cb) { free(pkt); return; }
+  napi_create_object(env, &obj);
+  napi_create_string_utf8(env, pkt->type, NAPI_AUTO_LENGTH, &v);
+  napi_set_named_property(env, obj, "type", v);
+  napi_create_int32(env, pkt->code, &v);
+  napi_set_named_property(env, obj, "code", v);
+  napi_create_string_utf8(env, pkt->msg, NAPI_AUTO_LENGTH, &v);
+  napi_set_named_property(env, obj, "message", v);
+  argv[0] = obj;
+  napi_get_global(env, &global);
+  napi_call_function(env, global, js_cb, 1, argv, NULL);
+  free(pkt);   /* the event carries no buffer payload — free once the JS call returns */
+}
+
+/* Runs on the playback thread — enqueue and go, never block the pipeline (the rgb sink's
+ * rule, same reason). */
+static void playback_event(const char *event, int code, const char *msg) {
+  evt_pkt *pkt;
+
+  if (!g_evt_tsfn)
+    return;
+  pkt = malloc(sizeof *pkt);
+  if (!pkt)
+    return;
+  snprintf(pkt->type, sizeof pkt->type, "%s", event);
+  pkt->code = code;
+  snprintf(pkt->msg, sizeof pkt->msg, "%s", msg ? msg : "");
+  if (napi_call_threadsafe_function(g_evt_tsfn, pkt, napi_tsfn_nonblocking) != napi_ok)
+    free(pkt);   /* queue full or closed — drop the event */
+}
+
+static napi_value setEventCallback(napi_env env, napi_callback_info info) {
+  napi_value argv[1], resource_name;
+  size_t argc = 1;
+
+  if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) != napi_ok || argc < 1) {
+    napi_throw_error(env, NULL, "setEventCallback(fn)");
+    return NULL;
+  }
+  if (g_evt_tsfn) {
+    napi_release_threadsafe_function(g_evt_tsfn, napi_tsfn_release);
+    g_evt_tsfn = NULL;
+  }
+  napi_create_string_utf8(env, "cyplayer_events", NAPI_AUTO_LENGTH, &resource_name);
+  if (napi_create_threadsafe_function(env, argv[0], NULL, resource_name, 0, 1, NULL, NULL, NULL,
+                                      evt_call_js, &g_evt_tsfn) != napi_ok) {
+    napi_throw_error(env, NULL, "setEventCallback: threadsafe function failed");
+    return NULL;
+  }
+  playback_set_event_cb(playback_event);
+  OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "event bridge up");
+  return NULL;
+}
+
+/* The lifecycle, named for the desc table (the C names carry a napi_ prefix because POSIX
+ * owns bare pause()).  prepare/play throw with the reason on failure — the ArkTS state
+ * machine catches and takes the error edge with it; pause/resume/stop are void because
+ * there is nothing to report on them. */
+static napi_value napi_prepare(napi_env env, napi_callback_info info) {
+  char err[256];
+  size_t argc = 2;
+  napi_value argv[2];
+  const char *url;
+  int32_t idx = 0;
+  size_t len;
+
+  if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) != napi_ok || argc < 1 ||
+      napi_get_value_string_utf8(env, argv[0], NULL, 0, &len) != napi_ok ||
+      (argc > 1 && napi_get_value_int32(env, argv[1], &idx) != napi_ok)) {
+    napi_throw_error(env, NULL, "prepare(url, streamIndex?)");
+    return NULL;
+  }
+  url = malloc(len + 1);
+  if (!url || napi_get_value_string_utf8(env, argv[0], (char *)url, len + 1, &len) != napi_ok) {
+    napi_throw_error(env, NULL, "prepare: url must be a string");
+    free((void *)url);
+    return NULL;
+  }
+  if (playback_prepare(url, (int)idx, err, sizeof err) != 0) {
+    OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, LOG_TAG, "prepare: %{public}s", err);
+    napi_throw_error(env, NULL, err[0] ? err : "prepare failed");
+  }
+  free((void *)url);
+  return NULL;
+}
+
+static napi_value napi_play(napi_env env, napi_callback_info info) {
+  char err[256];
+
+  (void)info;
+  if (playback_play(err, sizeof err) != 0) {
+    OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, LOG_TAG, "play: %{public}s", err);
+    napi_throw_error(env, NULL, err[0] ? err : "play failed");
+  }
+  return NULL;
+}
+
+static napi_value napi_pause(napi_env env, napi_callback_info info) {
+  (void)info;
+  playback_pause();
+  return NULL;
+}
+
+static napi_value napi_resume(napi_env env, napi_callback_info info) {
+  (void)info;
+  playback_resume();
+  return NULL;
+}
+
 static napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor desc[] = {
     { "avVersion",    NULL, avVersion,    NULL, NULL, NULL, napi_default, NULL },
@@ -717,6 +839,11 @@ static napi_value Init(napi_env env, napi_value exports) {
     { "setRgbFallbackCallback", NULL, setRgbFallbackCallback, NULL, NULL, NULL, napi_default, NULL },
     { "setSpeed",  NULL, setSpeed,  NULL, NULL, NULL, napi_default, NULL },
     { "clocks",    NULL, clocks,    NULL, NULL, NULL, napi_default, NULL },
+    { "setEventCallback", NULL, setEventCallback, NULL, NULL, NULL, napi_default, NULL },
+    { "prepare",   NULL, napi_prepare,  NULL, NULL, NULL, napi_default, NULL },
+    { "play",      NULL, napi_play,     NULL, NULL, NULL, napi_default, NULL },
+    { "pause",     NULL, napi_pause,    NULL, NULL, NULL, napi_default, NULL },
+    { "resume",    NULL, napi_resume,   NULL, NULL, NULL, napi_default, NULL },
   };
   napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
   return exports;

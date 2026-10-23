@@ -214,3 +214,24 @@ export interface ClocksResult {
 }
 
 export function clocks(): ClocksResult;
+
+/* Task 2.7: the lifecycle split — prepare opens (nothing flows), play starts the flow,
+ * pause/resume freeze and unfreeze, stop tears down (the instance is ready to prepare
+ * anew).  prepare/play THROW with the reason — the ArkTS state machine catches and takes
+ * the error edge with it.  Single instance until 2.8. */
+export function prepare(url: string, streamIndex?: number): void;
+export function play(): void;
+export function pause(): void;
+export function resume(): void;
+
+/* Task 2.7's event bridge (D7): one callback for native-reported events — 'completed'
+ * fires at EOF after the drain.  The callback runs on the JS thread via a threadsafe
+ * function; the settings callback thread contract (settings-api) documents that this is
+ * where callbacks land on HarmonyOS. */
+export interface PlayerEvent {
+  type: string;      /* 'completed' for now; the hw-fallback event joins it when the switch lands */
+  code: number;
+  message: string;
+}
+
+export function setEventCallback(cb: (event: PlayerEvent) => void): void;

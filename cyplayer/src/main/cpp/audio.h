@@ -38,10 +38,24 @@ struct audio;
  * from it (avcodec_parameters_to_context: extradata and all), and the renderer opens at the
  * stream's own rate/channels so the common case needs no resample (swresample covers the
  * rest).  tb_num/tb_den are the stream's timebase so pts arrives convertible to us.
- * The decoder opens, the renderer is created and started, the thread runs — data flows
- * as soon as audio_push delivers.  Returns NULL on failure with the reason in err. */
+ * Task 2.7 split: this CREATES (decoder, resampler, Sonic, renderer generated but not
+ * started, thread not running); audio_start starts them.  The state machine's prepare must
+ * be able to open without flowing (idle -> prepared), and pause must be able to stop the
+ * flow without tearing down.  Returns NULL on failure with the reason in err. */
 struct audio *audio_open(const struct AVCodecParameters *par, int tb_num, int tb_den,
                          char *err, size_t errlen);
+
+/* Start the renderer and the thread (from audio_open's created state, and again after
+ * audio_pause — ohaudio's Start doubles as resume from Paused). */
+int audio_start(struct audio *a);
+
+/* Pause: the framework stops calling the write callback, the ring fills, and the audio
+ * thread parks on the ring's space condition — the producer pauses ITSELF through the
+ * backpressure, no extra flag needed (that is the whole mechanism; the same lock, the same
+ * cond, nothing new to race).  audio_resume starts the renderer again and the drain
+ * resumes on its own. */
+int audio_pause(struct audio *a);
+int audio_resume(struct audio *a);
 
 /* Hand one packet over — the queue CLONES it (the caller keeps ownership and unrefs as
  * usual; storing the caller's pointer instead is a race — the caller's next av_read_frame
