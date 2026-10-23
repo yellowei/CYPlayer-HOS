@@ -11,7 +11,7 @@
 - [x] 2.1 native 解封装层：avformat 打开片源、流探测、多码流/多音轨/字幕轨枚举；验证：golden-file 冒烟测试（本地 mp4/mkv/m3u8 各一）输出流信息快照
 - [x] 2.2 native 解码线程（软解）+ 帧队列与缓冲时长窗口（秒，非字节预算）；验证：golden-file 测试解码前 100 帧与基线一致；缓冲时长超窗口上限时队列收缩可观察
 - [x] 2.3 OH_AVCodec 硬解路径（h264/h265）+ 初始化失败自动回退软解；验证：硬解开关下 golden-file 输出与软解基线一致，拔掉硬解条件时回退事件上报
-- [ ] 2.4 EGL/GLES 渲染：XComponent surface 绑定、YUV 纹理上屏、画面适配三模式；验证：demo 播放本地 mp4 画面正确，切换适配模式无花屏
+- [x] 2.4 EGL/GLES 渲染：XComponent surface 绑定、YUV 纹理上屏、画面适配三模式；验证：demo 播放本地 mp4 画面正确，切换适配模式无花屏
 - [ ] 2.5 RGB 回退渲染路径（PixelMap）+ 回退事件日志；验证：构造非 YUV 片源走回退路径显示正常且日志出现
 - [ ] 2.6 OH_AudioRenderer 出声 + Sonic 倍速不变调 + 音画同步；验证：2x 倍速播放 10 分钟音画偏移 <100ms（自动化脚本量测），音调主观 A/B 不变
 - [ ] 2.7 ArkTS 状态机（idle/prepared/playing/paused/completed/error/stopped）+ NAPI 事件桥 + 每实例设置/全局默认；验证：ohosTest 覆盖全部合法迁移与非法迁移拒绝、双实例设置互不覆盖

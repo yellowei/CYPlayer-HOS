@@ -19,6 +19,10 @@
  *                     field.
  *   hwProbe()      -> task 2.3's spike: run the OH_AVCodec init ladder for AVC and HEVC on
  *                     THIS device and report each step.  See hwprobe.h for the question.
+ *   registerXComponent / playVideo / setMode / stopVideo
+ *                  -> task 2.4's surface binding and the demo's playback controls.  Not thin
+ *                     marshals: they own the render layer (xcomp.c, render_gles.c) and the
+ *                     playback thread (playback.c), and the picture on screen is the test.
  *
  * The device half of 1.2 is what reads these; the build half is what this file is.
  */
@@ -41,6 +45,9 @@
 #include "demux.h"
 #include "decode.h"
 #include "hwprobe.h"
+#include "renderprobe.h"
+#include "xcomp.h"
+#include "playback.h"
 
 /* hilog/log.h defines both of these itself (as 0 and NULL), so they have to be dropped
  * before they can be set — otherwise -Wmacro-redefined fires on every line. */
@@ -427,6 +434,114 @@ static napi_value hwProbe(napi_env env, napi_callback_info info) {
   return out;
 }
 
+/* renderProbe() — task 2.4's spike.  Runs renderprobe.h's dlopen-first EGL chain on this device
+ * and reports each step; the hilog line is the answer the test is really after.  No arguments —
+ * the question is about the device, not about a caller's choice. */
+static napi_value renderProbe(napi_env env, napi_callback_info info) {
+  struct renderprobe_result r;
+  napi_value out;
+
+  (void)info;
+  renderprobe_run(&r);
+  OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
+               "renderprobe dlopen egl=%{public}d gles2=%{public}d nw=%{public}d | init=%{public}d "
+               "(%{public}d.%{public}d) cfg=%{public}d pbuf=%{public}d ctx=%{public}d | "
+               "gl '%{public}s' vendor '%{public}s' renderer '%{public}s' | readback=%{public}d "
+               "err=%{public}d vp=%{public}s | %{public}s",
+               r.dlopen_egl, r.dlopen_gles2, r.dlopen_nativewindow, r.egl_initialize,
+               r.egl_major, r.egl_minor, r.choose_config, r.pbuffer, r.context,
+               r.gl_version, r.gl_vendor, r.gl_renderer, r.clear_readback_ok,
+               r.gl_error_after_clear, r.viewport_str,
+               r.note[0] ? r.note : "walked the whole chain");
+
+  napi_create_object(env, &out);
+  set_i32(env, out, "dlopen_egl", r.dlopen_egl);
+  set_i32(env, out, "dlopen_gles2", r.dlopen_gles2);
+  set_i32(env, out, "dlopen_nativewindow", r.dlopen_nativewindow);
+  set_i32(env, out, "egl_initialize", r.egl_initialize);
+  set_i32(env, out, "egl_major", r.egl_major);
+  set_i32(env, out, "egl_minor", r.egl_minor);
+  set_i32(env, out, "choose_config", r.choose_config);
+  set_i32(env, out, "pbuffer", r.pbuffer);
+  set_i32(env, out, "context", r.context);
+  set_str(env, out, "gl_version", r.gl_version);
+  set_str(env, out, "gl_vendor", r.gl_vendor);
+  set_str(env, out, "gl_renderer", r.gl_renderer);
+  set_i32(env, out, "clear_readback_ok", r.clear_readback_ok);
+  set_i32(env, out, "gl_error_after_clear", r.gl_error_after_clear);
+  set_str(env, out, "viewport_str", r.viewport_str);
+  set_str(env, out, "note", r.note);
+  return out;
+}
+
+/* Task 2.4's surface binding and playback controls — the demo page's buttons.  These follow the
+ * file's existing convention: they throw on failure and the ArkTS side try/catches (the demo's
+ * probe buttons already do).  xcomp.c owns the register path, playback.c the rest; the picture on
+ * the emulator IS the test (the probe proved this device rasterizes — see the EGL memory).
+ *
+ * mode is the HAR's exported RENDER_MODE_* constants — the same three as render_gles.h's. */
+static napi_value registerXComponent(napi_env env, napi_callback_info info) {
+  napi_value argv[3];
+  size_t argc = 3;
+  char err[256];
+
+  if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) != napi_ok || argc < 3) {
+    napi_throw_error(env, NULL, "registerXComponent(surfaceId, width, height)");
+    return NULL;
+  }
+  if (xcomp_register(env, argv[0], argv[1], argv[2], err, sizeof err) != 0) {
+    OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, LOG_TAG, "registerXComponent: %{public}s", err);
+    napi_throw_error(env, NULL, err[0] ? err : "register failed");
+  }
+  return NULL;
+}
+
+static napi_value playVideo(napi_env env, napi_callback_info info) {
+  napi_value argv[3];
+  size_t argc = 3;
+  char url[1024], err[256];
+  int32_t idx, mode;
+
+  if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) != napi_ok || argc < 3) {
+    napi_throw_error(env, NULL, "playVideo(url, streamIndex, mode)");
+    return NULL;
+  }
+  if (!arg_str(env, argv, 0, url, sizeof url)) {
+    napi_throw_error(env, NULL, "playVideo: url must be a string");
+    return NULL;
+  }
+  if (napi_get_value_int32(env, argv[1], &idx) != napi_ok ||
+      napi_get_value_int32(env, argv[2], &mode) != napi_ok) {
+    napi_throw_error(env, NULL, "playVideo: streamIndex and mode must be numbers");
+    return NULL;
+  }
+  if (playback_start(url, (int)idx, (int)mode, err, sizeof err) != 0) {
+    OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, LOG_TAG, "playVideo: %{public}s", err);
+    napi_throw_error(env, NULL, err[0] ? err : "playback failed");
+  }
+  return NULL;
+}
+
+static napi_value setMode(napi_env env, napi_callback_info info) {
+  napi_value argv[1];
+  size_t argc = 1;
+  int32_t mode;
+
+  if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) != napi_ok || argc < 1 ||
+      napi_get_value_int32(env, argv[0], &mode) != napi_ok) {
+    napi_throw_error(env, NULL, "setMode(mode)");
+    return NULL;
+  }
+  playback_set_mode((int)mode);
+  return NULL;
+}
+
+static napi_value stopVideo(napi_env env, napi_callback_info info) {
+  (void)info;
+  playback_stop();   /* joins the playback thread — a local file never blocks long there */
+  return NULL;
+}
+
 static napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor desc[] = {
     { "avVersion",    NULL, avVersion,    NULL, NULL, NULL, napi_default, NULL },
@@ -435,6 +550,11 @@ static napi_value Init(napi_env env, napi_value exports) {
     { "probeStreams", NULL, probeStreams, NULL, NULL, NULL, napi_default, NULL },
     { "decodeStream", NULL, decodeStream, NULL, NULL, NULL, napi_default, NULL },
     { "hwProbe",      NULL, hwProbe,      NULL, NULL, NULL, napi_default, NULL },
+    { "renderProbe",  NULL, renderProbe,  NULL, NULL, NULL, napi_default, NULL },
+    { "registerXComponent", NULL, registerXComponent, NULL, NULL, NULL, napi_default, NULL },
+    { "playVideo",    NULL, playVideo,    NULL, NULL, NULL, napi_default, NULL },
+    { "setMode",      NULL, setMode,      NULL, NULL, NULL, napi_default, NULL },
+    { "stopVideo",    NULL, stopVideo,    NULL, NULL, NULL, napi_default, NULL },
   };
   napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
   return exports;

@@ -6,7 +6,11 @@
  * Recompiling to change a server name is not a verification harness.
  */
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { CYPLAYER_SCAFFOLD, avVersion, depsReport, smbProbe, DepsReport, SmbProbeResult } from 'cyplayer';
+import { fileIo as fs } from '@kit.CoreFileKit';
+import { common } from '@kit.AbilityKit';
+import { CYPLAYER_SCAFFOLD, avVersion, depsReport, smbProbe, DepsReport, SmbProbeResult,
+  registerXComponent, playVideo, setMode, stopVideo,
+  RENDER_MODE_LETTERBOX, RENDER_MODE_CROPFILL, RENDER_MODE_STRETCH } from 'cyplayer';
 
 const DOMAIN = 0xC123;
 const TAG = 'cyplayer-demo';
@@ -39,7 +43,41 @@ struct Index {
   @State user: string = 'yellowei';
   @State password: string = '';
 
+  /* Task 2.4's verification surface.  The path is inside the app sandbox (the golden pushed with
+   * hdc file send); the picture on screen is the test — the probe proved this emulator
+   * rasterizes for real, so the screenshots compare against the reference tool's own extracted
+   * frames.  The controller hands the native handle to registerXComponent in onLoad. */
+  private xcController: XComponentController = new XComponentController();
+  /* Empty = the shipped sample (golden.mp4, copied into the sandbox on first Play).  The app's
+   * own view of its sandbox is /data/storage/el2/base/... — the /data/app/el2/100/base/<bundle>
+   * spelling is the host's mount of the same directory and does NOT open from inside the app
+   * (measured: ENOENT), so the sample path is built from filesDir, never typed. */
+  @State playPath: string = '';
+  @State playStream: number = 0;   /* golden.mp4's video stream — see tests/golden/expected.json */
+  @State playMode: number = RENDER_MODE_LETTERBOX;
+  @State playOut: string = '(not started)';
+
+  /* The demo ships its sample (golden.mp4 in rawfile — the canonical golden, the one
+   * tests/golden/expected.json's baseline was generated from); the first Play copies it into the
+   * sandbox so the native side gets a plain path.  A typed path is used as-is — the tester's own
+   * file is theirs to place. */
+  private ensureSample(): string {
+    if (this.playPath)
+      return this.playPath;
+    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const dst = ctx.filesDir + '/golden.mp4';
+    if (!fs.accessSync(dst)) {
+      const data = ctx.resourceManager.getRawFileContentSync('golden.mp4');
+      const fd = fs.openSync(dst, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE);
+      fs.writeSync(fd.fd, data.buffer);
+      fs.closeSync(fd);
+      hilog.info(DOMAIN, TAG, 'copied rawfile golden.mp4 -> %{public}s', dst);
+    }
+    return dst;
+  }
+
   build() {
+    Scroll() {
     Column({ space: 8 }) {
       Text('CYPlayer scaffold')
         .fontSize(24)
@@ -97,10 +135,70 @@ struct Index {
         })
       Text(this.probeOut)
         .fontSize(14)
+
+      Divider().margin({ top: 8, bottom: 8 })
+
+      /* Task 2.4: the XComponent surface, registered on load; the buttons drive the pipeline.
+       * The picture IS the test — screenshot per mode, compared against the reference tool's
+       * own extracted frames (BT.601 limited is the matrix the goldens' encoder produced). */
+      XComponent({ id: 'cyplayer_surface', type: XComponentType.SURFACE, controller: this.xcController })
+        .onLoad(() => {
+          try {
+            const rect = this.xcController.getXComponentSurfaceRect();
+            registerXComponent(this.xcController.getXComponentSurfaceId(),
+              rect.surfaceWidth, rect.surfaceHeight);
+            this.playOut = 'surface registered';
+            hilog.info(DOMAIN, TAG, 'registerXComponent ok');
+          } catch (e) {
+            this.playOut = 'register FAILED: ' + (e as Error).message;
+            hilog.error(DOMAIN, TAG, 'registerXComponent -> %{public}s', this.playOut);
+          }
+        })
+        .width('100%')
+        .height(200)
+
+      TextInput({ text: this.playPath, placeholder: 'empty = shipped golden.mp4; or a path the app can open' })
+        .onChange((v: string) => { this.playPath = v; })
+      Row({ space: 8 }) {
+        Button('Play')
+          .onClick(() => {
+            try {
+              playVideo(this.ensureSample(), this.playStream, this.playMode);
+              this.playOut = `playing stream ${this.playStream} mode ${this.playMode}`;
+              hilog.info(DOMAIN, TAG, 'playVideo -> %{public}s', this.playOut);
+            } catch (e) {
+              this.playOut = 'FAILED: ' + (e as Error).message;
+              hilog.error(DOMAIN, TAG, 'playVideo -> %{public}s', this.playOut);
+            }
+          })
+        Button('Stop')
+          .onClick(() => {
+            try {
+              stopVideo();
+              this.playOut = 'stopped';
+              hilog.info(DOMAIN, TAG, 'stopVideo ok');
+            } catch (e) {
+              this.playOut = 'FAILED: ' + (e as Error).message;
+              hilog.error(DOMAIN, TAG, 'stopVideo -> %{public}s', this.playOut);
+            }
+          })
+      }
+      Row({ space: 8 }) {
+        Button('Letterbox')
+          .onClick(() => { this.playMode = RENDER_MODE_LETTERBOX; setMode(this.playMode); })
+        Button('CropFill')
+          .onClick(() => { this.playMode = RENDER_MODE_CROPFILL; setMode(this.playMode); })
+        Button('Stretch')
+          .onClick(() => { this.playMode = RENDER_MODE_STRETCH; setMode(this.playMode); })
+      }
+      Text(this.playOut)
+        .fontSize(14)
+    }
+    .width('100%')
+    .padding(16)
+    .alignItems(HorizontalAlign.Start)
     }
     .width('100%')
     .height('100%')
-    .padding(16)
-    .alignItems(HorizontalAlign.Start)
   }
 }

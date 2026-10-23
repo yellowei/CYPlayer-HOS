@@ -2,6 +2,7 @@ import goldenDemuxTest from './GoldenDemux.test';
 import goldenDecodeTest from './GoldenDecode.test';
 import hwProbeTest from './HwProbe.test';
 import hwDecodeTest from './HwDecode.test';
+import renderProbeTest from './RenderProbe.test';
 import abilityTest from './Ability.test';
 
 export default function testsuite() {
@@ -13,4 +14,5 @@ export default function testsuite() {
   goldenDecodeTest();
   hwProbeTest();
   hwDecodeTest();
+  renderProbeTest();
 }

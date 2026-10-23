@@ -126,3 +126,40 @@ export interface HwProbeResult {
 }
 
 export function hwProbe(): HwProbeResult;
+
+/* Task 2.4's spike — the EGL/GLES chain run on THIS device, dlopen-first (see
+ * cyplayer/src/main/cpp/renderprobe.h for the question).  The dlopen_* fields are the link-time
+ * question answered at runtime; the rest walks eglInitialize -> chooseConfig -> pbuffer ->
+ * context -> glGetString -> clear -> readPixels, and clear_readback_ok is the answer that
+ * matters: a stack that loads and rasterizes answers 1, one that loads and lies answers 0. */
+export interface RenderProbeResult {
+  dlopen_egl: number;
+  dlopen_gles2: number;
+  dlopen_nativewindow: number;
+  egl_initialize: number;
+  egl_major: number;
+  egl_minor: number;
+  choose_config: number;
+  pbuffer: number;
+  context: number;
+  gl_version: string;
+  gl_vendor: string;
+  gl_renderer: string;
+  clear_readback_ok: number;
+  gl_error_after_clear: number;   /* GLenum; 0 = GL_NO_ERROR */
+  viewport_str: string;           /* expect "0,0,64,64" on a live context */
+  note: string;
+}
+
+export function renderProbe(): RenderProbeResult;
+
+/* Task 2.4's surface binding and playback controls — the demo page's buttons.  These throw on
+ * failure (the file's existing convention); playVideo returns once the pipeline is up and the
+ * playback thread runs on.  mode is the HAR's exported RENDER_MODE_* constants — the same three
+ * as render_gles.h's.  registerXComponent takes the surfaceId string from
+ * getXComponentSurfaceId() plus the px size from getXComponentSurfaceRect() — the typings have
+ * no native-handle getter, so the size comes from the ArkTS side. */
+export function registerXComponent(surfaceId: string, width: number, height: number): void;
+export function playVideo(url: string, streamIndex: number, mode: number): void;
+export function setMode(mode: number): void;
+export function stopVideo(): void;

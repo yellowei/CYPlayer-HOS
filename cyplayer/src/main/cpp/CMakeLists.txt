@@ -60,7 +60,11 @@ add_library(cyplayer_native SHARED
   decode.c
   decode_internal.c
   decode_hw.c
-  hwprobe.c)
+  hwprobe.c
+  renderprobe.c
+  render_gles.c
+  xcomp.c
+  playback.c)
 
 target_link_libraries(cyplayer_native
   PRIVATE
@@ -78,6 +82,15 @@ target_link_libraries(cyplayer_native
     libnative_media_vdec.so
     libnative_media_core.so
     libnative_media_codecbase.so
+    # Task 2.4's render layer.  EGL links normally — its runtime lib is real (the probe walked
+    # it end-to-end to a green pixel); libnative_window.so carries the OHNativeWindow type the
+    # XComponent callback hands over, libace_ndk.z.so the native XComponent callbacks.
+    # libGLESv2 is deliberately NOT linked: the sysroot stub resolves at link time and lies at
+    # run time here (measured 2026-10-23, pinned in RenderProbe.test.ets), so every GL entry
+    # point comes from eglGetProcAddress instead — the canonical ES2 path.
+    libEGL.so
+    libnative_window.so
+    libace_ndk.z.so
     # libm/libpthread/libdl are folded into musl's libc here; there is no libm.so file,
     # so they must be passed as driver flags, not as library names CMake would search.
     "-lm" "-lpthread" "-ldl")

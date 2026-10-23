@@ -131,3 +131,51 @@ export interface HwProbeResult {
 export function hwProbe(): HwProbeResult {
   return native.hwProbe();
 }
+
+/* Mirrors the .d.ts — see the note at the top of the file. */
+export interface RenderProbeResult {
+  dlopen_egl: number;
+  dlopen_gles2: number;
+  dlopen_nativewindow: number;
+  egl_initialize: number;
+  egl_major: number;
+  egl_minor: number;
+  choose_config: number;
+  pbuffer: number;
+  context: number;
+  gl_version: string;
+  gl_vendor: string;
+  gl_renderer: string;
+  clear_readback_ok: number;
+  gl_error_after_clear: number;   /* mirrors the .d.ts — GLenum, 0 = GL_NO_ERROR */
+  viewport_str: string;           /* expect "0,0,64,64" on a live context */
+  note: string;
+}
+
+export function renderProbe(): RenderProbeResult {
+  return native.renderProbe();
+}
+
+/* The three adaptation modes as the ArkTS side names them — the same values render_gles.h
+ * defines.  The demo page imports these instead of spelling numbers. */
+export const RENDER_MODE_LETTERBOX: number = 0;
+export const RENDER_MODE_CROPFILL: number = 1;
+export const RENDER_MODE_STRETCH: number = 2;
+
+/* Mirrors the .d.ts — see the note at the top of the file.  These throw on failure; the demo
+ * page try/catches, as it already does for the probes. */
+export function registerXComponent(surfaceId: string, width: number, height: number): void {
+  native.registerXComponent(surfaceId, width, height);
+}
+
+export function playVideo(url: string, streamIndex: number, mode: number): void {
+  native.playVideo(url, streamIndex, mode);
+}
+
+export function setMode(mode: number): void {
+  native.setMode(mode);
+}
+
+export function stopVideo(): void {
+  native.stopVideo();
+}

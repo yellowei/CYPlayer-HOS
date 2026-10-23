@@ -1,0 +1,269 @@
+/*
+ * Task 2.4's playback loop — see playback.h for the shape and the scope.
+ *
+ * The software decoder is the only one that runs on this emulator (the hardware path's buffers
+ * are not app-addressable here — measured 2026-10-23, pinned in HwDecode.test.ets), and the
+ * goldens' video decodes to yuv420p, which is exactly what the render layer eats.  A frame whose
+ * format is not yuv420p is logged and skipped — the RGB fallback path is task 2.5's, not this
+ * file's.
+ */
+#include "playback.h"
+#include "render_gles.h"
+#include "xcomp.h"
+#include "demux.h"
+
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <pthread.h>
+#include <time.h>
+
+#include <libavformat/avformat.h>
+#include <libavformat/avio.h>
+#include <libavcodec/avcodec.h>
+#include <libavcodec/codec.h>
+#include <libavcodec/codec_id.h>
+#include <libavcodec/codec_par.h>
+#include <libavcodec/packet.h>
+#include <libavutil/avutil.h>
+#include <libavutil/pixfmt.h>     /* AV_PIX_FMT_YUV420P — the one format this path draws */
+#include <libavutil/error.h>
+#include <libavutil/frame.h>
+#include <libavutil/mem.h>
+#include <libavutil/rational.h>
+
+#include <hilog/log.h>
+
+#undef LOG_DOMAIN
+#undef LOG_TAG
+#define LOG_DOMAIN 0xC123
+#define LOG_TAG    "cyplayer"
+
+struct playback {
+  struct demux_source src;
+  AVCodecContext *avctx;
+  AVFrame *frame;
+  pthread_t th;
+  volatile int stop;
+  int stream_index;
+  AVRational tb;                  /* the stream's time base — the same conversion decode.c uses */
+};
+
+static struct playback *g_pb;     /* single instance for 2.4 — see playback.h */
+
+/* Draw when the frame's pts comes due against a CLOCK_MONOTONIC clock anchored at the first
+ * frame's pts.  A frame with no pts draws immediately (there is nothing to pace against). */
+static void pace(struct playback *p, long long pts_us, int *have_t0, struct timespec *t0) {
+  struct timespec now, ts;
+  long long elapsed_us, due_us;
+
+  if (pts_us < 0)
+    return;
+  if (!*have_t0) {
+    clock_gettime(CLOCK_MONOTONIC, t0);
+    *have_t0 = 1;
+    return;
+  }
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  elapsed_us = (long long)(now.tv_sec - t0->tv_sec) * 1000000LL +
+               (now.tv_nsec - t0->tv_nsec) / 1000;
+  due_us = pts_us - elapsed_us;
+  if (due_us > 0) {
+    ts.tv_sec = (time_t)(due_us / 1000000);
+    ts.tv_nsec = (long)(due_us % 1000000) * 1000;
+    nanosleep(&ts, NULL);
+  }
+}
+
+static void draw_frame(struct playback *p, struct renderer *r, int *have_t0,
+                       struct timespec *t0) {
+  AVFrame *f = p->frame;
+  long long pts_us;
+
+  if (f->format != AV_PIX_FMT_YUV420P) {
+    OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
+                 "playback: frame format %d is not yuv420p — skipped (the fallback path is 2.5's)",
+                 f->format);
+    return;
+  }
+  pts_us = (f->pts == AV_NOPTS_VALUE) ? -1
+         : (long long)av_rescale_q(f->pts, p->tb, (AVRational){ 1, 1000000 });
+  pace(p, pts_us, have_t0, t0);
+  if (p->stop)
+    return;
+  renderer_draw(r, f->data[0], f->linesize[0], f->data[1], f->linesize[1],
+                f->data[2], f->linesize[2], f->width, f->height);
+}
+
+/* Drain whatever the decoder has ready and draw it, paced. */
+static void drain_draw(struct playback *p, struct renderer *r, int *have_t0,
+                       struct timespec *t0) {
+  for (;;) {
+    if (avcodec_receive_frame(p->avctx, p->frame) < 0)
+      return;
+    draw_frame(p, r, have_t0, t0);
+    av_frame_unref(p->frame);
+  }
+}
+
+static void *playback_thread(void *opaque) {
+  struct playback *p = (struct playback *)opaque;
+  struct renderer *r = xcomp_renderer();
+  AVPacket *pkt;
+  int have_t0 = 0;
+  struct timespec t0;
+
+  if (!r) {
+    OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, LOG_TAG,
+                 "playback: no renderer — registerXComponent must run first");
+    return NULL;
+  }
+
+  /* Lifecycle scenario one: play before the surface is ready is legal — wait for the window.
+   * (The demo page's onLoad registers and attaches before any Play, so this wait is normally
+   * instant; it exists because the spec says it must.) */
+  while (!p->stop && !renderer_has_window(r))
+    usleep(100000);
+  if (p->stop)
+    return NULL;
+
+  pkt = av_packet_alloc();
+  if (!pkt)
+    return NULL;
+
+  while (!p->stop) {
+    int ret = av_read_frame(p->src.fmt, pkt);
+    if (ret == AVERROR_EOF)
+      break;
+    if (ret < 0)
+      break;
+    if (pkt->stream_index == p->stream_index) {
+      if (avcodec_send_packet(p->avctx, pkt) == 0)
+        drain_draw(p, r, &have_t0, &t0);
+    }
+    av_packet_unref(pkt);
+  }
+
+  /* Flush, then hold: the last frame stays on screen until Stop — the demo's screenshot is of a
+   * held picture, and the state machine (2.7) is what formalizes "completed". */
+  if (!p->stop && avcodec_send_packet(p->avctx, NULL) >= 0)
+    drain_draw(p, r, &have_t0, &t0);
+  OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "playback: EOF, holding until stop");
+  while (!p->stop)
+    usleep(100000);
+
+  av_packet_free(&pkt);
+  return NULL;
+}
+
+int playback_start(const char *url, int stream_index, int mode, char *err, size_t errlen) {
+  struct playback *p;
+  const AVStream *st;
+  const AVCodec *codec;
+  struct renderer *r = xcomp_renderer();
+  int ret;
+
+  err[0] = '\0';
+  if (g_pb) {
+    snprintf(err, errlen, "playback already running (2.4 is single-instance)");
+    return -1;
+  }
+  if (!r) {
+    snprintf(err, errlen, "no renderer — registerXComponent must run first");
+    return -1;
+  }
+  if (!url || !url[0]) {
+    snprintf(err, errlen, "no url given");
+    return -1;
+  }
+
+  p = calloc(1, sizeof *p);
+  if (!p) {
+    snprintf(err, errlen, "out of memory");
+    return -1;
+  }
+  if (demux_open(url, &p->src, err, errlen) != 0) {
+    free(p);
+    return -1;
+  }
+  if (stream_index < 0 || (unsigned int)stream_index >= p->src.fmt->nb_streams) {
+    snprintf(err, errlen, "no stream %d", stream_index);
+    goto fail_src;
+  }
+  st = p->src.fmt->streams[stream_index];
+  p->stream_index = stream_index;
+  p->tb = st->time_base;
+  if (st->codecpar->codec_type != AVMEDIA_TYPE_VIDEO) {
+    snprintf(err, errlen, "stream %d is not video", stream_index);
+    goto fail_src;
+  }
+
+  /* The software decoder — the emulator's only path, and the goldens' yuv420p output is what
+   * the render layer eats.  The hardware path (real devices) hands over NV12 buffers; feeding
+   * THAT to this loop is the next layer's job, not 2.4's. */
+  codec = avcodec_find_decoder(st->codecpar->codec_id);
+  if (!codec) {
+    snprintf(err, errlen, "no decoder for codec id %d", (int)st->codecpar->codec_id);
+    goto fail_src;
+  }
+  p->avctx = avcodec_alloc_context3(codec);
+  if (!p->avctx) {
+    snprintf(err, errlen, "out of memory");
+    goto fail_src;
+  }
+  if ((ret = avcodec_parameters_to_context(p->avctx, st->codecpar)) < 0 ||
+      (ret = avcodec_open2(p->avctx, codec, NULL)) < 0) {
+    snprintf(err, errlen, "decoder open failed (%d)", ret);
+    goto fail_src;
+  }
+  p->frame = av_frame_alloc();
+  if (!p->frame) {
+    snprintf(err, errlen, "out of memory");
+    goto fail_src;
+  }
+
+  renderer_set_mode(r, mode);
+  g_pb = p;
+  if (pthread_create(&p->th, NULL, playback_thread, p) != 0) {
+    g_pb = NULL;
+    snprintf(err, errlen, "pthread_create failed");
+    goto fail_src;
+  }
+  OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "playback: started %{public}s[%{public}d] mode %{public}d",
+               url, stream_index, mode);
+  return 0;
+
+fail_src:
+  if (p->frame)
+    av_frame_free(&p->frame);
+  if (p->avctx)
+    avcodec_free_context(&p->avctx);
+  demux_close(&p->src);
+  free(p);
+  return -1;
+}
+
+void playback_set_mode(int mode) {
+  struct renderer *r = xcomp_renderer();
+  OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "playback: set mode %{public}d", mode);
+  if (r)
+    renderer_set_mode(r, mode);
+}
+
+void playback_stop(void) {
+  struct playback *p = g_pb;
+
+  if (!p)
+    return;
+  g_pb = NULL;
+  p->stop = 1;
+  pthread_join(p->th, NULL);
+  if (p->frame)
+    av_frame_free(&p->frame);
+  if (p->avctx)
+    avcodec_free_context(&p->avctx);
+  demux_close(&p->src);
+  free(p);
+  OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "playback: stopped");
+}
