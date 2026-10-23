@@ -106,3 +106,26 @@ export function decodeStream(url: string, streamIndex: number, windowMinS: numbe
                              windowMaxS: number, cap: number): DecodeResult {
   return native.decodeStream(url, streamIndex, windowMinS, windowMaxS, cap);
 }
+
+/* Mirrors the .d.ts — see the note at the top of the file. */
+export interface HwProbeStep {
+  step: string;
+  result: number;
+}
+
+/* Mirrors the .d.ts — see the note at the top of the file. */
+export interface HwProbeCodec {
+  mime: string;
+  steps: HwProbeStep[];
+  failed_at: number;
+}
+
+/* Mirrors the .d.ts — see the note at the top of the file. */
+export interface HwProbeResult {
+  avc: HwProbeCodec;
+  hevc: HwProbeCodec;
+}
+
+export function hwProbe(): HwProbeResult {
+  return native.hwProbe();
+}

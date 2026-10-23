@@ -57,7 +57,8 @@ add_library(cyplayer_native SHARED
   cyplayer_napi.c
   avio_smbp.c
   demux.c
-  decode.c)
+  decode.c
+  hwprobe.c)
 
 target_link_libraries(cyplayer_native
   PRIVATE
@@ -69,6 +70,12 @@ target_link_libraries(cyplayer_native
     libace_napi.z.so
     libz.so                 # the sysroot ships zlib but has no pkgconfig dir — see D2
     libhilog_ndk.z.so
+    # The OH_AVCodec NDK (task 2.3's spike, hwprobe.c) — found in the sysroot the same way
+    # libace_napi.z.so is.  vdec is the decoder API, core is OH_AVFormat, codecbase is the
+    # shared types (buffer attrs, error codes); all three ship for every abi the SDK has.
+    libnative_media_vdec.so
+    libnative_media_core.so
+    libnative_media_codecbase.so
     # libm/libpthread/libdl are folded into musl's libc here; there is no libm.so file,
     # so they must be passed as driver flags, not as library names CMake would search.
     "-lm" "-lpthread" "-ldl")

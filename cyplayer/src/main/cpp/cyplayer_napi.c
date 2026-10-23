@@ -3,7 +3,7 @@
  * ArkTS -> NAPI -> a .so that links FFmpeg, mbedtls, libsmb2, sonic and zlib, and calls
  * into each of them.
  *
- * Five functions:
+ * Six functions:
  *   avVersion()    -> av_version_info().  The task's first verification point.
  *   depsReport()   -> touches mbedtls, zlib and sonic by name.  Without this the spec's
  *                     "静态链入交付的 .so" claim is vacuous for those three: a static
@@ -17,6 +17,8 @@
  *                     decode.c; this only marshals, and the frame records come over as plain
  *                     objects so the ArkTS test can diff them against the baseline field for
  *                     field.
+ *   hwProbe()      -> task 2.3's spike: run the OH_AVCodec init ladder for AVC and HEVC on
+ *                     THIS device and report each step.  See hwprobe.h for the question.
  *
  * The device half of 1.2 is what reads these; the build half is what this file is.
  */
@@ -37,6 +39,7 @@
 #include "avio_smbp.h"
 #include "demux.h"
 #include "decode.h"
+#include "hwprobe.h"
 
 /* hilog/log.h defines both of these itself (as 0 and NULL), so they have to be dropped
  * before they can be set — otherwise -Wmacro-redefined fires on every line. */
@@ -371,6 +374,48 @@ static napi_value decodeStream(napi_env env, napi_callback_info info) {
   #undef NARG
 }
 
+/* hwProbe() — task 2.3's spike.  Runs hwprobe.h's ladder for AVC and HEVC on this device and
+ * reports each step's result; the hilog line is the answer the test is really after.  No
+ * arguments — the question is about the device, not about a caller's choice. */
+static napi_value hwProbe(napi_env env, napi_callback_info info) {
+  static const char *const STEPS[HWPROBE_STEPS] = {
+    "create", "setcallback", "configure", "prepare", "start"
+  };
+  struct hwprobe_result r;
+  napi_value out, codec_obj, arr, item;
+  int c, i;
+
+  (void)info;
+  napi_create_object(env, &out);
+  for (c = 0; c < 2; c++) {
+    hwprobe_run(&r, c);
+    if (r.failed_at < 0)
+      OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
+                   "hwprobe %{public}s: LADDER PASSED", r.mime);
+    else
+      OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
+                   "hwprobe %{public}s: failed at %{public}s (step %{public}d)", r.mime,
+                   STEPS[r.failed_at], r.failed_at);
+    for (i = 0; i < HWPROBE_STEPS; i++)
+      OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "hwprobe   %{public}s = %{public}d",
+                   STEPS[i], r.step[i]);
+
+    napi_create_object(env, &codec_obj);
+    set_str(env, codec_obj, "mime", r.mime);
+    napi_create_array_with_length(env, HWPROBE_STEPS, &arr);
+    for (i = 0; i < HWPROBE_STEPS; i++) {
+      napi_create_object(env, &item);
+      set_str(env, item, "step", STEPS[i]);
+      set_i32(env, item, "result", r.step[i]);
+      napi_set_element(env, arr, i, item);
+    }
+    napi_set_named_property(env, codec_obj, "steps", arr);
+    set_i32(env, codec_obj, "failed_at", r.failed_at);
+    napi_set_named_property(env, out, c == 1 ? "hevc" : "avc", codec_obj);
+  }
+  return out;
+}
+
 static napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor desc[] = {
     { "avVersion",    NULL, avVersion,    NULL, NULL, NULL, napi_default, NULL },
@@ -378,6 +423,7 @@ static napi_value Init(napi_env env, napi_value exports) {
     { "smbProbe",     NULL, smbProbe,     NULL, NULL, NULL, napi_default, NULL },
     { "probeStreams", NULL, probeStreams, NULL, NULL, NULL, napi_default, NULL },
     { "decodeStream", NULL, decodeStream, NULL, NULL, NULL, napi_default, NULL },
+    { "hwProbe",      NULL, hwProbe,      NULL, NULL, NULL, napi_default, NULL },
   };
   napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
   return exports;

@@ -101,3 +101,26 @@ export function probeStreams(url: string): ProbeResult;
  * decoder's own. */
 export function decodeStream(url: string, streamIndex: number, windowMinS: number,
                              windowMaxS: number, cap: number): DecodeResult;
+
+/* Task 2.3's spike — the OH_AVCodec init ladder run on THIS device, one entry per step
+ * (create, setcallback, configure, prepare, start).  result is the call's OH_AVErrCode
+ * (AV_ERR_OK = 0); create's is 0 or -1, because CreateByMime answers NULL, not an error code.
+ * failed_at is the first non-zero step, or -1 if the whole ladder passed.  See
+ * cyplayer/src/main/cpp/hwprobe.h for the question this answers. */
+export interface HwProbeStep {
+  step: string;
+  result: number;
+}
+
+export interface HwProbeCodec {
+  mime: string;
+  steps: HwProbeStep[];
+  failed_at: number;
+}
+
+export interface HwProbeResult {
+  avc: HwProbeCodec;
+  hevc: HwProbeCodec;
+}
+
+export function hwProbe(): HwProbeResult;
