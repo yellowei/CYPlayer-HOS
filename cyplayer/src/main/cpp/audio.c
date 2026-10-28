@@ -385,6 +385,16 @@ long long audio_clock_us(struct audio *a) {
   return a->anchor_media_us + (long long)(out_s * a->speed * 1000000.0);
 }
 
+long long audio_buffered_us(struct audio *a) {
+  long long us;
+
+  pthread_mutex_lock(&a->rlock);
+  /* S16 interleaved at rate × channels — bytes to µs at the native rate (see audio.h). */
+  us = (long long)a->fill * 1000000LL / ((long long)a->rate * a->channels * 2);
+  pthread_mutex_unlock(&a->rlock);
+  return us;
+}
+
 int audio_set_speed(struct audio *a, double speed) {
   if (speed < 0.5 || speed > 2.0)
     return -1;

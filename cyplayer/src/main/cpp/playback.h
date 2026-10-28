@@ -74,6 +74,13 @@ void playback_set_speed(double speed);
  * last frame handed to the screen.  -1 = not running / no such path. */
 void playback_clocks(long long *audio_us, long long *video_us);
 
+/* Task 3.1's panel status — the progress bar's three numbers, microseconds.  position = the
+ * audio clock when there is an audio path, else the video clock (the spec's video-only rule);
+ * buffered = position + what the audio ring holds ahead of the hardware (audio.h: on this
+ * path the ring IS the buffer — the video path reads per-frame); duration = the container's,
+ * -1 when it reports none.  All -1 when nothing is prepared. */
+void playback_status(long long *position_us, long long *buffered_us, long long *duration_us);
+
 /* Stop, join, tear the pipeline down.  Idempotent when nothing is running. */
 void playback_stop(void);
 

@@ -502,3 +502,19 @@ void playback_clocks(long long *audio_us, long long *video_us) {
   *audio_us = p->audio ? audio_clock_us(p->audio) : -1;
   *video_us = p->last_drawn_pts;
 }
+
+void playback_status(long long *position_us, long long *buffered_us, long long *duration_us) {
+  struct playback *p = g_pb;
+  long long audio_us, video_us;
+
+  if (!p) {
+    *position_us = *buffered_us = *duration_us = -1;
+    return;
+  }
+  playback_clocks(&audio_us, &video_us);
+  *position_us = p->audio ? audio_us : video_us;
+  *buffered_us = (p->audio && *position_us >= 0) ? *position_us + audio_buffered_us(p->audio)
+                                                 : *position_us;
+  *duration_us = p->src.fmt && p->src.fmt->duration != AV_NOPTS_VALUE
+               ? p->src.fmt->duration : -1;
+}

@@ -68,6 +68,12 @@ int audio_push(struct audio *a, struct AVPacket *pkt);
  * -1 before the first sample has been fed (nothing to anchor to). */
 long long audio_clock_us(struct audio *a);
 
+/* Ring fill in microseconds at the native rate — what is queued AHEAD of the hardware right
+ * now.  The ring is post-Sonic, so this is the honest "buffered ahead" the 3.1 panel's
+ * progress bar shows (the spec says 含已缓冲段; this pipeline's video path reads per-frame
+ * with no read-ahead queue, so on this path the ring IS the buffer).  Caller takes rlock. */
+long long audio_buffered_us(struct audio *a);
+
 /* Speed in [0.5, 2.0] — Sonic's speed/pitch pair (speed = tempo, pitch = the compensation
  * multiplier that restores the original pitch: 2x is setSpeed(2)+setPitch(0.5), the README's
  * own pairing).  Re-anchors the clock so the mapping stays honest across the change.

@@ -227,6 +227,17 @@ export function clocks(): ClocksResult {
   return native.clocks();
 }
 
+/* Mirrors the .d.ts — see the note at the top of the file.  Task 3.1's panel status. */
+export interface PlaybackStatus {
+  position_us: number;
+  buffered_us: number;
+  duration_us: number;
+}
+
+export function playbackStatus(): PlaybackStatus {
+  return native.playbackStatus();
+}
+
 /* Task 2.8: the ffmpeg command-line entry (D7).  Thin pass-through like the rest of this
  * file — args is the full argv including the program name, and the Promise resolves with
  * the CLI's exit code.  The queueing and the internal lock are the native side's (see the
@@ -262,3 +273,8 @@ export function subtitleEvents(url: string, streamIndex: number,
  * The transition table and the one-way propagation rule are stated in that file's header. */
 export { PlayerCore, PlayerState, stateName, getGlobalDefaults, setGlobalDefault } from './src/main/ets/PlayerCore';
 export type { PlayerSettings } from './src/main/ets/PlayerCore';
+
+/* Task 3.1's control panel (ui-layer 控制面板) — the component and its testable model,
+ * re-exported rather than mirrored (the rule the PlayerCore block above states). */
+export { PanelModel, ControlPanel } from './src/main/ets/ControlPanel';
+export type { ControlPanelCallbacks } from './src/main/ets/ControlPanel';

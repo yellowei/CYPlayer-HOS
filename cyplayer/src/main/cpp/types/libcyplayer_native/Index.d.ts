@@ -215,6 +215,18 @@ export interface ClocksResult {
 
 export function clocks(): ClocksResult;
 
+/* Task 3.1's panel status — the progress bar's three numbers, microseconds; what each one
+ * honestly is is stated in cyplayer/src/main/cpp/playback.h (position = the audio clock when
+ * an audio path exists, else the video clock; buffered = position + the ring's hold — on this
+ * path the ring IS the buffer; duration = the container's).  -1 = not running / not reported. */
+export interface PlaybackStatus {
+  position_us: number;
+  buffered_us: number;
+  duration_us: number;
+}
+
+export function playbackStatus(): PlaybackStatus;
+
 /* Task 2.7: the lifecycle split — prepare opens (nothing flows), play starts the flow,
  * pause/resume freeze and unfreeze, stop tears down (the instance is ready to prepare
  * anew).  prepare/play THROW with the reason — the ArkTS state machine catches and takes

@@ -702,6 +702,21 @@ static napi_value clocks(napi_env env, napi_callback_info info) {
   return out;
 }
 
+/* Task 3.1's panel status — the progress bar's three numbers (see playback.h for what each
+ * one honestly is).  Marshals; the thing under test is playback.c's status read. */
+static napi_value playbackStatus(napi_env env, napi_callback_info info) {
+  long long position_us = -1, buffered_us = -1, duration_us = -1;
+  napi_value out;
+
+  (void)info;
+  playback_status(&position_us, &buffered_us, &duration_us);
+  napi_create_object(env, &out);
+  set_i64(env, out, "position_us", position_us);
+  set_i64(env, out, "buffered_us", buffered_us);
+  set_i64(env, out, "duration_us", duration_us);
+  return out;
+}
+
 /* ---- Task 2.7: the event bridge and the lifecycle ---- */
 
 /* D7: native -> ArkTS events ride a threadsafe function (the same shape as the rgb bridge
@@ -1029,6 +1044,7 @@ static napi_value Init(napi_env env, napi_value exports) {
     { "setRgbFallbackCallback", NULL, setRgbFallbackCallback, NULL, NULL, NULL, napi_default, NULL },
     { "setSpeed",  NULL, setSpeed,  NULL, NULL, NULL, napi_default, NULL },
     { "clocks",    NULL, clocks,    NULL, NULL, NULL, napi_default, NULL },
+    { "playbackStatus", NULL, playbackStatus, NULL, NULL, NULL, napi_default, NULL },
     { "setEventCallback", NULL, setEventCallback, NULL, NULL, NULL, napi_default, NULL },
     { "prepare",   NULL, napi_prepare,  NULL, NULL, NULL, napi_default, NULL },
     { "play",      NULL, napi_play,     NULL, NULL, NULL, napi_default, NULL },

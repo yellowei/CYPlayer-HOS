@@ -12,7 +12,8 @@ import { image } from '@kit.ImageKit';
 import { CYPLAYER_SCAFFOLD, avVersion, depsReport, smbProbe, DepsReport, SmbProbeResult,
   registerXComponent, playVideo, setMode, stopVideo, setRgbFallbackCallback,
   audioSpike, AudioSpikeResult, setSpeed, clocks, ClocksResult,
-  RENDER_MODE_LETTERBOX, RENDER_MODE_CROPFILL, RENDER_MODE_STRETCH } from 'cyplayer';
+  RENDER_MODE_LETTERBOX, RENDER_MODE_CROPFILL, RENDER_MODE_STRETCH,
+  PlayerCore, PlayerState, PanelModel, ControlPanel, ControlPanelCallbacks } from 'cyplayer';
 
 const DOMAIN = 0xC123;
 const TAG = 'cyplayer-demo';
@@ -67,6 +68,36 @@ struct Index {
   /* Task 2.6's sync sampler: every 15 s during playback, log both clocks and their diff.
    * The 10-minute 2x run parses these SYNC lines from hilog and asserts |diff| < 100 ms
    * throughout — the spec's number, measured automatically. */
+  /* Task 3.1's control panel over the surface.  The panel path drives PlayerCore (the state
+   * machine, D9); the buttons above stay the raw-native probes they have always been.  The
+   * callbacks are assigned in aboutToAppear — ArkTS field initializers that close over `this`
+   * are the kind of thing that reads fine and compiles wrong. */
+  private core: PlayerCore = new PlayerCore();
+  private panelModel: PanelModel = new PanelModel();
+  private panelCallbacks: ControlPanelCallbacks | null = null;
+  @State panelState: number = PlayerState.Idle as number;
+
+  private panelPlayPause(): void {
+    const s = this.core.getState();
+    if (s === PlayerState.Playing as number)
+      this.core.pause();
+    else if (s === PlayerState.Paused as number)
+      this.core.resume();
+    else if (s === PlayerState.Prepared as number)
+      this.core.play();
+    else if (s === PlayerState.Idle as number) {
+      if (this.core.prepare(this.ensureSample(), this.playStream))
+        this.core.play();
+    }
+  }
+
+  private panelReplay(): void {
+    /* Completed -> reset -> prepare -> play — the machine's own edges, no bypass. */
+    this.core.reset();
+    if (this.core.prepare(this.ensureSample(), this.playStream))
+      this.core.play();
+  }
+
   private syncTimer: number = -1;
   private startSyncSampler() {
     if (this.syncTimer >= 0)
@@ -86,6 +117,18 @@ struct Index {
   }
 
   aboutToAppear() {
+    this.core.onStateChange((s: PlayerState) => { this.panelState = s as number; });
+    this.panelCallbacks = {
+      onPlayPause: () => { this.panelPlayPause(); },
+      /* Back / more / screenshot: the spec's panel entries exist NOW (控制面板 requirement);
+       * the actions land with their tasks — 3.3's data-driven menu, 3.5's screenshot.  The
+       * demo logs the tap so the entry's reachability is verifiable today. */
+      onBack: () => { hilog.info(DOMAIN, TAG, 'panel: back (lands with 3.x)'); },
+      onMore: () => { hilog.info(DOMAIN, TAG, 'panel: more entry (the panel itself is 3.3)'); },
+      onScreenshot: () => { hilog.info(DOMAIN, TAG, 'panel: screenshot entry (lands with 3.5)'); },
+      onReplay: () => { this.panelReplay(); },
+      /* onFullscreen left unset — the panel performs D11's window flip itself. */
+    };
     setRgbFallbackCallback((buf: ArrayBuffer, w: number, h: number, stride: number) => {
       try {
         /* InitializationOptions has no stride field — createPixelMapSync wants packed rows.
@@ -220,21 +263,30 @@ struct Index {
       /* Task 2.4: the XComponent surface, registered on load; the buttons drive the pipeline.
        * The picture IS the test — screenshot per mode, compared against the reference tool's
        * own extracted frames (BT.601 limited is the matrix the goldens' encoder produced). */
-      XComponent({ id: 'cyplayer_surface', type: XComponentType.SURFACE, controller: this.xcController })
-        .onLoad(() => {
-          try {
-            const rect = this.xcController.getXComponentSurfaceRect();
-            registerXComponent(this.xcController.getXComponentSurfaceId(),
-              rect.surfaceWidth, rect.surfaceHeight);
-            this.playOut = 'surface registered';
-            hilog.info(DOMAIN, TAG, 'registerXComponent ok');
-          } catch (e) {
-            this.playOut = 'register FAILED: ' + (e as Error).message;
-            hilog.error(DOMAIN, TAG, 'registerXComponent -> %{public}s', this.playOut);
-          }
-        })
-        .width('100%')
-        .height(200)
+      /* Task 3.1: the panel rides the surface in a Stack — the spec's panel over the picture,
+       * tap to toggle, 3 s no-op to hide (the scenario the ohosTest drives against the model). */
+      Stack() {
+        XComponent({ id: 'cyplayer_surface', type: XComponentType.SURFACE, controller: this.xcController })
+          .onLoad(() => {
+            try {
+              const rect = this.xcController.getXComponentSurfaceRect();
+              registerXComponent(this.xcController.getXComponentSurfaceId(),
+                rect.surfaceWidth, rect.surfaceHeight);
+              this.playOut = 'surface registered';
+              hilog.info(DOMAIN, TAG, 'registerXComponent ok');
+            } catch (e) {
+              this.playOut = 'register FAILED: ' + (e as Error).message;
+              hilog.error(DOMAIN, TAG, 'registerXComponent -> %{public}s', this.playOut);
+            }
+          })
+          .width('100%')
+          .height('100%')
+
+        ControlPanel({ model: this.panelModel, title: 'golden.mp4',
+          state: this.panelState, callbacks: this.panelCallbacks })
+      }
+      .width('100%')
+      .height(200)
 
       /* The RGB fallback display — appears when a frame's format cannot take the YUV path. */
       if (this.showFallback) {

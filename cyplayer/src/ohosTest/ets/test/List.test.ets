@@ -7,6 +7,7 @@ import audioSpikeTest from './AudioSpike.test';
 import stateMachineTest from './StateMachine.test';
 import ffmainTest from './FfMain.test';
 import subtitleGoldenTest from './SubtitleGolden.test';
+import controlPanelTest from './ControlPanel.test';
 import settingsTest from './Settings.test';
 import abilityTest from './Ability.test';
 
@@ -32,5 +33,7 @@ export default function testsuite() {
   // Task 2.9's parse is a stateless open/decode/close — it owns no player instance and holds
   // no global state, so it only needs to be before Settings like everything else is.
   subtitleGoldenTest();
+  // Task 3.1's panel logic is pure ArkTS (ControlPanel.ets's split) — no native, no rendering.
+  controlPanelTest();
   settingsTest();
 }
