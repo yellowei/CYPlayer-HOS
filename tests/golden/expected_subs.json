@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "fixture": "golden-sub.mkv",
+  "generator": "third_party/build/golden-sub.sh",
+  "note": "Times are MEASURED on the reference decoder (the native WSL build, a different binary from the thing under test — the same rule golden-snapshot.sh states for the stream snapshot), in microseconds. The authored ASS starts are 500/2500/4500/6500 ms; the +23 ms the reference reports is the container/decoder path's own timing — recorded, not smoothed, and not asserted as authored. Text is the decoder's parsed output with style override codes stripped: the reference's srt re-encode renders {\\b1} as <b> markup derived from the parsed style flag (a passthrough of the raw text would have printed {\\b1} itself), and \\N as a real line break — that is how the stripping was confirmed. The test compares the device decoder against these.",
+  "tracks": [
+    {
+      "stream_index": 2,
+      "language": "fra",
+      "events": [
+        { "start_us": 523000, "end_us": 2023000, "text": "GOLDEN-CUE-ONE" },
+        { "start_us": 2523000, "end_us": 4023000, "text": "GOLDEN-CUE-TWO" },
+        { "start_us": 4523000, "end_us": 6023000, "text": "GOLDEN-CUE-THREE" },
+        { "start_us": 6523000, "end_us": 8023000, "text": "GOLDEN-CUE-FOUR" }
+      ]
+    },
+    {
+      "stream_index": 3,
+      "language": "spa",
+      "events": [
+        { "start_us": 523000, "end_us": 2023000, "text": "PISTA-CUE-UNO" },
+        { "start_us": 2523000, "end_us": 4023000, "text": "PISTA-CUE-DOS" },
+        { "start_us": 4523000, "end_us": 6023000, "text": "PISTA-CUE-TRES-LINE-A\nPISTA-CUE-TRES-LINE-B" },
+        { "start_us": 6523000, "end_us": 8023000, "text": "PISTA-CUE-CUATRO" }
+      ]
+    }
+  ],
+  "seek": {
+    "seek_us": 3000000,
+    "note": "Measured on the reference: an input-level seek decodes from the seek point onward — the event that COVERS the target (CUE-TWO, 2523-4023) is not re-decoded, because its packet sits before the seek. The reference reports times relative to the seek (1523 = 4523 - 3000); this module reports absolute media time always, so the baseline records absolute. What the scenario asserts is no stale: no event that ended before the target, and the list starting at the first event that starts at or after it.",
+    "tracks": [
+      {
+        "stream_index": 2,
+        "events": [
+          { "start_us": 4523000, "end_us": 6023000, "text": "GOLDEN-CUE-THREE" },
+          { "start_us": 6523000, "end_us": 8023000, "text": "GOLDEN-CUE-FOUR" }
+        ]
+      },
+      {
+        "stream_index": 3,
+        "events": [
+          { "start_us": 4523000, "end_us": 6023000, "text": "PISTA-CUE-TRES-LINE-A\nPISTA-CUE-TRES-LINE-B" },
+          { "start_us": 6523000, "end_us": 8023000, "text": "PISTA-CUE-CUATRO" }
+        ]
+      }
+    ]
+  }
+}

@@ -239,3 +239,31 @@ times, the subtitle path works end to end.
 | 00:00:02.500 | 00:00:04.000 | GOLDEN-CUE-TWO |
 | 00:00:04.500 | 00:00:06.000 | GOLDEN-CUE-THREE |
 | 00:00:06.500 | 00:00:08.000 | GOLDEN-CUE-FOUR |
+
+## golden-sub.mkv — task 2.9's multi-track fixture
+
+The three originals each carry exactly one subtitle track, and 2.9's verification asks for a
+**multi-subtitle-track** source — so this fixture is new, not an edit to golden.mkv (2.1's
+baseline is a snapshot of that file; growing it would rewrite a finished task's ground truth
+for a new task's convenience).  Generator: `third_party/build/golden-sub.sh`.
+
+Two ASS tracks (fra = the GOLDEN-CUE strings, spa = distinct PISTA-CUE strings — a track
+switch has to be observable), same four cue windows, cue TWO carries `{\b1}…{\b0}` on the fra
+track and cue THREE carries `{\pos(192,240)}` plus a `\N` line break on the spa track.  The
+machine baseline is `expected_subs.json`.
+
+What the reference decoder MEASURES on this fixture (native build, WSL — the same
+different-binary rule as the snapshot above), recorded rather than smoothed:
+
+- **Every timestamp carries a +23 ms offset** from the authored ASS times (authored 500 →
+  reported 523).  Consistent across both tracks and all four cues.  The baseline records the
+  measured numbers; the authored times are written here so the delta stays visible.
+- **Style commands are stripped**: the reference's srt re-encode renders `{\b1}` as `<b>`
+  markup derived from the parsed style flag — a passthrough of the raw text would have printed
+  `{\b1}` itself — and `\N` as a real line break.  The parsed text is what the module reports.
+- **An input-level seek decodes from the seek point onward**: after `-ss 3`, the event that
+  COVERS 3.0 s (CUE-TWO, 2523–4023) is gone — its packet sits before the seek — and the list
+  starts at CUE-THREE.  The reference reports times relative to the seek (1523 = 4523 − 3000);
+  the module reports absolute media time, and the baseline records absolute.  What the spec's
+  seek scenario asserts is **no stale**: nothing that ended before the target, list starting at
+  the first event that starts at or after it.

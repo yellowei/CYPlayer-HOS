@@ -236,6 +236,26 @@ export function ffmpegCommand(args: string[]): Promise<number> {
   return native.ffmpegCommand(args);
 }
 
+/* Mirrors the .d.ts — see the note at the top of the file.  Task 2.9's subtitle decode +
+ * parse; the measured facts the baseline records are in cyplayer/src/main/cpp/subtitles.h. */
+export interface SubtitleEvent {
+  start_us: number;
+  end_us: number;
+  text: string;
+}
+
+export interface SubtitleTrack {
+  stream_index: number;
+  language: string;
+  nb_events: number;
+  events: SubtitleEvent[];
+}
+
+export function subtitleEvents(url: string, streamIndex: number,
+                               startUs?: number): SubtitleTrack {
+  return native.subtitleEvents(url, streamIndex, startUs);
+}
+
 /* Task 2.7: the state machine, the event bridge consumer, and the settings model (D8/D9) live
  * in src/main/ets/PlayerCore.ets — re-exported here rather than mirrored, because unlike the
  * .d.ts shapes above, this one has behavior and duplicating behavior is duplicating bugs.

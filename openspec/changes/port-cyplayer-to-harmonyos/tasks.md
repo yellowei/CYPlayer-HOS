@@ -16,7 +16,7 @@
 - [x] 2.6 OH_AudioRenderer 出声 + Sonic 倍速不变调 + 音画同步；验证：2x 倍速播放 10 分钟音画偏移 <100ms（自动化脚本量测），音调主观 A/B 不变
 - [x] 2.7 ArkTS 状态机（idle/prepared/playing/paused/completed/error/stopped）+ NAPI 事件桥 + 每实例设置/全局默认；验证：ohosTest 覆盖全部合法迁移与非法迁移拒绝、双实例设置互不覆盖
 - [x] 2.8 native 并发模型：内部互斥收锁、NAPI threadsafe function 投递；验证：播放中并发调用命令行入口截帧无崩溃（压测 50 轮）
-- [ ] 2.9 字幕解码与解析：解码器字幕帧输出 + ASS/SSA 事件解析（含样式命令剥离）；验证：golden-file 测试多字幕轨片源输出解析后事件序列快照，seek 后事件与新位置对齐
+- [x] 2.9 字幕解码与解析：解码器字幕帧输出 + ASS/SSA 事件解析（含样式命令剥离）；验证：golden-file 测试多字幕轨片源输出解析后事件序列快照，seek 后事件与新位置对齐
 
 ## 3. M3 UI 层（ArkUI 响应式）
 

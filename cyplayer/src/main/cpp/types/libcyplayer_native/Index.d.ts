@@ -251,3 +251,26 @@ export function setEventCallback(cb: (event: PlayerEvent) => void): void;
  * with it (the signal handler's >3-signals path calls exit).  Valid commands return their
  * code cleanly.  See cyplayer/src/main/cpp/ffmain.h. */
 export function ffmpegCommand(args: string[]): Promise<number>;
+
+/* Task 2.9: the subtitle decode + parse layer (specs/player-core-ffmpeg 字幕轨).  The thing
+ * under test is subtitles.c; this marshals — the same arrangement as probeStreams/decodeStream.
+ * startUs is optional: 0/omitted decodes from the top; a value seeks there first (the
+ * seek-alignment path — subtitles.h states the measured behavior it matches).  Times are
+ * ABSOLUTE media time in microseconds — the +23 ms the reference measures on the golden is part
+ * of the baseline, not a rounding error.  text is the parsed string with ASS style override
+ * codes stripped and \N rendered as a newline. */
+export interface SubtitleEvent {
+  start_us: number;
+  end_us: number;
+  text: string;
+}
+
+export interface SubtitleTrack {
+  stream_index: number;
+  language: string;
+  nb_events: number;
+  events: SubtitleEvent[];
+}
+
+export function subtitleEvents(url: string, streamIndex: number,
+                               startUs?: number): SubtitleTrack;

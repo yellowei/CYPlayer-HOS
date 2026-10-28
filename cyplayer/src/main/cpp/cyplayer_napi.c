@@ -50,6 +50,7 @@
 #include "xcomp.h"
 #include "playback.h"
 #include "ffmain.h"
+#include "subtitles.h"
 
 /* The RGB fallback bridge (task 2.5) — see playback.h's playback_set_rgb_sink.  The playback
  * thread posts RGBA frames through a threadsafe function; the JS thread builds a PixelMap per
@@ -951,6 +952,66 @@ static napi_value ffmpegCommand(napi_env env, napi_callback_info info) {
   return promise;
 }
 
+/* Task 2.9: the subtitle decode + parse layer (subtitles.c), exposed so the golden-file test
+ * can assert on it from ArkTS — the same arrangement as probeStreams/decodeStream: the thing
+ * under test is subtitles.c, this only marshals.  startUs is optional: 0/absent decodes from
+ * the top; a value seeks there first (the seek-alignment path — subtitles.h states the
+ * measured behavior it matches).  Times are absolute µs; text is parsed and style-stripped. */
+static napi_value subtitleEvents(napi_env env, napi_callback_info info) {
+  napi_value argv[3];
+  size_t argc = 3;
+  char url[1024], err[256];
+  int32_t stream_index = 0;
+  long long start_us = 0;
+  struct sub_track tr;
+  napi_value out, arr, item;
+  unsigned int i;
+
+  if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) != napi_ok || argc < 2) {
+    napi_throw_error(env, NULL, "subtitleEvents(url, streamIndex, startUs?)");
+    return NULL;
+  }
+  if (!arg_str(env, argv, 0, url, sizeof url)) {
+    napi_throw_error(env, NULL, "subtitleEvents: url must be a string");
+    return NULL;
+  }
+  if (napi_get_value_int32(env, argv[1], &stream_index) != napi_ok) {
+    napi_throw_error(env, NULL, "subtitleEvents: streamIndex must be a number");
+    return NULL;
+  }
+  if (argc >= 3) {
+    napi_valuetype t;
+    int64_t v;
+    if (napi_typeof(env, argv[2], &t) == napi_ok && t != napi_undefined &&
+        napi_get_value_int64(env, argv[2], &v) == napi_ok)
+      start_us = (long long)v;
+  }
+
+  if (subtitles_parse(url, stream_index, start_us, &tr, err, sizeof err) != 0) {
+    OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, LOG_TAG,
+                 "subtitleEvents %{public}s: %{public}s", url, err);
+    napi_throw_error(env, NULL, err[0] ? err : "subtitle parse failed");
+    return NULL;
+  }
+
+  napi_create_object(env, &out);
+  set_i32(env, out, "stream_index", stream_index);
+  set_str(env, out, "language", tr.language);
+  set_i32(env, out, "nb_events", (int32_t)tr.nb_events);
+
+  napi_create_array_with_length(env, tr.nb_events, &arr);
+  for (i = 0; i < tr.nb_events; i++) {
+    napi_create_object(env, &item);
+    set_i64(env, item, "start_us", tr.events[i].start_us);
+    set_i64(env, item, "end_us", tr.events[i].end_us);
+    set_str(env, item, "text", tr.events[i].text);
+    napi_set_element(env, arr, i, item);
+  }
+  napi_set_named_property(env, out, "events", arr);
+
+  return out;
+}
+
 static napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor desc[] = {
     { "avVersion",    NULL, avVersion,    NULL, NULL, NULL, napi_default, NULL },
@@ -974,6 +1035,7 @@ static napi_value Init(napi_env env, napi_value exports) {
     { "pause",     NULL, napi_pause,    NULL, NULL, NULL, napi_default, NULL },
     { "resume",    NULL, napi_resume,   NULL, NULL, NULL, napi_default, NULL },
     { "ffmpegCommand", NULL, ffmpegCommand, NULL, NULL, NULL, napi_default, NULL },
+    { "subtitleEvents", NULL, subtitleEvents, NULL, NULL, NULL, napi_default, NULL },
   };
   napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
   return exports;

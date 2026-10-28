@@ -6,6 +6,7 @@ import renderProbeTest from './RenderProbe.test';
 import audioSpikeTest from './AudioSpike.test';
 import stateMachineTest from './StateMachine.test';
 import ffmainTest from './FfMain.test';
+import subtitleGoldenTest from './SubtitleGolden.test';
 import settingsTest from './Settings.test';
 import abilityTest from './Ability.test';
 
@@ -28,5 +29,8 @@ export default function testsuite() {
   // keeps a live playback across its grabs).  It runs before Settings for the same reason
   // the state machine does — nothing else may hold native while it walks the lifecycle.
   ffmainTest();
+  // Task 2.9's parse is a stateless open/decode/close — it owns no player instance and holds
+  // no global state, so it only needs to be before Settings like everything else is.
+  subtitleGoldenTest();
   settingsTest();
 }

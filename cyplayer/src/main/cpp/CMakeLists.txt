@@ -72,7 +72,8 @@ add_library(cyplayer_native SHARED
   render_gles.c
   xcomp.c
   playback.c
-  ffmain.c)
+  ffmain.c
+  subtitles.c)
 
 target_link_libraries(cyplayer_native
   PRIVATE
