@@ -66,6 +66,33 @@ else
 fi
 echo
 
+# --- fftools patch (task 2.8) — scripted, because task 1.1's bar is a clean-environment
+# one-command build, and this edit is load-bearing for it:
+#
+# Reset the per-run statics at the end of ffmpeg_cleanup.  7.x fftools was rewritten for
+# ONE-SHOT execution: the arrays are freed but the counters that index them
+# (nb_input_files, nb_output_files, nb_filtergraphs, nb_decoders) are file-scope
+# initializers that nothing resets, so a SECOND ffmpeg_main in the same process grows a
+# fresh array from a stale count and walks garbage slots.  Repeated calls under one lock
+# are the contract (the source project's README; specs/protocol-support 并发安全), so the
+# reset goes here.  The signal statics join the reset for the same reason: a run that took
+# a SIGTERM would poison the next run's exit code.
+#
+# NO rename this time: fftools keeps its `main`, and ffmain.c calls it as a library
+# function (hidden visibility, static link inside the delivered .so — the binary links
+# natively and stays a real CLI).  The spec says "等价于源项目 ffmpeg_main(argc, argv)" —
+# equivalence of behavior, not of symbol name; the source project's name was itself a
+# patch.  (An earlier revision renamed main->ffmpeg_main; that left the binary link with
+# no entry point and needed a prototype for -Werror — two extra moving parts for a name.)
+#
+# Idempotent: the grep guard matches only the inserted lines (the file-scope initializers
+# use wide alignment).  The source tree is SHARED across abis — the patch runs once.
+echo "=== fftools patch (task 2.8) ==="
+grep -q 'CYPLAYER-HOS' "$S/fftools/ffmpeg.c" || sed -i '/^    avformat_network_deinit();$/a\    nb_input_files = 0;   \/* CYPLAYER-HOS task 2.8: fftools assumes one-shot runs; this library calls main() repeatedly under a lock *\/\n    nb_output_files = 0;\n    nb_filtergraphs = 0;\n    nb_decoders = 0;\n    received_sigterm = 0;\n    received_nb_signals = 0;\n    atomic_store(\&transcode_init_done, 0);\n    ffmpeg_exited = 0;\n    copy_ts_first_pts = AV_NOPTS_VALUE;' "$S/fftools/ffmpeg.c"
+grep -q 'CYPLAYER-HOS' "$S/fftools/ffmpeg.c" || { echo "FATAL: the statics reset did not take"; exit 1; }
+echo "  reset present"
+echo
+
 echo "=== configure ==="
 # -fvisibility=hidden is not cosmetic here, and it was measured, not assumed: without it
 # the final .so link dies with "relocation R_AARCH64_ADR_PREL_PG_HI21 cannot be used
@@ -85,6 +112,12 @@ echo "=== configure ==="
 # are right on their own merits — whole-archive for the registration tables, hidden
 # visibility for a delivered .so with no external consumers of FFmpeg's symbols — but do
 # not read this comment as "this flag alone fixes it".
+#
+# --enable-ffmpeg (task 2.8) re-enables exactly one program after --disable-programs, and
+# it is not here for its binary — it is here so make compiles the fftools objects
+# (configure gates the whole fftools directory behind CONFIG_FFMPEG).  The binary lands in
+# $OUT/bin as a side effect; the archive we actually ship is built from the objects below.
+# The fftools patch above must be applied BEFORE configure runs.
 ( cd "$B" && "$S/configure" \
     --enable-cross-compile \
     --target-os=linux \
@@ -106,7 +139,7 @@ echo "=== configure ==="
     ${ABI_ASM} \
     --enable-zlib \
     --enable-optimizations --disable-debug \
-    --disable-doc --disable-programs \
+    --disable-doc --disable-programs --enable-ffmpeg \
     --extra-cflags=-fvisibility=hidden \
     --extra-ldflags="-fuse-ld=lld" \
     --optflags="-O2 -D_FORTIFY_SOURCE=2" \
@@ -151,6 +184,22 @@ tail -12 "$B/install.log" | sed 's/^/  /'
 echo "  install exit=$IN"
 [ "$IN" = "0" ] || { echo "FATAL: install failed — full log at $B/install.log"; exit "$IN"; }
 echo
+
+# The fftools archive (task 2.8) — this is what the delivered .so links for the command
+# entry.  The objects exist only because configure got --enable-ffmpeg (see the note at
+# the configure block).  Plain archive, NOT whole-archived at link time: ffmain.c
+# references main, which pulls ffmpeg.o, which pulls the rest through its own call
+# graph — no generated registration table lives in fftools.  The bin/ffmpeg binary that
+# install drops is the same objects plus the real entry point — a working CLI for free.
+echo "=== fftools archive (task 2.8) ==="
+ls "$B"/fftools/*.o >/dev/null 2>&1 || { echo "FATAL: no fftools objects in $B — configure did not enable the ffmpeg program"; exit 1; }
+"$AR" rcs "$OUT/lib/libfftools.a" "$B"/fftools/*.o
+"$RANLIB" "$OUT/lib/libfftools.a"
+ls -l "$OUT/lib/libfftools.a" | sed 's/^/  /'
+hit=$("$NM" "$OUT/lib/libfftools.a" 2>/dev/null | grep -E " T main$" || true)
+echo "  main (the entry ffmain.c calls) in the archive: ${hit:-MISSING}"
+echo
+
 echo "=== what landed ==="
 ls -l "$OUT/lib"/lib*.a 2>/dev/null | sed 's/^/  /'
 echo "  pkgconfig:"; ls "$OUT/lib/pkgconfig" 2>/dev/null | sed 's/^/    /'
@@ -159,7 +208,7 @@ echo "=== verify: really aarch64, and the symbols the bridge will call ==="
 "$READELF" -h "$OUT/lib/libavcodec.a" 2>/dev/null | grep -iE 'Class|Machine' | tr -s ' ' | sed 's/^/  /'
 for s in av_version_info avformat_open_input avio_alloc_context av_read_frame \
          avcodec_open2 avcodec_send_packet avcodec_receive_frame sws_scale \
-         av_dict_get av_get_pix_fmt_name; do
+         av_dict_get av_get_pix_fmt_name main; do
   # `|| true` is load-bearing: no-match grep returns 1, the assignment inherits it, and
   # `set -euo pipefail` then kills the script — on a check whose whole job is to REPORT
   # a miss.  Same landmine that ended the libsmb2 runs; it is here too.

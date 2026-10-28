@@ -218,7 +218,7 @@ export function clocks(): ClocksResult;
 /* Task 2.7: the lifecycle split — prepare opens (nothing flows), play starts the flow,
  * pause/resume freeze and unfreeze, stop tears down (the instance is ready to prepare
  * anew).  prepare/play THROW with the reason — the ArkTS state machine catches and takes
- * the error edge with it.  Single instance until 2.8. */
+ * the error edge with it.  Single instance until 4.1 (the bind/unbind decoupling). */
 export function prepare(url: string, streamIndex?: number): void;
 export function play(): void;
 export function pause(): void;
@@ -235,3 +235,19 @@ export interface PlayerEvent {
 }
 
 export function setEventCallback(cb: (event: PlayerEvent) => void): void;
+
+/* Task 2.8: the ffmpeg command-line entry (design D7, specs/protocol-support).  args is
+ * the FULL argv, program name included — the source project's convention:
+ * ['ffmpeg', '-ss', '00:00:02', '-i', in, '-f', 'image2', '-y', out.png].
+ *
+ * Resolves with the CLI's exit code (0 = success); rejects only on our own failures (bad
+ * args).  D7's task queue made literal: the call runs as async work on a worker thread,
+ * which is what makes two ArkTS calls able to overlap at all — and the library's internal
+ * mutex (ffmain.c) serializes the actual ffmpeg_main runs there, so callers never lock
+ * anything themselves (the source project hands its global lock to the caller; that
+ * convention is what D7 retires).
+ *
+ * Sharp edge inherited from fftools: a command that fails HARD can take the process down
+ * with it (the signal handler's >3-signals path calls exit).  Valid commands return their
+ * code cleanly.  See cyplayer/src/main/cpp/ffmain.h. */
+export function ffmpegCommand(args: string[]): Promise<number>;

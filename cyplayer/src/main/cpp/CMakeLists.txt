@@ -40,7 +40,12 @@ set(FFMPEG_REGISTERED
 set(FFMPEG_PLAIN
   "${PREBUILT}/lib/libswresample.a"
   "${PREBUILT}/lib/libswscale.a"
-  "${PREBUILT}/lib/libavutil.a")
+  "${PREBUILT}/lib/libavutil.a"
+  # Task 2.8: fftools' opt_common.o references libavdevice (the -sinks listing paths),
+  # and fftools/ffmpeg.o calls avdevice_register_all — which IS libavdevice's generated
+  # alldevices.o, so plain linking pulls the registration through by reference.  Stays
+  # outside whole-archive for the half2float rule above
+  "${PREBUILT}/lib/libavdevice.a")
 
 # mbedcrypto references everest/p256m; pkgconf does not list them in Requires, but a
 # static archive only contributes what is needed, so carrying them is free insurance.
@@ -66,7 +71,8 @@ add_library(cyplayer_native SHARED
   audio.c
   render_gles.c
   xcomp.c
-  playback.c)
+  playback.c
+  ffmain.c)
 
 target_link_libraries(cyplayer_native
   PRIVATE
@@ -74,6 +80,12 @@ target_link_libraries(cyplayer_native
       ${FFMPEG_REGISTERED}
     "-Wl,--no-whole-archive"
     ${FFMPEG_PLAIN}
+    # Task 2.8's command entry — ffmain.c calls fftools' main(); the archive is built by
+    # third_party/build/ffmpeg.sh from the fftools objects that --enable-ffmpeg makes make
+    # compile.  Plain, NOT whole-archive: the reference to main pulls ffmpeg.o, which
+    # pulls the rest of fftools through its own call graph, and no generated registration
+    # table lives in fftools (the three that do are already handled above).
+    "${PREBUILT}/lib/libfftools.a"
     ${DEP_LIBS}
     libace_napi.z.so
     libz.so                 # the sysroot ships zlib but has no pkgconfig dir — see D2

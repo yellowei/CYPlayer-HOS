@@ -293,7 +293,7 @@ int playback_prepare(const char *url, int stream_index, char *err, size_t errlen
 
   err[0] = '\0';
   if (g_pb) {
-    snprintf(err, errlen, "playback already running (2.4 is single-instance until 2.8)");
+    snprintf(err, errlen, "playback already running (single-instance until 4.1 — 2.8's lock is the command entry's, not multi-instance)");
     return -1;
   }
   if (!url || !url[0]) {

@@ -49,6 +49,7 @@
 #include "audiospike.h"
 #include "xcomp.h"
 #include "playback.h"
+#include "ffmain.h"
 
 /* The RGB fallback bridge (task 2.5) — see playback.h's playback_set_rgb_sink.  The playback
  * thread posts RGBA frames through a threadsafe function; the JS thread builds a PixelMap per
@@ -822,6 +823,134 @@ static napi_value napi_resume(napi_env env, napi_callback_info info) {
   return NULL;
 }
 
+/* ---- Task 2.8: the ffmpeg command-line entry (D7's task queue + the internal lock) ---- */
+
+/* D7's task queue, made literal: the call runs as NAPI async work.  Two reasons, and the
+ * second is the one the test leans on.  (1) ffmpeg_main can take seconds — the spec's
+ * 转码 use — so it must not run on the JS thread.  (2) A synchronous export would run
+ * every call on the single JS thread, so two ArkTS calls could never overlap and the
+ * library's internal mutex (ffmain.c) would never see contention; async is what makes
+ * the spec's 并发 scenario testable at all.  The execute callback runs on a libuv worker
+ * thread; ffmain_run serializes the actual ffmpeg_main calls there.  The Promise resolves
+ * with the CLI's exit code (0 = success); it rejects only on our own failures (bad args).
+ *
+ * argv is the full ffmpeg-style array INCLUDING argv[0] (the program name) — the source
+ * project's convention, and the spec's "以 ffmpeg 参数数组调用" taken literally. */
+typedef struct {
+  int argc;
+  char **argv;            /* heap strings, built on the JS thread, freed in complete */
+  napi_deferred deferred;
+  napi_async_work work;
+  int rc;
+  char err[256];          /* ffmain_run's own-failure message; empty = ran */
+} ffmain_job;
+
+static void ffmain_execute(napi_env env, void *data, void *hint) {
+  ffmain_job *j = (ffmain_job *)data;
+
+  (void)env; (void)hint;
+  j->rc = ffmain_run(j->argc, j->argv, j->err, sizeof j->err);
+}
+
+static void ffmain_complete(napi_env env, napi_status status, void *data) {
+  ffmain_job *j = (ffmain_job *)data;
+  int i;
+
+  (void)status;
+  if (j->err[0]) {
+    napi_value msg;
+    napi_create_string_utf8(env, j->err, NAPI_AUTO_LENGTH, &msg);
+    napi_reject_deferred(env, j->deferred, msg);
+  } else {
+    napi_value result;
+    napi_create_int32(env, j->rc, &result);
+    napi_resolve_deferred(env, j->deferred, result);
+  }
+  for (i = 0; i < j->argc; i++)
+    free(j->argv[i]);
+  free(j->argv);
+  napi_delete_async_work(env, j->work);
+  free(j);
+}
+
+static napi_value ffmpegCommand(napi_env env, napi_callback_info info) {
+  napi_value argv_js[1], promise, resource_name;
+  size_t argc_js = 1;
+  napi_valuetype ty;
+  bool is_arr = false;
+  uint32_t n, i;
+  ffmain_job *j;
+
+  if (napi_get_cb_info(env, info, &argc_js, argv_js, NULL, NULL) != napi_ok || argc_js < 1 ||
+      napi_typeof(env, argv_js[0], &ty) != napi_ok || ty != napi_object ||
+      napi_is_array(env, argv_js[0], &is_arr) != napi_ok || !is_arr) {
+    napi_throw_error(env, NULL, "ffmpegCommand(args: string[])");
+    return NULL;
+  }
+  napi_get_array_length(env, argv_js[0], &n);
+  if (n < 2) {
+    napi_throw_error(env, NULL, "ffmpegCommand: need at least [program, one argument]");
+    return NULL;
+  }
+
+  /* Pass one: validate every element before allocating anything, so the throw paths
+   * never have a half-built argv to clean up. */
+  for (i = 0; i < n; i++) {
+    napi_value item;
+    size_t len = 0;
+    napi_get_element(env, argv_js[0], i, &item);
+    if (napi_typeof(env, item, &ty) != napi_ok || ty != napi_string ||
+        napi_get_value_string_utf8(env, item, NULL, 0, &len) != napi_ok || len == 0) {
+      napi_throw_error(env, NULL, "ffmpegCommand: every element must be a non-empty string");
+      return NULL;
+    }
+  }
+
+  j = calloc(1, sizeof *j);
+  if (!j) {
+    napi_throw_error(env, NULL, "out of memory");
+    return NULL;
+  }
+  j->argv = calloc(n, sizeof(char *));
+  if (!j->argv) {
+    free(j);
+    napi_throw_error(env, NULL, "out of memory");
+    return NULL;
+  }
+  j->argc = (int)n;
+  for (i = 0; i < n; i++) {
+    napi_value item;
+    size_t len = 0;
+    napi_get_element(env, argv_js[0], i, &item);
+    napi_get_value_string_utf8(env, item, NULL, 0, &len);
+    j->argv[i] = malloc(len + 1);
+    if (!j->argv[i]) {
+      uint32_t k;
+      for (k = 0; k < i; k++)
+        free(j->argv[k]);
+      free(j->argv);
+      free(j);
+      napi_throw_error(env, NULL, "out of memory");
+      return NULL;
+    }
+    napi_get_value_string_utf8(env, item, j->argv[i], len + 1, &len);
+  }
+
+  napi_create_promise(env, &j->deferred, &promise);
+  napi_create_string_utf8(env, "cyplayer_ffmain", NAPI_AUTO_LENGTH, &resource_name);
+  if (napi_create_async_work(env, NULL, resource_name, ffmain_execute, ffmain_complete,
+                             j, &j->work) != napi_ok) {
+    for (i = 0; i < (uint32_t)j->argc; i++)
+      free(j->argv[i]);
+    free(j->argv);
+    free(j);
+    napi_throw_error(env, NULL, "ffmpegCommand: async work failed");
+    return NULL;
+  }
+  napi_queue_async_work(env, j->work);
+  return promise;
+}
+
 static napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor desc[] = {
     { "avVersion",    NULL, avVersion,    NULL, NULL, NULL, napi_default, NULL },
@@ -844,6 +973,7 @@ static napi_value Init(napi_env env, napi_value exports) {
     { "play",      NULL, napi_play,     NULL, NULL, NULL, napi_default, NULL },
     { "pause",     NULL, napi_pause,    NULL, NULL, NULL, napi_default, NULL },
     { "resume",    NULL, napi_resume,   NULL, NULL, NULL, napi_default, NULL },
+    { "ffmpegCommand", NULL, ffmpegCommand, NULL, NULL, NULL, napi_default, NULL },
   };
   napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
   return exports;

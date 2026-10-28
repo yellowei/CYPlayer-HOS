@@ -5,6 +5,7 @@ import hwDecodeTest from './HwDecode.test';
 import renderProbeTest from './RenderProbe.test';
 import audioSpikeTest from './AudioSpike.test';
 import stateMachineTest from './StateMachine.test';
+import ffmainTest from './FfMain.test';
 import settingsTest from './Settings.test';
 import abilityTest from './Ability.test';
 
@@ -19,9 +20,13 @@ export default function testsuite() {
   hwDecodeTest();
   renderProbeTest();
   audioSpikeTest();
-  // Task 2.7: the state machine owns native alone (single instance until 2.8), so it runs
+  // Task 2.7: the state machine owns native alone (single instance until 4.1), so it runs
   // after the probes and before Settings — Settings is last because it MOVES the global
   // defaults, and a suite that mutates module state gets to be the last one to run.
   stateMachineTest();
+  // Task 2.8 owns native alone too (the command entry is process-wide; the stress test
+  // keeps a live playback across its grabs).  It runs before Settings for the same reason
+  // the state machine does — nothing else may hold native while it walks the lifecycle.
+  ffmainTest();
   settingsTest();
 }
