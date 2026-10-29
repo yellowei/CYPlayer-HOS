@@ -84,6 +84,22 @@ long long audio_buffered_us(struct audio *a);
 void audio_set_volume(struct audio *a, double vol);
 void audio_flush(struct audio *a);
 
+/* Task 3.3's audio-track switch.  The DECODER is the audio thread's tool, so the switch is
+ * REQUESTED and runs on the thread's own wake-up (the flush_req pattern, same ownership rule):
+ * the caller — the PLAYBACK thread, which owns the demuxer and may read the stream's params —
+ * clones `par`, stores the new stream's time_base, sets track_req, signals qcond.  The audio
+ * thread then: drains the queue and resets the ring (the old track's packets and samples are
+ * stale), re-opens its decoder on the clone, rebuilds swr per audio_open's rule when the new
+ * decoder's format no longer matches, re-anchors on the first frame of the new track.
+ *
+ * The renderer's format is FIXED at audio_open (the first track's rate/channels — ohaudio's
+ * ladder cannot re-shape a live renderer), so a switch is only honest between tracks that share
+ * the format; the fixture (golden-audio2.mkv) does exactly that, and says so in its generator.
+ * Best-effort mid-run: a failed re-open keeps the old decoder — a live switch never hard-fails
+ * the session (the state machine's contract). */
+void audio_select_track(struct audio *a, const struct AVCodecParameters *par,
+                        int tb_num, int tb_den);
+
 /* Speed in [0.5, 2.0] — Sonic's speed/pitch pair (speed = tempo, pitch = the compensation
  * multiplier that restores the original pitch: 2x is setSpeed(2)+setPitch(0.5), the README's
  * own pairing).  Re-anchors the clock so the mapping stays honest across the change.

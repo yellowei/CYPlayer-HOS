@@ -747,6 +747,23 @@ static napi_value setVolume(napi_env env, napi_callback_info info) {
   return NULL;
 }
 
+/* Task 3.3's audio-track switch — the data-driven panel's track entries drive this (the host's
+ * callbacks, not panel constants).  Fire-and-forget like the gesture verbs; the thread rules
+ * and the renderer-format constraint are playback.h's / audio.h's. */
+static napi_value selectAudioTrack(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1];
+  int32_t idx;
+
+  napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
+  if (argc < 1 || napi_get_value_int32(env, argv[0], &idx) != napi_ok) {
+    napi_throw_error(env, NULL, "selectAudioTrack(streamIndex: number) - the avformat index of an audio stream");
+    return NULL;
+  }
+  playback_select_audio_track(idx);
+  return NULL;
+}
+
 /* ---- Task 2.7: the event bridge and the lifecycle ---- */
 
 /* D7: native -> ArkTS events ride a threadsafe function (the same shape as the rgb bridge
@@ -1077,6 +1094,7 @@ static napi_value Init(napi_env env, napi_value exports) {
     { "playbackStatus", NULL, playbackStatus, NULL, NULL, NULL, napi_default, NULL },
     { "seekTo",      NULL, seekTo,      NULL, NULL, NULL, napi_default, NULL },
     { "setVolume",   NULL, setVolume,   NULL, NULL, NULL, napi_default, NULL },
+    { "selectAudioTrack", NULL, selectAudioTrack, NULL, NULL, NULL, napi_default, NULL },
     { "setEventCallback", NULL, setEventCallback, NULL, NULL, NULL, napi_default, NULL },
     { "prepare",   NULL, napi_prepare,  NULL, NULL, NULL, napi_default, NULL },
     { "play",      NULL, napi_play,     NULL, NULL, NULL, napi_default, NULL },

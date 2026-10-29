@@ -63,6 +63,8 @@ struct playback {
   volatile long long seek_us;     /* task 3.2: the gesture seek — UI sets, the loop performs
                                      (playback.h); -1 = none pending */
   double volume;                  /* task 3.2 [0,1] — forwarded to the audio path (audio.h) */
+  volatile int track_req;         /* task 3.3: the track switch — JS sets, the loop performs
+                                     (the seek pattern; playback.h states the thread rules) */
 };
 
 static struct playback *g_pb;     /* single instance for 2.4 — see playback.h */
@@ -259,6 +261,22 @@ static void *playback_thread(void *opaque) {
         have_t0 = 0;                        /* pacing re-anchors on the first frame after */
       }
     }
+    if (p->track_req >= 0) {
+      /* Task 3.3's track switch, performed HERE — the demuxer belongs to this thread (the seek
+       * pattern above).  This thread reads the new stream's params, moves the ROUTING (the
+       * push below follows audio_index), and hands the params to audio_select_track, which
+       * runs the decoder half on the audio thread (audio.h). */
+      int idx = p->track_req;
+      p->track_req = -1;
+      if (p->audio && idx >= 0 && (unsigned int)idx < p->src.fmt->nb_streams) {
+        AVStream *st = p->src.fmt->streams[idx];
+        if (st->codecpar->codec_type == AVMEDIA_TYPE_AUDIO) {
+          p->audio_index = idx;
+          OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "track switch: routing -> %{public}d", idx);
+          audio_select_track(p->audio, st->codecpar, st->time_base.num, st->time_base.den);
+        }
+      }
+    }
     ret = av_read_frame(p->src.fmt, pkt);
     if (ret == AVERROR_EOF)
       break;
@@ -326,6 +344,7 @@ int playback_prepare(const char *url, int stream_index, char *err, size_t errlen
   }
   p->seek_us = -1;   /* no seek pending — the loop reads -1 as "none" (playback.h) */
   p->volume = 1.0;   /* full until the gesture layer says otherwise */
+  p->track_req = -1; /* no switch pending — same convention (task 3.3) */
   if (demux_open(url, &p->src, err, errlen) != 0) {
     free(p);
     return -1;
@@ -538,6 +557,17 @@ void playback_set_volume(double vol) {
   p->volume = vol;
   if (p->audio)
     audio_set_volume(p->audio, vol);
+}
+
+void playback_select_audio_track(int stream_index) {
+  struct playback *p = g_pb;
+  if (!p)
+    return;
+  /* The JS thread sets the flag; the playback thread performs it (the demuxer is its own —
+   * the seek pattern, playback.h).  The index is validated in the loop, where nb_streams is
+   * read by the thread that owns the format context. */
+  p->track_req = stream_index;
+  OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "track switch: requested %{public}d", stream_index);
 }
 
 void playback_status(long long *position_us, long long *buffered_us, long long *duration_us) {

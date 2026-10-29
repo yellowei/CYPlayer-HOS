@@ -1,0 +1,158 @@
+/*
+ * Task 3.3's data-driven menu panel — the ui-layer spec's 更多设置面板（数据驱动）requirement.
+ * The split the panel and the gesture layer established: MenuModel is the pure logic (the
+ * spec's scenarios run against it in ohosTest), the @Component below is thin ArkUI over it.
+ *
+ * THE SPEC'S SHAPE, verbatim: the host builds the FIRST-LEVEL menu from an array of
+ * 「标题 + 图标 + 点击动作」 entries; entries can carry SECOND-LEVEL sub-items (with a top
+ * title); the panel supports a BOTTOM SLIDER AREA.  Speed levels and clarity levels are
+ * host-supplied entries, NOT panel constants — the model stores what it is given and the
+ * component renders exactly that (the scenario: two custom entries, one with sub-items →
+ * two first-level items, click enters the second level, actions fire individually).
+ *
+ * The clarity path's extra contract is settings-api's 清晰度选择回调 requirement: the
+ * CURRENT-LEVEL callback (the host answers which index was last selected — the panel marks
+ * that one) and the selection going through the host's callback to the business layer.
+ * 倍速与清晰度切换 SHALL 即时生效 — the action firing IS the immediate effect; the model
+ * fires it synchronously, no queue.  无缝切换（不重置播放位置）is the SWITCH's contract, not
+ * the panel's — the panel reports the choice; the demo wires it to the HLS ladder (the
+ * playlist-built variant list — design line 158: avformat's stream list cannot serve it).
+ *
+ * The slider area is generic on purpose (the spec names no semantics): value + range + an
+ * onChange the host wires; the host decides what it drives.
+ */
+
+export interface MenuSubItem {
+  title: string;
+  icon: string;
+  action: () => void;
+}
+
+export interface MenuEntry {
+  title: string;
+  icon: string;
+  action?: () => void;          /* a leaf entry's click fires this — 即时生效 */
+  subItems?: MenuSubItem[];     /* an entry WITH sub-items is enterable (点击进二级); its own
+                                   * click navigates, it does not fire an action */
+  subTitle?: string;            /* the second level's top title (带顶部标题) */
+}
+
+export interface MenuSlider {
+  min: number;
+  max: number;
+  value: number;
+  onChange: (v: number) => void;   /* fires on change — the host decides what it drives */
+}
+
+export class MenuModel {
+  entries: MenuEntry[] = [];
+  slider: MenuSlider | null = null;
+  openIndex: number = -1;              /* -1 = first level; >= 0 = inside that entry's sub-items */
+  private currentCb: (() => number) | null = null;   /* settings-api: the last-selected index */
+
+  setEntries(entries: MenuEntry[]): void { this.entries = entries; }
+  setSlider(slider: MenuSlider | null): void { this.slider = slider; }
+  setCurrentCallback(cb: (() => number) | null): void { this.currentCb = cb; }
+
+  /* The host's answer, for the component's check mark.  -1 = the host says nothing is current. */
+  currentLevel(): number { return this.currentCb ? this.currentCb() : -1; }
+
+  /* A first-level click: enter if it has sub-items, fire if it is a leaf (the spec's
+   * 点击进二级 / 动作各自触发 split). */
+  click(index: number): string {
+    const e = this.entries[index];
+    if (!e)
+      return '';
+    if (e.subItems && e.subItems.length > 0) {
+      this.openIndex = index;
+      return 'entered';
+    }
+    if (e.action) {
+      e.action();
+      return 'fired';
+    }
+    return '';
+  }
+
+  clickSub(index: number, subIndex: number): void {
+    const e = this.entries[index];
+    const s = e && e.subItems ? e.subItems[subIndex] : null;
+    if (s && s.action)
+      s.action();
+  }
+
+  back(): void { this.openIndex = -1; }
+
+  slide(v: number): void {
+    if (this.slider && this.slider.onChange) {
+      this.slider.value = v;
+      this.slider.onChange(v);
+    }
+  }
+}
+
+/* The wiring.  First level: one row per entry (icon + title, the check mark on the index the
+ * host's current-level callback names).  Second level: the entry's subTitle on top, then its
+ * sub-items.  Bottom: the slider area when the host supplied one.  Everything renders what the
+ * model holds — no built-in speed/clarity constants anywhere (the spec's point). */
+@Component
+export struct MenuPanel {
+  model: MenuModel = new MenuModel();
+  @State openIndex: number = -1;
+  @State current: number = -1;
+  @State sliderValue: number = 0;
+  visible: boolean = false;
+
+  aboutToAppear() {
+    this.openIndex = this.model.openIndex;
+    this.current = this.model.currentLevel();
+    if (this.model.slider)
+      this.sliderValue = this.model.slider.value;
+  }
+
+  build() {
+    Column() {
+      if (this.openIndex < 0) {
+        ForEach(this.model.entries, (e: MenuEntry, i: number) => {
+          Row() {
+            Text(e.icon).fontSize(16).margin({ right: 8 })
+            Text(e.title).fontSize(15).layoutWeight(1)
+            if (this.current === i)
+              Text('✓').fontSize(15)
+          }
+          .width('100%').padding(12)
+          .onClick(() => {
+            this.model.click(i);
+            this.openIndex = this.model.openIndex;
+            this.current = this.model.currentLevel();
+          })
+        }, (e: MenuEntry, i: number) => 'e' + i)
+      } else {
+        /* The second level — the top title the spec's 带顶部标题 asks for. */
+        Text(this.model.entries[this.openIndex].subTitle ?? this.model.entries[this.openIndex].title)
+          .fontSize(13).fontColor('#888888').padding(12)
+        ForEach(this.model.entries[this.openIndex].subItems ?? [], (s: MenuSubItem, i: number) => {
+          Row() {
+            Text(s.icon).fontSize(16).margin({ right: 8 })
+            Text(s.title).fontSize(15).layoutWeight(1)
+          }
+          .width('100%').padding(12)
+          .onClick(() => { this.model.clickSub(this.openIndex, i); this.current = this.model.currentLevel(); })
+        }, (s: MenuSubItem, i: number) => 's' + i)
+        Text('‹ 返回').fontSize(14).padding(12).onClick(() => {
+          this.model.back();
+          this.openIndex = this.model.openIndex;
+        })
+      }
+
+      if (this.model.slider) {
+        Slider({ value: this.sliderValue, min: this.model.slider.min, max: this.model.slider.max })
+          .width('100%')
+          .onChange((v: number) => { this.sliderValue = v; this.model.slide(v); })
+      }
+    }
+    .width('100%')
+    .backgroundColor('#CC000000')
+    .visibility(this.visible ? Visibility.Visible : Visibility.None)
+  }
+}

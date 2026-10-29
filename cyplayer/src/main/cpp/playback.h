@@ -94,6 +94,14 @@ void playback_status(long long *position_us, long long *buffered_us, long long *
 void playback_seek(long long target_us);
 void playback_set_volume(double vol);
 
+/* Task 3.3's audio-track switch.  The JS thread only sets the request (the demuxer belongs to
+ * the playback thread — the seek pattern); the loop-top block reads the new stream's params,
+ * moves the routing, and hands the params to audio_select_track, which runs the decoder half
+ * on the audio thread (audio.h states the thread rules and the renderer-format constraint).
+ * The ArkTS verb is selectAudioTrack; the data-driven panel's track entries drive it — the
+ * host's callbacks, not panel constants (the spec's point). */
+void playback_select_audio_track(int stream_index);
+
 /* Stop, join, tear the pipeline down.  Idempotent when nothing is running. */
 void playback_stop(void);
 

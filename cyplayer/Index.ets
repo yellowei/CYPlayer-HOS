@@ -247,6 +247,11 @@ export function setVolume(vol: number): void {
   native.setVolume(vol);
 }
 
+/* Mirrors the .d.ts — see the note at the top of the file.  Task 3.3's track switch. */
+export function selectAudioTrack(streamIndex: number): void {
+  native.selectAudioTrack(streamIndex);
+}
+
 /* Task 2.8: the ffmpeg command-line entry (D7).  Thin pass-through like the rest of this
  * file — args is the full argv including the program name, and the Promise resolves with
  * the CLI's exit code.  The queueing and the internal lock are the native side's (see the
@@ -292,3 +297,7 @@ export type { ControlPanelCallbacks } from './src/main/ets/ControlPanel';
  * re-exported on the same rule as the two blocks above. */
 export { GestureModel, GestureLayer } from './src/main/ets/GestureLayer';
 export type { GestureVerbs, GestureGate } from './src/main/ets/GestureLayer';
+
+/* Task 3.3's data-driven menu panel (ui-layer 更多设置面板) — same split, same rule. */
+export { MenuModel, MenuPanel } from './src/main/ets/MenuPanel';
+export type { MenuEntry, MenuSubItem, MenuSlider } from './src/main/ets/MenuPanel';

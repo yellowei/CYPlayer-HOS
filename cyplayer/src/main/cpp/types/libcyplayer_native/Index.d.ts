@@ -234,6 +234,12 @@ export function seekTo(targetUs: number): void;
 
 export function setVolume(vol: number): void;   /* [0, 1] */
 
+/* Task 3.3's audio-track switch — the avformat index of an audio stream in the CURRENT
+ * container.  Fire-and-forget; the thread rules and the renderer-format constraint (tracks
+ * must share the first track's rate/channels) are playback.h's / audio.h's.  The data-driven
+ * panel's track entries drive this — the host's callbacks, not panel constants. */
+export function selectAudioTrack(streamIndex: number): void;
+
 /* Task 2.7: the lifecycle split — prepare opens (nothing flows), play starts the flow,
  * pause/resume freeze and unfreeze, stop tears down (the instance is ready to prepare
  * anew).  prepare/play THROW with the reason — the ArkTS state machine catches and takes

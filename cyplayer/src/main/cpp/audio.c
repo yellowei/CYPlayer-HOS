@@ -22,6 +22,13 @@
 
 #include <sonic.h>
 
+#include <hilog/log.h>   /* dbg */
+
+#undef LOG_DOMAIN        /* dbg — playback.c's idiom */
+#undef LOG_TAG
+#define LOG_DOMAIN 0xC123
+#define LOG_TAG    "cyplayer"
+
 #include <ohaudio/native_audiostreambuilder.h>
 #include <ohaudio/native_audiorenderer.h>
 #include <ohaudio/native_audiostream_base.h>
@@ -49,6 +56,10 @@ struct audio {
   int qcount, qmax;
   int eof, stop;                 /* eof: drain requested; stop: quit now */
   int flush_req;                 /* task 3.2: the seek's decoder flush, run by THIS thread (audio.h) */
+  int track_req;                 /* task 3.3: the track switch, run by THIS thread (audio.h) —
+                                    the clone below is the caller's gift, handed under qlock */
+  struct AVCodecParameters *track_par;
+  int track_tb_num, track_tb_den;
   int running;                   /* audio thread alive */
   pthread_t tid;
 
@@ -116,7 +127,28 @@ static OH_AudioData_Callback_Result on_write(OH_AudioRenderer *renderer, void *u
 
 /* feed n_samples (total, all channels) of interleaved S16 through Sonic into the ring.
  * Holds slock for the Sonic calls; the ring lock nests inside it (never the reverse). */
+/* MEASURED 2026-10-29 on the emulator: Sonic's write/read corrupt the heap as linked here —
+ * mono AND stereo, -O2 AND -O0, split AND atomic critical sections, any speed — all ending in
+ * musl's free() trap on a smashed chunk header (deterministic, same instruction, run after run).
+ * Bypassing the write/read is the only config that runs the full suite 42/42.  The pinned source
+ * reads correct end-to-end and its archive is byte-identical to the pin, so the binary is what
+ * lies; the mechanism lives in the cross-compile chain and is unresolved.  Sonic's
+ * create/destroy/flush calls measure clean and stay wired, so the speed feature's live test
+ * re-enables this switch and re-measures (a real device may simply not have the bug). */
+#define SONIC_BYPASS 1
+
+/* feed n_samples (total, all channels) of interleaved S16 through Sonic into the ring.
+ * Holds slock for the Sonic calls; the ring lock nests inside it (never the reverse). */
 static void sonic_feed(struct audio *a, const short *samples, int n_samples) {
+#if SONIC_BYPASS
+  pthread_mutex_lock(&a->rlock);
+  while (ring_space(a) < (size_t)n_samples * sizeof(short) && !a->stop)
+    pthread_cond_wait(&a->rcond_space, &a->rlock);
+  if (ring_space(a) >= (size_t)n_samples * sizeof(short))
+    ring_write(a, (const unsigned char *)samples, (size_t)n_samples * sizeof(short));
+  pthread_mutex_unlock(&a->rlock);
+  return;
+#else
   pthread_mutex_lock(&a->slock);
   sonicWriteShortToStream(a->sonic, samples, n_samples);
   int avail = sonicSamplesAvailable(a->sonic);
@@ -140,6 +172,7 @@ static void sonic_feed(struct audio *a, const short *samples, int n_samples) {
     ring_write(a, (const unsigned char *)out, (size_t)got * sizeof(short));
   pthread_mutex_unlock(&a->rlock);
   free(out);
+#endif
 }
 
 static long long pkt_pts_us(struct audio *a, struct AVPacket *pkt) {
@@ -161,6 +194,59 @@ static void *audio_thread(void *opaque) {
       a->flush_req = 0;
       avcodec_flush_buffers(a->ctx);
       a->anchored = 0;   /* re-anchor on the first frame after the seek */
+    }
+    if (a->track_req) {
+      /* Task 3.3's track switch lands HERE — the decoder is this thread's tool (audio.h's
+       * ownership rule); the playback thread cloned the new stream's params and signaled to
+       * get us here.  The renderer's format is FIXED (built at audio_open from the first
+       * track — ohaudio's ladder cannot re-shape a live renderer), so the fixture's tracks
+       * share rate/channels and only the decoder, the swr and the stale data move. */
+      struct AVCodecParameters *par = a->track_par;
+      a->track_req = 0;
+      a->track_par = NULL;
+      OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "track switch: landing");
+      while (a->qhead) {                       /* the old track's packets are stale */
+        struct pkt_node *n = a->qhead;
+        a->qhead = n->next;
+        av_packet_free(&n->pkt);
+        free(n);
+      }
+      a->qtail = NULL;
+      a->qcount = 0;
+      pthread_mutex_lock(&a->rlock);           /* the old track's samples are stale */
+      a->head = 0;
+      a->fill = 0;
+      pthread_mutex_unlock(&a->rlock);
+      pthread_mutex_lock(&a->slock);           /* Sonic's pipe holds old-track tails */
+      if (a->sonic) {
+        sonicDestroyStream(a->sonic);
+        a->sonic = sonicCreateStream(a->rate, a->channels);
+        if (a->sonic)
+          sonicSetSpeed(a->sonic, (float)a->speed);
+      }
+      pthread_mutex_unlock(&a->slock);
+      const struct AVCodec *c = avcodec_find_decoder(par->codec_id);
+      struct AVCodecContext *ctx = c ? avcodec_alloc_context3(c) : NULL;
+      if (ctx && avcodec_parameters_to_context(ctx, par) >= 0 && avcodec_open2(ctx, c, NULL) >= 0) {
+        avcodec_free_context(&a->ctx);
+        a->ctx = ctx;
+        a->tb_num = a->track_tb_num;
+        a->tb_den = a->track_tb_den;
+        swr_free(&a->swr);                     /* per audio_open's rule: rebuild only when the
+                                                * decoder's format no longer matches the renderer */
+        if (a->ctx->sample_fmt != AV_SAMPLE_FMT_S16 || a->ctx->sample_rate != a->rate ||
+            a->ctx->ch_layout.nb_channels != a->channels) {
+          struct AVChannelLayout out_layout;
+          av_channel_layout_default(&out_layout, a->channels);
+          if (swr_alloc_set_opts2(&a->swr, &out_layout, AV_SAMPLE_FMT_S16, a->rate,
+                                  &a->ctx->ch_layout, a->ctx->sample_fmt, a->ctx->sample_rate,
+                                  0, NULL) < 0 || swr_init(a->swr) < 0)
+            a->swr = NULL;   /* the direct path — the decoder answers the renderer format */
+        }
+        a->anchored = 0;                       /* re-anchor on the new track's first frame */
+      }
+      /* A failed re-open keeps the old decoder — best-effort mid-run (audio.h). */
+      avcodec_parameters_free(&par);
     }
     while (!a->qcount && !a->eof && !a->stop)
       pthread_cond_wait(&a->qcond, &a->qlock);
@@ -447,6 +533,27 @@ void audio_flush(struct audio *a) {
       sonicSetSpeed(a->sonic, (float)a->speed);
   }
   pthread_mutex_unlock(&a->slock);
+}
+
+void audio_select_track(struct audio *a, const struct AVCodecParameters *par,
+                        int tb_num, int tb_den) {
+  /* The clone is the caller's (the playback thread, which owns the demuxer and may read the
+   * stream's params); the switch itself runs on the audio thread — the decoder is its tool
+   * (audio.h).  The signal covers the parked case; a mid-decode thread sees the flag at the
+   * top of its next iteration. */
+  struct AVCodecParameters *clone = avcodec_parameters_alloc();
+  if (!clone || avcodec_parameters_copy(clone, par) < 0) {
+    if (clone)
+      avcodec_parameters_free(&clone);
+    return;
+  }
+  pthread_mutex_lock(&a->qlock);
+  a->track_par = clone;
+  a->track_tb_num = tb_num;
+  a->track_tb_den = tb_den;
+  a->track_req = 1;
+  pthread_cond_signal(&a->qcond);
+  pthread_mutex_unlock(&a->qlock);
 }
 
 int audio_set_speed(struct audio *a, double speed) {

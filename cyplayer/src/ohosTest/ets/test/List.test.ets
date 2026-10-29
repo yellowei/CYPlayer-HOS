@@ -7,9 +7,12 @@ import audioSpikeTest from './AudioSpike.test';
 import stateMachineTest from './StateMachine.test';
 import ffmainTest from './FfMain.test';
 import subtitleGoldenTest from './SubtitleGolden.test';
+import audioTrackTest from './AudioTrack.test';
+import claritySwitchTest from './ClaritySwitch.test';
 import controlPanelTest from './ControlPanel.test';
 import gestureLayerTest from './GestureLayer.test';
 import gestureInjectionTest from './GestureInjection.test';
+import menuPanelTest from './MenuPanel.test';
 import settingsTest from './Settings.test';
 import abilityTest from './Ability.test';
 
@@ -35,6 +38,11 @@ export default function testsuite() {
   // Task 2.9's parse is a stateless open/decode/close — it owns no player instance and holds
   // no global state, so it only needs to be before Settings like everything else is.
   subtitleGoldenTest();
+  // Task 3.3's two native-owning tests: the track switch (the audio thread re-opens its decoder
+  // — the fixture's two tracks share the format so the renderer holds) and the clarity switch
+  // (the ArkTS orchestration over the existing verbs — the position is the thing that survives).
+  audioTrackTest();
+  claritySwitchTest();
   // Task 3.1's panel logic is pure ArkTS (ControlPanel.ets's split) — no native, no rendering.
   controlPanelTest();
   // Task 3.2's gesture logic is pure ArkTS too (GestureLayer.ets's split) — same placement
@@ -43,5 +51,8 @@ export default function testsuite() {
   // The injection test drives the test module's own page (the stage the GestureLayer hosts) —
   // it needs the UI up, so it runs with the other UI tests, before Settings gets to be last.
   gestureInjectionTest();
+  // Task 3.3's menu model is pure too (MenuPanel.ets's split) — the spec's data-driven
+  // scenarios run against it; the component is thin rendering over the same model.
+  menuPanelTest();
   settingsTest();
 }
