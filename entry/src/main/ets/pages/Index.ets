@@ -13,7 +13,8 @@ import { CYPLAYER_SCAFFOLD, avVersion, depsReport, smbProbe, DepsReport, SmbProb
   registerXComponent, playVideo, setMode, stopVideo, setRgbFallbackCallback,
   audioSpike, AudioSpikeResult, setSpeed, clocks, ClocksResult,
   RENDER_MODE_LETTERBOX, RENDER_MODE_CROPFILL, RENDER_MODE_STRETCH,
-  PlayerCore, PlayerState, PanelModel, ControlPanel, ControlPanelCallbacks } from 'cyplayer';
+  PlayerCore, PlayerState, PanelModel, ControlPanel, ControlPanelCallbacks,
+  BreakpointTracker, BreakpointTier, LayoutPanel, layoutFor, attachBreakpoint } from 'cyplayer';
 
 const DOMAIN = 0xC123;
 const TAG = 'cyplayer-demo';
@@ -76,6 +77,11 @@ struct Index {
   private panelModel: PanelModel = new PanelModel();
   private panelCallbacks: ControlPanelCallbacks | null = null;
   @State panelState: number = PlayerState.Idle as number;
+  /* Task 3.4's live breakpoint readout — the four form factors the spec's 响应式布局 bar names
+   * cannot all be this emulator (it is a phone, so it shows sm), but on a fold-open, a tablet
+   * or a 2in1 this line moves the moment the window does, and the panels reflow with it. */
+  private bpTracker: BreakpointTracker = new BreakpointTracker();
+  @State bpLine: string = 'bp: (not attached)';
 
   private panelPlayPause(): void {
     const s = this.core.getState();
@@ -118,6 +124,17 @@ struct Index {
 
   aboutToAppear() {
     this.core.onStateChange((s: PlayerState) => { this.panelState = s as number; });
+    this.bpLine = 'bp: ' + this.bpTracker.tier + ' menu:' +
+      (this.bpTracker.layout.menuSidePanel ? 'side' : 'sheet') + ' btn:' +
+      this.bpTracker.layout.buttonSizeVp + ' pad:' + this.bpTracker.layout.hPaddingVp;
+    this.bpTracker.onTierChange = (t: BreakpointTier, l: LayoutPanel) => {
+      this.bpLine = 'bp: ' + t + ' menu:' + (l.menuSidePanel ? 'side' : 'sheet') + ' btn:' +
+        l.buttonSizeVp + ' pad:' + l.hPaddingVp;
+      hilog.info(DOMAIN, TAG, 'reflow: %{public}s', this.bpLine);
+    };
+    const bpCtx = this.getUIContext().getHostContext();
+    if (bpCtx)
+      attachBreakpoint(bpCtx, this.bpTracker);
     this.panelCallbacks = {
       onPlayPause: () => { this.panelPlayPause(); },
       /* Back / more / screenshot: the spec's panel entries exist NOW (控制面板 requirement);
@@ -190,6 +207,8 @@ struct Index {
         .fontSize(24)
         .fontWeight(FontWeight.Bold)
       Text('HAR import OK: ' + this.scaffold)
+        .fontSize(14)
+      Text(this.bpLine)
         .fontSize(14)
 
       Divider().margin({ top: 8, bottom: 8 })

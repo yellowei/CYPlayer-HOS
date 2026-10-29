@@ -15,9 +15,19 @@ export interface Injected {
   brightness: number[];
   taps: number;
   doubleTaps: number;
+  bpTiers: string[];       /* task 3.4: the tier names the page's observer pushed, in order */
+  bpMarker: MarkerPos;     /* task 3.4: the marker's PHYSICAL center in px — it moves with the
+                            * window (rotation swaps the display, resize shrinks it), so the test
+                            * reads it fresh before every injection instead of computing it */
 }
 
-export const recorder: Injected = { seek: [], volume: [], brightness: [], taps: 0, doubleTaps: 0 };
+export interface MarkerPos {
+  x: number;
+  y: number;
+}
+
+export const recorder: Injected = { seek: [], volume: [], brightness: [], taps: 0, doubleTaps: 0,
+  bpTiers: [], bpMarker: { x: 0, y: 0 } };
 
 export function resetRecorder(): void {
   recorder.seek = [];
@@ -25,4 +35,6 @@ export function resetRecorder(): void {
   recorder.brightness = [];
   recorder.taps = 0;
   recorder.doubleTaps = 0;
+  recorder.bpTiers = [];
+  /* bpMarker is NOT reset — the page owns it and it is the window's truth, not test state. */
 }

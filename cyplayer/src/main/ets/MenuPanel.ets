@@ -22,6 +22,9 @@
  * onChange the host wires; the host decides what it drives.
  */
 
+import { BreakpointTracker, BreakpointTier, LayoutPanel, layoutFor } from './Breakpoint';
+import { attachBreakpoint } from './BreakpointObserver';
+
 export interface MenuSubItem {
   title: string;
   icon: string;
@@ -102,12 +105,33 @@ export struct MenuPanel {
   @State current: number = -1;
   @State sliderValue: number = 0;
   visible: boolean = false;
+  /* Task 3.4 (D11): the same split as the control panel — the tracker is the model's, @State
+   * mirrors it, the pixels read the layout.  The panel's half of the reflow is its SHAPE: the
+   * bottom sheet it has always been on xs/sm, a fixed-width right-side panel from md up (the
+   * container positions it — ArkUI parents align children; the panel reports its shape). */
+  tracker: BreakpointTracker = new BreakpointTracker();
+  private detach: (() => void) | null = null;
+  @State layout: LayoutPanel = layoutFor('sm');
 
   aboutToAppear() {
     this.openIndex = this.model.openIndex;
     this.current = this.model.currentLevel();
     if (this.model.slider)
       this.sliderValue = this.model.slider.value;
+    this.layout = this.tracker.layout;
+    this.tracker.onTierChange = (t: BreakpointTier, l: LayoutPanel) => { this.layout = l; };
+    const ctx = this.getUIContext().getHostContext();
+    if (ctx) {
+      attachBreakpoint(ctx, this.tracker).then((d: () => void) => { this.detach = d; });
+    }
+  }
+
+  aboutToDisappear(): void {
+    this.tracker.onTierChange = null;
+    if (this.detach) {
+      this.detach();
+      this.detach = null;
+    }
   }
 
   build() {
@@ -151,7 +175,8 @@ export struct MenuPanel {
           .onChange((v: number) => { this.sliderValue = v; this.model.slide(v); })
       }
     }
-    .width('100%')
+    .width(this.layout.menuSidePanel ? this.layout.menuWidthVp : '100%')
+    .padding({ left: this.layout.hPaddingVp, right: this.layout.hPaddingVp })
     .backgroundColor('#CC000000')
     .visibility(this.visible ? Visibility.Visible : Visibility.None)
   }

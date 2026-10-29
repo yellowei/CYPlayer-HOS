@@ -13,6 +13,7 @@ import controlPanelTest from './ControlPanel.test';
 import gestureLayerTest from './GestureLayer.test';
 import gestureInjectionTest from './GestureInjection.test';
 import menuPanelTest from './MenuPanel.test';
+import breakpointTest from './Breakpoint.test';
 import settingsTest from './Settings.test';
 import abilityTest from './Ability.test';
 
@@ -54,5 +55,10 @@ export default function testsuite() {
   // Task 3.3's menu model is pure too (MenuPanel.ets's split) — the spec's data-driven
   // scenarios run against it; the component is thin rendering over the same model.
   menuPanelTest();
+  // Task 3.4's breakpoint model is pure (Breakpoint.ets imports nothing) — the four form factors
+  // and the overflow contract run there; the last two tests drive the REAL window (resize and
+  // the orientation API) and restore it, so they run last-but-one, before Settings gets to be
+  // last.
+  breakpointTest();
   settingsTest();
 }

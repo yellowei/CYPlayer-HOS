@@ -25,6 +25,8 @@
  */
 import native from 'libcyplayer_native.so';
 import { window } from '@kit.ArkUI';          /* the window API lives in the ArkUI kit here */
+import { BreakpointTracker, BreakpointTier, LayoutPanel, layoutFor } from './Breakpoint';
+import { attachBreakpoint } from './BreakpointObserver';
 
 /* The .d.ts's PlaybackStatus, mirrored by hand — PlayerCore.ets's convention for crossing the
  * bridge from inside the HAR (importing the HAR's own Index would cycle: Index re-exports this
@@ -131,10 +133,22 @@ export struct ControlPanel {
   @State visible: boolean = false;
   @State status: PanelStatus = { position_us: -1, buffered_us: -1, duration_us: -1 };
   private poll: number = -1;
+  /* Task 3.4's breakpoint state (D11): the tracker is the model's (Breakpoint.ets — pure), this
+   * is the mirror the pixels read.  A host that wants one listener for the whole player passes
+   * the same tracker to every panel; the default is this panel's own. */
+  tracker: BreakpointTracker = new BreakpointTracker();
+  private detach: (() => void) | null = null;
+  @State layout: LayoutPanel = layoutFor('sm');
 
   aboutToAppear(): void {
     this.visible = this.model.visible;
     this.model.onVisibleChange = (v: boolean) => { this.visible = v; };
+    this.layout = this.tracker.layout;
+    this.tracker.onTierChange = (t: BreakpointTier, l: LayoutPanel) => { this.layout = l; };
+    const ctx = this.getUIContext().getHostContext();
+    if (ctx) {
+      attachBreakpoint(ctx, this.tracker).then((d: () => void) => { this.detach = d; });
+    }
     this.poll = setInterval(() => {
       if (this.visible) {
         /* Field-for-field, not an assignment: ArkTS bans structural typing
@@ -151,6 +165,11 @@ export struct ControlPanel {
     if (this.poll >= 0)
       clearInterval(this.poll);
     this.model.onVisibleChange = null;
+    this.tracker.onTierChange = null;
+    if (this.detach) {
+      this.detach();
+      this.detach = null;
+    }
   }
 
   private frac(v: number): string {
@@ -195,25 +214,35 @@ export struct ControlPanel {
           Row() {
             Button({ type: ButtonType.Circle }) { Text('‹').fontSize(22) }
               .onClick(() => { this.model.activity(); if (this.callbacks) this.callbacks.onBack(); })
+              .size({ width: this.layout.buttonSizeVp, height: this.layout.buttonSizeVp })
+              .margin({ right: this.layout.gapVp })
             Text(this.title).fontSize(16).fontColor(Color.White).layoutWeight(1)
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              .margin({ right: this.layout.gapVp })
             Button({ type: ButtonType.Circle }) { Text('⋯').fontSize(18) }
               .onClick(() => { this.model.activity(); if (this.callbacks) this.callbacks.onMore(); })
+              .size({ width: this.layout.buttonSizeVp, height: this.layout.buttonSizeVp })
+              .margin({ right: this.layout.gapVp })
             Button({ type: ButtonType.Circle }) { Text('◉').fontSize(16) }
               .onClick(() => { this.model.activity(); if (this.callbacks) this.callbacks.onScreenshot(); })
+              .size({ width: this.layout.buttonSizeVp, height: this.layout.buttonSizeVp })
           }
-          .width('100%').padding(8)
+          .width('100%').padding({ left: this.layout.hPaddingVp, right: this.layout.hPaddingVp,
+            top: 8, bottom: 8 })
 
           Blank()
 
           if (this.state === 4) {   /* Completed — the spec's replay entry */
             Button({ type: ButtonType.Circle }) { Text('↻').fontSize(28) }
               .onClick(() => { this.model.activity(); if (this.callbacks) this.callbacks.onReplay(); })
+              .size({ width: this.layout.buttonSizeVp, height: this.layout.buttonSizeVp })
           }
 
           Row() {
             Button({ type: ButtonType.Circle }) { Text(this.state === 2 ? '⏸' : '▶').fontSize(18) }
               .onClick(() => { this.model.activity(); if (this.callbacks) this.callbacks.onPlayPause(); })
+              .size({ width: this.layout.buttonSizeVp, height: this.layout.buttonSizeVp })
+              .margin({ right: this.layout.gapVp })
             /* The progress bar WITH the buffered segment — track, buffered, progress, in
              * order; the numbers are the bridge's (playbackStatus), polled while visible. */
             Stack({ alignContent: Alignment.TopStart }) {
@@ -224,12 +253,17 @@ export struct ControlPanel {
                 .backgroundColor(Color.White).borderRadius(2)
             }
             .layoutWeight(1).height(20)
+            .margin({ right: this.layout.gapVp })
             Button({ type: ButtonType.Circle }) { Text('⛶').fontSize(16) }
               .onClick(() => { this.model.activity(); this.fullscreen(); })
+              .size({ width: this.layout.buttonSizeVp, height: this.layout.buttonSizeVp })
           }
-          .width('100%').padding(8)
+          .width('100%').padding({ left: this.layout.hPaddingVp, right: this.layout.hPaddingVp,
+            top: 8, bottom: 8 })
         }
         .width('100%').height('100%')
+        .constraintSize({ maxWidth: this.layout.maxContentWidthVp > 0
+          ? this.layout.maxContentWidthVp : '100%' })
         .backgroundColor('#99000000')   /* the scrim — solid on purpose: ArkTS tuple literals
                                          * inside linearGradient's colors array are a typing
                                          * argument this file does not need to have */

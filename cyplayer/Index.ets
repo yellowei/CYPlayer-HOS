@@ -301,3 +301,10 @@ export type { GestureVerbs, GestureGate } from './src/main/ets/GestureLayer';
 /* Task 3.3's data-driven menu panel (ui-layer 更多设置面板) — same split, same rule. */
 export { MenuModel, MenuPanel } from './src/main/ets/MenuPanel';
 export type { MenuEntry, MenuSubItem, MenuSlider } from './src/main/ets/MenuPanel';
+
+/* Task 3.4's breakpoint system (ui-layer 响应式布局, D11) — the pure model and the window
+ * wiring, re-exported on the same rule as the blocks above. */
+export { BreakpointTracker, breakpointForWidth, layoutFor, controlRowMinWidthVp,
+  BP_BOUNDARIES, BP_TIER_MIN } from './src/main/ets/Breakpoint';
+export type { BreakpointTier, LayoutPanel } from './src/main/ets/Breakpoint';
+export { attachBreakpoint } from './src/main/ets/BreakpointObserver';
