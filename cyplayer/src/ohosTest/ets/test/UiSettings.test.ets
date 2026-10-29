@@ -1,0 +1,127 @@
+/*
+ * Task 3.5's test — the settings-api spec's 可定制项 list and the ui-layer's 加载与提示
+ * requirement, driven on the pure layer (UiSettings.ets imports nothing; the components are
+ * thin over it, and the rendering half is the demo's by-hand surface, as the UI layer's tests
+ * have always split it).
+ *
+ * The task line's verification is 设置自定义图标/颜色后 UI 呈现一致 — which for this split
+ * means: (1) set nothing, the resolve answers the shipped look (the defaults ARE the committed
+ * components' values, restated below so a drift is a test failure, not a visual diff); (2) set
+ * a custom icon/color/font, the resolve answers it; (3) D8's mechanism carries the new string
+ * values — per-instance, one-way propagation, no write-back (the Settings test's shape, now
+ * for the UI keys).
+ *
+ * The global-default test RESTORES the default it moves (iconPlay back to '▶') — UiSettings
+ * runs before Settings, and Settings gets to be last because it moves globals; this test moves
+ * one and puts it back.
+ */
+import { describe, it, expect } from '@ohos/hypium';
+import { resolveUi, uiDefault, isUiKey, UI_KEYS, UiStyle, LoadingModel,
+  PlayerCore, setGlobalDefault, GestureModel } from '../../../../Index';
+
+/* The read function the resolve layer takes is the instance's own setting() — the D8 mechanism
+ * already answers override-or-global, so the test wires exactly what the host wires. */
+function readFrom(core: PlayerCore): (key: string) => number | boolean | string {
+  return (key: string) => core.setting(key);
+}
+
+export default function uiSettingsTest() {
+  describe('UiSettings', () => {
+    /* (1) The contract that the shipped look is the DEFAULT look — every value here is what
+     * the committed components drew before 3.5 existed. */
+    it('the_defaults_are_the_shipped_look', 0, () => {
+      const s = resolveUi(uiDefault);
+      expect(s.iconBack).assertEqual('‹');
+      expect(s.iconPlay).assertEqual('▶');
+      expect(s.iconPause).assertEqual('⏸');
+      expect(s.iconReplay).assertEqual('↻');
+      expect(s.iconFullscreen).assertEqual('⛶');
+      expect(s.iconMore).assertEqual('⋯');
+      expect(s.replayText).assertEqual('');           /* glyph only until a host names text */
+      expect(s.replayFontSize).assertEqual(28);
+      expect(s.progressTrackColor).assertEqual('#40FFFFFF');
+      expect(s.progressPlayedColor).assertEqual('#FFFFFF');
+      expect(s.progressBufferedColor).assertEqual('#80FFFFFF');
+      expect(s.progressThickness).assertEqual(4);
+      expect(s.sliderIcon).assertEqual('');           /* the platform thumb */
+      expect(s.loadingColor).assertEqual('#FFFFFF');
+      expect(s.feedbackFontSize).assertEqual(14);
+      expect(s.feedbackColor).assertEqual('#FFFFFF');
+      expect(s.progressGesture).assertTrue();
+      expect(isUiKey('iconPlay')).assertTrue();
+      expect(isUiKey('speed')).assertFalse();         /* the native keys stay PlayerCore's */
+      expect(UI_KEYS.length).assertEqual(20);
+    })
+
+    /* (2) Custom values resolve; untouched keys keep the shipped look. */
+    it('custom_icon_color_font_resolve', 0, () => {
+      const core = new PlayerCore();
+      core.setSetting('iconPlay', '🎬');
+      core.setSetting('progressPlayedColor', '#FF0000');
+      core.setSetting('replayFontSize', 40);
+      const s = resolveUi(readFrom(core));
+      expect(s.iconPlay).assertEqual('🎬');
+      expect(s.progressPlayedColor).assertEqual('#FF0000');
+      expect(s.replayFontSize).assertEqual(40);
+      expect(s.iconPause).assertEqual('⏸');           /* the untouched neighbours */
+      expect(s.progressThickness).assertEqual(4);
+    })
+
+    /* (3) D8's mechanism, now carrying strings: the spec's two scenarios (覆盖仅作用于单实例 /
+     * 全局默认变更即时生效且不回写) on the UI keys. */
+    it('the_mechanism_carries_strings', 0, () => {
+      const a = new PlayerCore();
+      const b = new PlayerCore();
+      const bCb: string[] = [];
+      b.onSettingsChange((k: string, v: number | boolean | string) => { bCb.push(k + '=' + String(v)); });
+      a.setSetting('iconPlay', 'A-icon');
+      expect(a.setting('iconPlay')).assertEqual('A-icon');
+      expect(b.setting('iconPlay')).assertEqual('▶');   /* A's override does not leak */
+      setGlobalDefault('iconPlay', '🎬');               /* the global moves */
+      expect(b.setting('iconPlay')).assertEqual('🎬');  /* propagates to the non-overridden */
+      expect(bCb.join(',')).assertEqual('iconPlay=🎬');
+      expect(a.setting('iconPlay')).assertEqual('A-icon');  /* the override stands */
+      setGlobalDefault('iconPlay', '▶');                /* restore for the suites after */
+    })
+
+    /* The 进度手势开关 is the settings' own veto on the seek gesture — the gate stays the
+     * host's separate knob (GestureLayer.test owns that scenario). */
+    it('the_progress_gesture_switch_vetoes_seek_alone', 0, () => {
+      const fired: string[] = [];
+      const m = new GestureModel({
+        seekTo: (t: number) => { fired.push('seek:' + t); },
+        setVolume: (v: number) => { fired.push('vol:' + v); },
+        setBrightness: (l: number) => { fired.push('bri:' + l); },
+        panelTap: () => { fired.push('tap'); },
+        doubleTap: () => { fired.push('double'); },
+      });
+      m.setStatus(0, 10000000);
+      m.progressGesture = false;
+      expect(m.swipeHorizontal(100, 1000)).assertEqual('');   /* vetoed: no feedback, no verb */
+      /* Down-drag from the model's 1.0 start: 1.0 - 100/500 = 0.8 (up would clamp at 1.0). */
+      expect(m.dragVertical(100, 500, 'right')).assertEqual('volume 80%');   /* the rest live */
+      m.release();                       /* 松手即生效 — the volume verb fires on the release */
+      expect(fired.join(',')).assertEqual('vol:0.8');
+      m.progressGesture = true;
+      m.swipeHorizontal(100, 1000);
+      expect(fired.join(',')).assertEqual('vol:0.8,seek:1000000');
+    })
+
+    /* The ui-layer 加载与提示 scenario's shape on the pure model: 缓冲 → 显示, 恢复 → 自动消失;
+     * and the startup half (the spec's 起播期间显示) is the same rule through setStarting. */
+    it('the_loading_model_shows_on_buffering_and_clears_on_refill', 0, () => {
+      const m = new LoadingModel();
+      const seen: string[] = [];
+      m.onVisibleChange = (v: boolean) => { seen.push(v ? 'show' : 'hide'); };
+      m.setStarting(true);
+      expect(m.visible).assertTrue();                 /* 起播期间显示 */
+      m.setStarting(false);                           /* first data lands */
+      expect(m.visible).assertFalse();
+      m.setBuffering(true);
+      expect(m.visible).assertTrue();                 /* 网络波动导致缓冲 → 显示 */
+      m.setBuffering(false);
+      expect(m.visible).assertFalse();                /* 恢复后自动消失 */
+      expect(seen.join(',')).assertEqual('show,hide,show,hide');
+    })
+  })
+}

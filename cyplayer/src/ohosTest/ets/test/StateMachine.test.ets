@@ -144,7 +144,11 @@ export default function stateMachineTest() {
       while (p.getState() !== PlayerState.Completed && Date.now() < deadline)
         await new Promise<void>((resolve) => { setTimeout(resolve, 200); });
       expect(p.getState()).assertEqual(PlayerState.Completed);
-      expect(events.join(',')).assertEqual('completed');
+      /* The completed edge is the thing under test — assert it LAST, not ALONE.  The stream
+       * legitimately carries the stall edges now (task 3.5's 加载与提示: this emulator's ring
+       * sustains a dry run during the startup feed, which is the hysteresis firing for real).
+       * The state edge above is the strict half; this one names the last event. */
+      expect(events[events.length - 1]).assertEqual('completed');
       expect(states.join(',')).assertEqual('prepared,playing,completed');
       expect(p.stop()).assertTrue();
       expect(p.reset()).assertTrue();

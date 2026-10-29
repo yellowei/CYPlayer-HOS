@@ -24,6 +24,7 @@
 
 import { BreakpointTracker, BreakpointTier, LayoutPanel, layoutFor } from './Breakpoint';
 import { attachBreakpoint } from './BreakpointObserver';
+import { UiStyle, resolveUi, uiDefault } from './UiSettings';
 
 export interface MenuSubItem {
   title: string;
@@ -112,6 +113,7 @@ export struct MenuPanel {
   tracker: BreakpointTracker = new BreakpointTracker();
   private detach: (() => void) | null = null;
   @State layout: LayoutPanel = layoutFor('sm');
+  style: UiStyle = resolveUi(uiDefault);
 
   aboutToAppear() {
     this.openIndex = this.model.openIndex;
@@ -170,6 +172,15 @@ export struct MenuPanel {
       }
 
       if (this.model.slider) {
+        /* The 滑块图标 (settings-api): '' = the platform thumb, the shipped look; a custom
+         * glyph labels the slider row.  The row is the spec's 底部滑杆区 — the icon decorates
+         * it, the model's contract (value + range + onChange) is untouched. */
+        if (this.style.sliderIcon !== '') {
+          Row() {
+            Text(this.style.sliderIcon).fontSize(16)
+          }
+          .width('100%').padding({ left: 4, top: 4 })
+        }
         Slider({ value: this.sliderValue, min: this.model.slider.min, max: this.model.slider.max })
           .width('100%')
           .onChange((v: number) => { this.sliderValue = v; this.model.slide(v); })

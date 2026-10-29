@@ -14,6 +14,7 @@ import gestureLayerTest from './GestureLayer.test';
 import gestureInjectionTest from './GestureInjection.test';
 import menuPanelTest from './MenuPanel.test';
 import breakpointTest from './Breakpoint.test';
+import uiSettingsTest from './UiSettings.test';
 import settingsTest from './Settings.test';
 import abilityTest from './Ability.test';
 
@@ -60,5 +61,9 @@ export default function testsuite() {
   // the orientation API) and restore it, so they run last-but-one, before Settings gets to be
   // last.
   breakpointTest();
+  // Task 3.5's customization surface is pure (UiSettings.ets imports nothing) — the defaults
+  // contract, the resolve, D8-on-strings, the gesture switch and the loading model run here.
+  // It moves one global (iconPlay) and puts it back; Settings still gets to be last.
+  uiSettingsTest();
   settingsTest();
 }

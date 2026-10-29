@@ -308,3 +308,9 @@ export { BreakpointTracker, breakpointForWidth, layoutFor, controlRowMinWidthVp,
   BP_BOUNDARIES, BP_TIER_MIN } from './src/main/ets/Breakpoint';
 export type { BreakpointTier, LayoutPanel } from './src/main/ets/Breakpoint';
 export { attachBreakpoint } from './src/main/ets/BreakpointObserver';
+
+/* Task 3.5's customization surface (settings-api 可定制项) and the loading/feedback components
+ * — the pure model and the resolve layer, re-exported on the same rule as the blocks above. */
+export { LoadingModel, resolveUi, uiDefault, setUiDefault, isUiKey, UI_KEYS } from './src/main/ets/UiSettings';
+export type { UiStyle } from './src/main/ets/UiSettings';
+export { LoadingIndicator } from './src/main/ets/LoadingIndicator';

@@ -31,6 +31,7 @@
  */
 import native from 'libcyplayer_native.so';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { isUiKey, uiDefault, setUiDefault } from './UiSettings';
 
 const DOMAIN = 0xC123;
 const TAG = 'cyplayer';
@@ -104,7 +105,9 @@ const liveInstances: PlayerCore[] = [];
 /* The global default for one key, read through the switch rather than a Record cast —
  * ArkTS treats interfaces nominally, and a cast to Record<string, ...> is the kind of thing
  * that compiles today and argues tomorrow. */
-function globalDefault(key: string): number | boolean {
+function globalDefault(key: string): number | boolean | string {
+  if (isUiKey(key))
+    return uiDefault(key);   /* the UI layer's keys live in UiSettings's table (3.5) */
   switch (key) {
     case 'speed': return globalDefaults.speed;
     case 'renderMode': return globalDefaults.renderMode;
@@ -116,7 +119,12 @@ function globalDefault(key: string): number | boolean {
   }
 }
 
-export function setGlobalDefault(key: string, value: number | boolean): void {
+export function setGlobalDefault(key: string, value: number | boolean | string): void {
+  if (setUiDefault(key, value)) {
+    for (const inst of liveInstances)
+      inst.applyGlobalDefault(key, value);
+    return;
+  }
   switch (key) {
     case 'speed': globalDefaults.speed = value as number; break;
     case 'renderMode': globalDefaults.renderMode = value as number; break;
@@ -136,10 +144,10 @@ let nativeOwner: PlayerCore | null = null;
 
 export class PlayerCore {
   private state: PlayerState = PlayerState.Idle;
-  private overrides: Map<string, number | boolean> = new Map();
+  private overrides: Map<string, number | boolean | string> = new Map();
   private stateCb: ((s: PlayerState) => void) | null = null;
   private eventCb: ((type: string, code: number, message: string) => void) | null = null;
-  private settingsCb: ((key: string, value: number | boolean) => void) | null = null;
+  private settingsCb: ((key: string, value: number | boolean | string) => void) | null = null;
 
   constructor() {
     liveInstances.push(this);
@@ -148,12 +156,14 @@ export class PlayerCore {
   /* D9's cheap insurance: the callbacks the spec's scenarios assert on. */
   onStateChange(cb: (s: PlayerState) => void): void { this.stateCb = cb; }
   onEvent(cb: (type: string, code: number, message: string) => void): void { this.eventCb = cb; }
-  onSettingsChange(cb: (key: string, value: number | boolean) => void): void { this.settingsCb = cb; }
+  onSettingsChange(cb: (key: string, value: number | boolean | string) => void): void { this.settingsCb = cb; }
 
   getState(): PlayerState { return this.state; }
 
-  /* Effective value: explicit override, else global default (D8). */
-  setting(key: string): number | boolean {
+  /* Effective value: explicit override, else global default (D8).  Strings joined the value
+   * domain with 3.5's customization keys (icons/text/colors); the native keys keep their own
+   * types and the callers cast as they always did. */
+  setting(key: string): number | boolean | string {
     const own = this.overrides.get(key);
     if (own !== undefined)
       return own;
@@ -161,7 +171,7 @@ export class PlayerCore {
   }
 
   /* Explicit override — this instance only; never writes back to global (D8's one-way rule). */
-  setSetting(key: string, value: number | boolean): void {
+  setSetting(key: string, value: number | boolean | string): void {
     this.overrides.set(key, value);
     this.applySetting(key, value);
     if (this.settingsCb)
@@ -273,7 +283,7 @@ export class PlayerCore {
 
   /* Propagation lands here (setGlobalDefault walked us): only called for NON-overridden
    * items — an override is exactly the thing the global change must not touch. */
-  applyGlobalDefault(key: string, value: number | boolean): void {
+  applyGlobalDefault(key: string, value: number | boolean | string): void {
     if (this.overrides.has(key))
       return;
     this.applySetting(key, value);
@@ -283,7 +293,7 @@ export class PlayerCore {
 
   /* Apply to native where a primitive exists today (speed, mode — on the instance that owns
    * native).  The rest are stored; the pipeline that consumes them is 2.8's (header note). */
-  private applySetting(key: string, value: number | boolean): void {
+  private applySetting(key: string, value: number | boolean | string): void {
     if (this !== nativeOwner)
       return;
     if (key === 'speed' && this.state !== PlayerState.Idle)

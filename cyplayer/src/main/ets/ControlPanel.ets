@@ -27,6 +27,8 @@ import native from 'libcyplayer_native.so';
 import { window } from '@kit.ArkUI';          /* the window API lives in the ArkUI kit here */
 import { BreakpointTracker, BreakpointTier, LayoutPanel, layoutFor } from './Breakpoint';
 import { attachBreakpoint } from './BreakpointObserver';
+import { UiStyle, resolveUi, uiDefault } from './UiSettings';
+import { GestureModel } from './GestureLayer';
 
 /* The .d.ts's PlaybackStatus, mirrored by hand — PlayerCore.ets's convention for crossing the
  * bridge from inside the HAR (importing the HAR's own Index would cycle: Index re-exports this
@@ -139,6 +141,17 @@ export struct ControlPanel {
   tracker: BreakpointTracker = new BreakpointTracker();
   private detach: (() => void) | null = null;
   @State layout: LayoutPanel = layoutFor('sm');
+  /* Task 3.5: the resolved style (icons/colors/thickness — UiSettings's contract; the defaults
+   * ARE the shipped look, so an unwired host draws exactly what it drew before).  The lock
+   * button is the 锁屏 requirement's UI: the STATE is GestureModel's (3.2 landed it), the panel
+   * mirrors it and owns the button; fullscreen is the host's flag (the spec scopes 锁定 to
+   * fullscreen playback).  When locked, every panel input is dead except unlock — and the panel
+   * does not auto-hide (an unlock button that timed away would strand the lock). */
+  style: UiStyle = resolveUi(uiDefault);
+  gestureModel: GestureModel | null = null;
+  isFullscreen: boolean = false;   /* not 'fullscreen' — the component has a fullscreen() method
+                                    * and the names would collide */
+  @State locked: boolean = false;
 
   aboutToAppear(): void {
     this.visible = this.model.visible;
@@ -207,25 +220,43 @@ export struct ControlPanel {
        * behind everything; the buttons above it consume their own taps. */
       Column()
         .width('100%').height('100%')
-        .onClick(() => { this.model.activity(); this.model.tap(); })
+        .onClick(() => { if (this.locked) return; this.model.activity(); this.model.tap(); })
 
       if (this.visible) {
         Column() {
           Row() {
-            Button({ type: ButtonType.Circle }) { Text('‹').fontSize(22) }
-              .onClick(() => { this.model.activity(); if (this.callbacks) this.callbacks.onBack(); })
+            Button({ type: ButtonType.Circle }) { Text(this.style.iconBack).fontSize(22) }
+              .onClick(() => { if (this.locked) return; this.model.activity(); if (this.callbacks) this.callbacks.onBack(); })
               .size({ width: this.layout.buttonSizeVp, height: this.layout.buttonSizeVp })
               .margin({ right: this.layout.gapVp })
             Text(this.title).fontSize(16).fontColor(Color.White).layoutWeight(1)
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
               .margin({ right: this.layout.gapVp })
-            Button({ type: ButtonType.Circle }) { Text('⋯').fontSize(18) }
-              .onClick(() => { this.model.activity(); if (this.callbacks) this.callbacks.onMore(); })
+            Button({ type: ButtonType.Circle }) { Text(this.style.iconMore).fontSize(18) }
+              .onClick(() => { if (this.locked) return; this.model.activity(); if (this.callbacks) this.callbacks.onMore(); })
               .size({ width: this.layout.buttonSizeVp, height: this.layout.buttonSizeVp })
               .margin({ right: this.layout.gapVp })
             Button({ type: ButtonType.Circle }) { Text('◉').fontSize(16) }
-              .onClick(() => { this.model.activity(); if (this.callbacks) this.callbacks.onScreenshot(); })
+              .onClick(() => { if (this.locked) return; this.model.activity(); if (this.callbacks) this.callbacks.onScreenshot(); })
               .size({ width: this.layout.buttonSizeVp, height: this.layout.buttonSizeVp })
+            /* The lock button — the 锁屏 requirement's entry, fullscreen only (the spec scopes
+             * 锁定 to 全屏播放).  It is the one control that lives while locked (it becomes the
+             * unlock button; the settings-api names both icons). */
+            if (this.isFullscreen) {
+              Button({ type: ButtonType.Circle }) {
+                Text(this.locked ? this.style.iconUnlock : this.style.iconLock).fontSize(16)
+              }
+              .onClick(() => {
+                if (!this.gestureModel)
+                  return;
+                this.locked = !this.locked;
+                if (this.locked)
+                  this.gestureModel.lock();
+                else
+                  this.gestureModel.unlock();
+              })
+              .size({ width: this.layout.buttonSizeVp, height: this.layout.buttonSizeVp })
+            }
           }
           .width('100%').padding({ left: this.layout.hPaddingVp, right: this.layout.hPaddingVp,
             top: 8, bottom: 8 })
@@ -233,29 +264,33 @@ export struct ControlPanel {
           Blank()
 
           if (this.state === 4) {   /* Completed — the spec's replay entry */
-            Button({ type: ButtonType.Circle }) { Text('↻').fontSize(28) }
-              .onClick(() => { this.model.activity(); if (this.callbacks) this.callbacks.onReplay(); })
+            Button({ type: ButtonType.Circle }) {
+              Text(this.style.replayText !== '' ? this.style.replayText : this.style.iconReplay)
+                .fontSize(this.style.replayFontSize)
+            }
+              .onClick(() => { if (this.locked) return; this.model.activity(); if (this.callbacks) this.callbacks.onReplay(); })
               .size({ width: this.layout.buttonSizeVp, height: this.layout.buttonSizeVp })
           }
 
           Row() {
-            Button({ type: ButtonType.Circle }) { Text(this.state === 2 ? '⏸' : '▶').fontSize(18) }
-              .onClick(() => { this.model.activity(); if (this.callbacks) this.callbacks.onPlayPause(); })
+            Button({ type: ButtonType.Circle }) { Text(this.state === 2 ? this.style.iconPause : this.style.iconPlay).fontSize(18) }
+              .onClick(() => { if (this.locked) return; this.model.activity(); if (this.callbacks) this.callbacks.onPlayPause(); })
               .size({ width: this.layout.buttonSizeVp, height: this.layout.buttonSizeVp })
               .margin({ right: this.layout.gapVp })
             /* The progress bar WITH the buffered segment — track, buffered, progress, in
              * order; the numbers are the bridge's (playbackStatus), polled while visible. */
             Stack({ alignContent: Alignment.TopStart }) {
-              Row().width('100%').height(4).backgroundColor('#40FFFFFF').borderRadius(2)
-              Row().width(this.frac(this.status.buffered_us)).height(4)
-                .backgroundColor('#80FFFFFF').borderRadius(2)
-              Row().width(this.frac(this.status.position_us)).height(4)
-                .backgroundColor(Color.White).borderRadius(2)
+              Row().width('100%').height(this.style.progressThickness)
+                .backgroundColor(this.style.progressTrackColor).borderRadius(2)
+              Row().width(this.frac(this.status.buffered_us)).height(this.style.progressThickness)
+                .backgroundColor(this.style.progressBufferedColor).borderRadius(2)
+              Row().width(this.frac(this.status.position_us)).height(this.style.progressThickness)
+                .backgroundColor(this.style.progressPlayedColor).borderRadius(2)
             }
             .layoutWeight(1).height(20)
             .margin({ right: this.layout.gapVp })
-            Button({ type: ButtonType.Circle }) { Text('⛶').fontSize(16) }
-              .onClick(() => { this.model.activity(); this.fullscreen(); })
+            Button({ type: ButtonType.Circle }) { Text(this.style.iconFullscreen).fontSize(16) }
+              .onClick(() => { if (this.locked) return; this.model.activity(); this.fullscreen(); })
               .size({ width: this.layout.buttonSizeVp, height: this.layout.buttonSizeVp })
           }
           .width('100%').padding({ left: this.layout.hPaddingVp, right: this.layout.hPaddingVp,

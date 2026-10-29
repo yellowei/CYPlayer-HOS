@@ -27,8 +27,8 @@ export default function settingsTest() {
       const b = new PlayerCore();
       const aCb: string[] = [];
       const bCb: string[] = [];
-      a.onSettingsChange((k: string, v: number | boolean) => { aCb.push(k + '=' + String(v)); });
-      b.onSettingsChange((k: string, v: number | boolean) => { bCb.push(k + '=' + String(v)); });
+      a.onSettingsChange((k: string, v: number | boolean | string) => { aCb.push(k + '=' + String(v)); });
+      b.onSettingsChange((k: string, v: number | boolean | string) => { bCb.push(k + '=' + String(v)); });
 
       /* The shipped defaults, on both instances. */
       expect(a.setting('speed')).assertEqual(1.0);

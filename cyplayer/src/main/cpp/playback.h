@@ -44,6 +44,12 @@ void playback_resume(void);
 typedef void (*playback_event_fn)(const char *event, int code, const char *msg);
 void playback_set_event_cb(playback_event_fn fn);
 
+/* Task 3.5: emit an event on the same bridge from anywhere in the native side — the ui-layer
+ * 加载与提示 edges ('buffering' when the audio ring runs dry, 'buffered' when it refills;
+ * audio.c runs them from the audio framework's thread, which is exactly the thread the sink
+ * was built for — D7's tsfn).  No-op until the bridge is set. */
+void playback_emit_event(const char *event, int code, const char *msg);
+
 /* Start playing stream_index of url through the registered XComponent's surface, in mode
  * (render_gles.h's three).  Returns 0, or -1 with the reason in err.  Asynchronous: the call
  * returns as soon as the pipeline is up; the demo UI stays responsive.  2.4's original entry,

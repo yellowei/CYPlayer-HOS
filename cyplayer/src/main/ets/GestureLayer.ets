@@ -26,6 +26,8 @@
  * where the styling lands.
  */
 
+import { UiStyle, resolveUi, uiDefault } from './UiSettings';
+
 /* The verbs — the host wires them (the demo wires to the bridge; brightness is the window
  * API, which the host performs — D11's in-library management). */
 export interface GestureVerbs {
@@ -44,6 +46,9 @@ export class GestureModel {
   volume: number = 1.0;          /* the renderer's full volume until a swipe says otherwise */
   brightness: number = 1.0;      /* the window's own brightness, [0,1] */
   locked: boolean = false;       /* the 锁屏 requirement's flag — see the header */
+  progressGesture: boolean = true;  /* the settings-api 进度手势开关 — the component mirrors it
+                                     * from the resolved style; off vetoes the seek gesture alone
+                                     * (the gate stays the host's own knob, separate mechanism) */
   feedback: string = '';         /* the spec's 反馈 text; 3.5 styles the component that shows it */
   private verbs: GestureVerbs;
   private gate: GestureGate = () => true;
@@ -75,6 +80,8 @@ export class GestureModel {
       return this.feedback;
     }
     if (!this.gate('seek'))
+      return '';
+    if (!this.progressGesture)          /* the settings switch — the seek gesture alone */
       return '';
     if (this.durationUs <= 0 || widthPx <= 0)
       return '';
@@ -160,8 +167,14 @@ export class GestureModel {
 @Component
 export struct GestureLayer {
   model: GestureModel = new GestureModel();
+  style: UiStyle = resolveUi(uiDefault);   /* the feedback label's look (3.5: the ui-layer's
+                                            * "样式可经设置 API 定制" lands through UiSettings) */
   @State feedback: string = '';
   private midline: number = 0;
+
+  aboutToAppear(): void {
+    this.model.progressGesture = this.style.progressGesture;
+  }
 
   build() {
     Stack() {
@@ -198,7 +211,7 @@ export struct GestureLayer {
 
       if (this.feedback !== '') {
         Text(this.feedback)
-          .fontSize(14).fontColor(Color.White)
+          .fontSize(this.style.feedbackFontSize).fontColor(this.style.feedbackColor)
           .padding(6).backgroundColor('#66000000').borderRadius(4)
           /* The label must never eat input — the spec wants feedback shown DURING gestures,
            * and a label that swallows the next touch breaks exactly that.  The injection

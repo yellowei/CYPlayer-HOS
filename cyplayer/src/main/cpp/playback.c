@@ -75,6 +75,13 @@ void playback_set_event_cb(playback_event_fn fn) {
   g_event_cb = fn;
 }
 
+/* Task 3.5: the shared emit entry (the header states the callers).  The completed edge above
+ * keeps its own direct call — it checks !p->stop first, which is this function's business. */
+void playback_emit_event(const char *event, int code, const char *msg) {
+  if (g_event_cb)
+    g_event_cb(event, code, msg);
+}
+
 static playback_rgb_sink_fn g_rgb_sink;   /* set by the NAPI layer — see playback.h */
 
 void playback_set_rgb_sink(playback_rgb_sink_fn fn) {

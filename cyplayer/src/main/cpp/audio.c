@@ -4,6 +4,7 @@
  * FFmpeg 7.x API), not from memory — the same rule the demux layer's header states.
  */
 #include "audio.h"
+#include "playback.h"   /* task 3.5: playback_emit_event — the loading indicator's edges */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -68,6 +69,9 @@ struct audio {
   pthread_cond_t rcond_space;
   unsigned char ring[RING_BYTES];
   size_t head, fill;
+  int buffering;                 /* task 3.5: the stall edge has fired ('buffering' sent,
+                                  * awaiting the refill); under rlock — the callback runs it */
+  int dry_run;                   /* consecutive short pulls — the hysteresis counter (below) */
 
   /* Sonic — single-threaded by contract; the audio thread runs it, setSpeed takes slock */
   pthread_mutex_t slock;
@@ -107,6 +111,7 @@ static OH_AudioData_Callback_Result on_write(OH_AudioRenderer *renderer, void *u
                                              void *audio_data, int32_t audio_data_size) {
   struct audio *a = (struct audio *)user_data;
   (void)renderer;
+  int dry = 0, refilled = 0;
   pthread_mutex_lock(&a->rlock);
   size_t n = a->fill < (size_t)audio_data_size ? a->fill : (size_t)audio_data_size;
   size_t first = n < RING_BYTES - a->head ? n : RING_BYTES - a->head;
@@ -115,11 +120,29 @@ static OH_AudioData_Callback_Result on_write(OH_AudioRenderer *renderer, void *u
     memcpy((unsigned char *)audio_data + first, a->ring, n - first);
   a->head = (a->head + n) % RING_BYTES;
   a->fill -= n;
-  if (n < (size_t)audio_data_size)
+  if (n < (size_t)audio_data_size) {
     memset((unsigned char *)audio_data + n, 0, audio_data_size - n);  /* silence = underflow */
+    /* Task 3.5's loading edges (the ui-layer 加载与提示 scenario: 缓冲时显示，恢复后自动消失).
+     * HYSTERESIS, measured 2026-10-29: the spec's 缓冲 is a visible stall, and this emulator's
+     * ring micro-underflows every couple of pulls (the first per-pull reading flooded the bridge
+     * at ~4 Hz and bent the suite's timing tests).  So the edge fires on a SUSTAINED stall —
+     * eight consecutive short pulls — and the hot path stays a counter increment.  The drain is
+     * not buffering (EOF's silence padding is the tail, not a stall).  The startup case rides
+     * the same rule: the ring starts empty, so a slow first feed lights the indicator; a local
+     * file's feed lands inside the hysteresis and stays dark, which is the honest answer. */
+    if (!a->buffering && !a->eof && ++a->dry_run >= 8) { a->buffering = 1; a->dry_run = 0; dry = 1; }
+  } else {
+    a->dry_run = 0;
+    if (a->buffering) { a->buffering = 0; refilled = 1; }   /* 恢复后自动消失 */
+  }
   if (n)
     pthread_cond_signal(&a->rcond_space);
   pthread_mutex_unlock(&a->rlock);
+  /* The tsfn call is thread-safe by design (D7); emit outside the ring lock anyway. */
+  if (dry)
+    playback_emit_event("buffering", 0, "");
+  if (refilled)
+    playback_emit_event("buffered", 0, "");
   return AUDIO_DATA_CALLBACK_RESULT_VALID;
 }
 

@@ -14,7 +14,8 @@ import { CYPLAYER_SCAFFOLD, avVersion, depsReport, smbProbe, DepsReport, SmbProb
   audioSpike, AudioSpikeResult, setSpeed, clocks, ClocksResult,
   RENDER_MODE_LETTERBOX, RENDER_MODE_CROPFILL, RENDER_MODE_STRETCH,
   PlayerCore, PlayerState, PanelModel, ControlPanel, ControlPanelCallbacks,
-  BreakpointTracker, BreakpointTier, LayoutPanel, layoutFor, attachBreakpoint } from 'cyplayer';
+  BreakpointTracker, BreakpointTier, LayoutPanel, layoutFor, attachBreakpoint,
+  GestureModel, UiStyle, resolveUi, uiDefault, LoadingModel, LoadingIndicator } from 'cyplayer';
 
 const DOMAIN = 0xC123;
 const TAG = 'cyplayer-demo';
@@ -82,6 +83,12 @@ struct Index {
    * or a 2in1 this line moves the moment the window does, and the panels reflow with it. */
   private bpTracker: BreakpointTracker = new BreakpointTracker();
   @State bpLine: string = 'bp: (not attached)';
+  /* Task 3.5's human surface for 设置自定义图标/颜色后 UI 呈现一致: the demo sets a custom play
+   * icon (the panel below draws it — the verification bar, on screen), wires the loading
+   * indicator to the native buffering edges, and hosts the lock button's gesture model. */
+  private demoGestures: GestureModel = new GestureModel();
+  private loadingModel: LoadingModel = new LoadingModel();
+  @State panelStyle: UiStyle = resolveUi(uiDefault);
 
   private panelPlayPause(): void {
     const s = this.core.getState();
@@ -124,6 +131,14 @@ struct Index {
 
   aboutToAppear() {
     this.core.onStateChange((s: PlayerState) => { this.panelState = s as number; });
+    this.core.onEvent((type: string, code: number, message: string) => {
+      if (type === 'buffering')
+        this.loadingModel.setBuffering(true);
+      else if (type === 'buffered')
+        this.loadingModel.setBuffering(false);
+    });
+    this.core.setSetting('iconPlay', '🎬');   /* the custom icon the verification bar asks for */
+    this.panelStyle = resolveUi((k: string) => this.core.setting(k));
     this.bpLine = 'bp: ' + this.bpTracker.tier + ' menu:' +
       (this.bpTracker.layout.menuSidePanel ? 'side' : 'sheet') + ' btn:' +
       this.bpTracker.layout.buttonSizeVp + ' pad:' + this.bpTracker.layout.hPaddingVp;
@@ -302,7 +317,10 @@ struct Index {
           .height('100%')
 
         ControlPanel({ model: this.panelModel, title: 'golden.mp4',
-          state: this.panelState, callbacks: this.panelCallbacks })
+          state: this.panelState, callbacks: this.panelCallbacks,
+          style: this.panelStyle, gestureModel: this.demoGestures, isFullscreen: true })
+
+        LoadingIndicator({ model: this.loadingModel, style: this.panelStyle })
       }
       .width('100%')
       .height(200)
