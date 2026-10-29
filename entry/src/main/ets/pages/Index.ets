@@ -15,7 +15,8 @@ import { CYPLAYER_SCAFFOLD, avVersion, depsReport, smbProbe, DepsReport, SmbProb
   RENDER_MODE_LETTERBOX, RENDER_MODE_CROPFILL, RENDER_MODE_STRETCH,
   PlayerCore, PlayerState, PanelModel, ControlPanel, ControlPanelCallbacks,
   BreakpointTracker, BreakpointTier, LayoutPanel, layoutFor, attachBreakpoint,
-  GestureModel, UiStyle, resolveUi, uiDefault, LoadingModel, LoadingIndicator } from 'cyplayer';
+  GestureModel, UiStyle, resolveUi, uiDefault, LoadingModel, LoadingIndicator,
+  SubtitleModel, SubtitleView, selectSubtitleTrack, playbackStatus } from 'cyplayer';
 
 const DOMAIN = 0xC123;
 const TAG = 'cyplayer-demo';
@@ -88,7 +89,15 @@ struct Index {
    * indicator to the native buffering edges, and hosts the lock button's gesture model. */
   private demoGestures: GestureModel = new GestureModel();
   private loadingModel: LoadingModel = new LoadingModel();
+  private subModel: SubtitleModel = new SubtitleModel();   /* task 3.6's display end */
   @State panelStyle: UiStyle = resolveUi(uiDefault);
+
+  /* The subtitle feed needs "where am I now" — the bridge's own number (the panel polls the
+   * same one).  -1 (not running) reads as the top for the model's window math. */
+  private corePositionUs(): number {
+    const p = playbackStatus().position_us;
+    return p < 0 ? 0 : p;
+  }
 
   private panelPlayPause(): void {
     const s = this.core.getState();
@@ -131,11 +140,16 @@ struct Index {
 
   aboutToAppear() {
     this.core.onStateChange((s: PlayerState) => { this.panelState = s as number; });
-    this.core.onEvent((type: string, code: number, message: string) => {
+    this.core.onEvent((type: string, code: number, message: string,
+                       startUs: number, endUs: number) => {
       if (type === 'buffering')
         this.loadingModel.setBuffering(true);
       else if (type === 'buffered')
         this.loadingModel.setBuffering(false);
+      else if (type === 'subtitle-clear')
+        this.subModel.clear();
+      else if (type === 'subtitle')
+        this.subModel.feed(this.corePositionUs(), startUs, endUs, message);
     });
     this.core.setSetting('iconPlay', '🎬');   /* the custom icon the verification bar asks for */
     this.panelStyle = resolveUi((k: string) => this.core.setting(k));
@@ -321,6 +335,8 @@ struct Index {
           style: this.panelStyle, gestureModel: this.demoGestures, isFullscreen: true })
 
         LoadingIndicator({ model: this.loadingModel, style: this.panelStyle })
+
+        SubtitleView({ model: this.subModel })   /* task 3.6 — the 字幕轨 display end */
       }
       .width('100%')
       .height(200)

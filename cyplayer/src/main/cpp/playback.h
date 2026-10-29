@@ -41,14 +41,26 @@ void playback_resume(void);
  * playback thread — the sink must not block long.  "completed" fires once at EOF after the
  * drain; the error edge is synchronous (prepare/play return -1 with the reason) because the
  * caller asked for it and can carry it right there. */
-typedef void (*playback_event_fn)(const char *event, int code, const char *msg);
+/* Task 3.6 grew the payload: subtitle events carry their display window (absolute media-time
+ * µs — the house unit) because the display needs to know when to unshow; the older events
+ * pass 0/0.  The .d.ts's PlayerEvent mirrors the two fields. */
+typedef void (*playback_event_fn)(const char *event, int code, const char *msg,
+                                  long long start_us, long long end_us);
 void playback_set_event_cb(playback_event_fn fn);
 
 /* Task 3.5: emit an event on the same bridge from anywhere in the native side — the ui-layer
  * 加载与提示 edges ('buffering' when the audio ring runs dry, 'buffered' when it refills;
  * audio.c runs them from the audio framework's thread, which is exactly the thread the sink
- * was built for — D7's tsfn).  No-op until the bridge is set. */
-void playback_emit_event(const char *event, int code, const char *msg);
+ * was built for — D7's tsfn).  Task 3.6's 'subtitle'/'subtitle-clear' ride it too (the
+ * playback thread — the loop is the demuxer's owner).  No-op until the bridge is set. */
+void playback_emit_event(const char *event, int code, const char *msg,
+                         long long start_us, long long end_us);
+
+/* Task 3.6: the subtitle track switch — the track_req pattern (JS sets, the loop performs;
+ * -1 is the loop's own 'no request' sentinel, so OFF is -2).  The loop opens the decoder for
+ * the stream, routes its packets, and fires 'subtitle-clear' so the display drops what it
+ * shows — the spec's 字幕立即来自新轨. */
+void playback_select_subtitle_track(int stream_index);
 
 /* Start playing stream_index of url through the registered XComponent's surface, in mode
  * (render_gles.h's three).  Returns 0, or -1 with the reason in err.  Asynchronous: the call

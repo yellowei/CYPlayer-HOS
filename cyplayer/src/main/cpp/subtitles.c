@@ -261,3 +261,54 @@ fail:
   OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, LOG_TAG, "subtitles: %s", err);
   return -1;
 }
+
+/* Task 3.6's live path — the header states the contract.  Same strip, same join, same
+ * absolute-time rule as add_event above (the golden validated those; this is the same code
+ * reached from the playback loop instead of from a one-shot parse). */
+int subtitles_event_from_packet(const AVPacket *pkt, const AVSubtitle *sub,
+                                AVRational time_base,
+                                long long *start_us, long long *end_us,
+                                char *out, size_t outlen) {
+  char stripped[SUB_TEXT_MAX];
+  const char *src;
+  size_t o = 0;
+  unsigned int i;
+  int n;
+  long long base_us;
+
+  if (sub->num_rects == 0) {
+    out[0] = '\0';
+    return 0;
+  }
+  base_us = av_rescale_q(pkt->pts, time_base, AV_TIME_BASE_Q);
+  *start_us = base_us + (long long)sub->start_display_time * 1000;
+  *end_us = (sub->start_display_time || sub->end_display_time)
+          ? base_us + (long long)sub->end_display_time * 1000
+          : base_us + av_rescale_q(pkt->duration, time_base, AV_TIME_BASE_Q);
+
+  for (i = 0; i < sub->num_rects; i++) {
+    const AVSubtitleRect *r = sub->rects[i];
+    if (!r || (!r->ass && !r->text))
+      continue;
+    if (r->type == SUBTITLE_ASS) {
+      strip_ass_text(ass_event_text(r->ass ? r->ass : r->text), stripped, sizeof stripped);
+      src = stripped;
+    } else {
+      src = r->text;
+    }
+    if (!src || !src[0])
+      continue;
+    if (o && o + 1 < outlen)
+      out[o++] = '\n';                    /* the join between rects — see the header */
+    n = snprintf(out + o, outlen - o, "%s", src);
+    if (n < 0)
+      break;
+    o += (size_t)n;
+    if (o >= outlen - 1) {
+      o = outlen - 1;
+      break;
+    }
+  }
+  out[o] = '\0';
+  return out[0] ? 1 : 0;
+}

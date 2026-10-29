@@ -254,10 +254,19 @@ export function resume(): void;
  * function; the settings callback thread contract (settings-api) documents that this is
  * where callbacks land on HarmonyOS. */
 export interface PlayerEvent {
-  type: string;      /* 'completed' for now; the hw-fallback event joins it when the switch lands */
+  type: string;      /* 'completed'; 'buffering'/'buffered' (task 3.5); 'subtitle'/
+                      * 'subtitle-clear' (task 3.6); the hw-fallback event joins when the switch lands */
   code: number;
   message: string;
+  start_us: number;  /* task 3.6: the subtitle display window, absolute media-time µs —
+                      * the house unit; 0/0 on the older event types */
+  end_us: number;
 }
+
+/* Task 3.6: the subtitle track switch (specs 字幕轨) — the avformat index of a SUBTITLE
+ * stream, or -2 for off.  The request pattern (playback.h): JS sets, the playback loop
+ * performs; 'subtitle-clear' fires as the switch lands, then events come from the new track. */
+export function selectSubtitleTrack(streamIndex: number): void;
 
 export function setEventCallback(cb: (event: PlayerEvent) => void): void;
 

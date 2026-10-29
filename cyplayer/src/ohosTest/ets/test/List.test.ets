@@ -15,6 +15,7 @@ import gestureInjectionTest from './GestureInjection.test';
 import menuPanelTest from './MenuPanel.test';
 import breakpointTest from './Breakpoint.test';
 import uiSettingsTest from './UiSettings.test';
+import subtitlesTest from './Subtitles.test';
 import settingsTest from './Settings.test';
 import abilityTest from './Ability.test';
 
@@ -65,5 +66,8 @@ export default function testsuite() {
   // contract, the resolve, D8-on-strings, the gesture switch and the loading model run here.
   // It moves one global (iconPlay) and puts it back; Settings still gets to be last.
   uiSettingsTest();
+  // Task 3.6's display end: the model's half is pure, the live half owns native alone (the
+  // single-instance rule — it owns it the moment it prepares, and releases on stop).
+  subtitlesTest();
   settingsTest();
 }

@@ -12,6 +12,7 @@
 #include "xcomp.h"
 #include "demux.h"
 #include "audio.h"
+#include "subtitles.h"   /* task 3.6: the live subtitle path — the strip + the timing rule */
 
 #include <errno.h>
 #include <stdio.h>
@@ -65,6 +66,10 @@ struct playback {
   double volume;                  /* task 3.2 [0,1] — forwarded to the audio path (audio.h) */
   volatile int track_req;         /* task 3.3: the track switch — JS sets, the loop performs
                                      (the seek pattern; playback.h states the thread rules) */
+  volatile int sub_req;           /* task 3.6: the subtitle switch — same pattern; -1 is the
+                                     loop's 'no request' sentinel, so OFF is -2 */
+  int sub_index;                  /* the live subtitle stream — loop-owned (this thread decodes it) */
+  AVCodecContext *sub_avctx;      /* the subtitle decoder, opened on this thread */
 };
 
 static struct playback *g_pb;     /* single instance for 2.4 — see playback.h */
@@ -77,9 +82,10 @@ void playback_set_event_cb(playback_event_fn fn) {
 
 /* Task 3.5: the shared emit entry (the header states the callers).  The completed edge above
  * keeps its own direct call — it checks !p->stop first, which is this function's business. */
-void playback_emit_event(const char *event, int code, const char *msg) {
+void playback_emit_event(const char *event, int code, const char *msg,
+                         long long start_us, long long end_us) {
   if (g_event_cb)
-    g_event_cb(event, code, msg);
+    g_event_cb(event, code, msg, start_us, end_us);
 }
 
 static playback_rgb_sink_fn g_rgb_sink;   /* set by the NAPI layer — see playback.h */
@@ -265,6 +271,10 @@ static void *playback_thread(void *opaque) {
         avcodec_flush_buffers(p->avctx);    /* this thread's decoder */
         if (p->audio)
           audio_flush(p->audio);            /* the audio half runs its own flush contract */
+        if (p->sub_avctx) {
+          avcodec_flush_buffers(p->sub_avctx);
+          playback_emit_event("subtitle-clear", 0, "", 0, 0);  /* 不残留旧字幕 (the spec) */
+        }
         have_t0 = 0;                        /* pacing re-anchors on the first frame after */
       }
     }
@@ -284,6 +294,38 @@ static void *playback_thread(void *opaque) {
         }
       }
     }
+    if (p->sub_req != -1) {
+      /* Task 3.6's subtitle switch — the track_req pattern above.  The decoder opens HERE on
+       * this thread (the demuxer's owner); the routing below follows sub_index.  The clear
+       * edge is the spec's 字幕立即来自新轨: the display drops what it shows the moment the
+       * switch lands, and events from here on come from the new track. */
+      int idx = p->sub_req;
+      p->sub_req = -1;
+      if (p->sub_avctx)
+        avcodec_free_context(&p->sub_avctx);
+      p->sub_index = -1;
+      if (idx >= 0 && idx < (int)p->src.fmt->nb_streams) {
+        AVStream *st = p->src.fmt->streams[idx];
+        const AVCodec *dec = avcodec_find_decoder(st->codecpar->codec_id);
+        if (st->codecpar->codec_type == AVMEDIA_TYPE_SUBTITLE && dec) {
+          p->sub_avctx = avcodec_alloc_context3(dec);
+          if (p->sub_avctx) {
+            if (avcodec_parameters_to_context(p->sub_avctx, st->codecpar) >= 0) {
+              p->sub_avctx->time_base = st->time_base;    /* subtitles.c's measured rule:
+                                                           * without BOTH bases the decoder
+                                                           * hands back pts = NOPTS */
+              p->sub_avctx->pkt_timebase = st->time_base;
+              if (avcodec_open2(p->sub_avctx, dec, NULL) >= 0)
+                p->sub_index = idx;
+            }
+            if (p->sub_index != idx)
+              avcodec_free_context(&p->sub_avctx);
+          }
+        }
+      }
+      OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "subtitle switch: routing -> %{public}d", p->sub_index);
+      playback_emit_event("subtitle-clear", 0, "", 0, 0);
+    }
     ret = av_read_frame(p->src.fmt, pkt);
     if (ret == AVERROR_EOF)
       break;
@@ -295,6 +337,25 @@ static void *playback_thread(void *opaque) {
       if (p->stop) {
         av_packet_unref(pkt);
         break;
+      }
+    }
+    if (p->sub_avctx && pkt->stream_index == p->sub_index) {
+      /* Task 3.6: decode the subtitle packet HERE (the loop owns the demuxer and this
+       * decoder); the event goes to ArkTS through the bridge (D7's tsfn — the loop thread is
+       * a native thread, exactly what the tsfn was built for).  The packet falls through to
+       * the unref below; the audio/video blocks above skip it by index. */
+      AVSubtitle sub;
+      int got = 0;
+      memset(&sub, 0, sizeof sub);
+      OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "subtitle packet: pts %{public}lld", (long long)pkt->pts);
+      if (avcodec_decode_subtitle2(p->sub_avctx, &sub, &got, pkt) >= 0 && got) {
+        long long s = 0, e = 0;
+        char text[SUB_TEXT_MAX];
+        if (subtitles_event_from_packet(pkt, &sub,
+                p->src.fmt->streams[p->sub_index]->time_base,
+                &s, &e, text, sizeof text))
+          playback_emit_event("subtitle", 0, text, s, e);
+        avsubtitle_free(&sub);
       }
     }
     if (pkt->stream_index == p->stream_index) {
@@ -315,7 +376,7 @@ static void *playback_thread(void *opaque) {
    * not "the last packet was read".  The hold below keeps the last frame on screen until stop,
    * which is what the UI layer's replay entry screenshots. */
   if (!p->stop && g_event_cb)
-    g_event_cb("completed", 0, "");
+    g_event_cb("completed", 0, "", 0, 0);
   OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "playback: EOF, holding until stop");
   while (!p->stop)
     usleep(100000);
@@ -352,6 +413,9 @@ int playback_prepare(const char *url, int stream_index, char *err, size_t errlen
   p->seek_us = -1;   /* no seek pending — the loop reads -1 as "none" (playback.h) */
   p->volume = 1.0;   /* full until the gesture layer says otherwise */
   p->track_req = -1; /* no switch pending — same convention (task 3.3) */
+  p->sub_req = -1;   /* task 3.6: same sentinel — without this the block runs once at startup
+                        (the struct's zero is 0, and 0 is a real stream index) */
+  p->sub_index = -1;
   if (demux_open(url, &p->src, err, errlen) != 0) {
     free(p);
     return -1;
@@ -575,6 +639,17 @@ void playback_select_audio_track(int stream_index) {
    * read by the thread that owns the format context. */
   p->track_req = stream_index;
   OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "track switch: requested %{public}d", stream_index);
+}
+
+/* Task 3.6: the subtitle switch — the same request pattern (the header states it; -2 = off
+ * because -1 is the loop's sentinel).  The index is validated in the loop, where nb_streams
+ * is read by the thread that owns the format context. */
+void playback_select_subtitle_track(int stream_index) {
+  struct playback *p = g_pb;
+  if (!p)
+    return;
+  p->sub_req = stream_index;
+  OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "subtitle switch: requested %{public}d", stream_index);
 }
 
 void playback_status(long long *position_us, long long *buffered_us, long long *duration_us) {

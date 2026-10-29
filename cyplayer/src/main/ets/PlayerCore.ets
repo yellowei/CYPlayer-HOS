@@ -73,6 +73,8 @@ interface NativePlayerEvent {
   type: string;
   code: number;
   message: string;
+  start_us: number;   /* task 3.6: the subtitle display window (the .d.ts grew the fields) */
+  end_us: number;
 }
 
 /* The global defaults object (D8).  setGlobalDefault propagates to live instances'
@@ -146,7 +148,8 @@ export class PlayerCore {
   private state: PlayerState = PlayerState.Idle;
   private overrides: Map<string, number | boolean | string> = new Map();
   private stateCb: ((s: PlayerState) => void) | null = null;
-  private eventCb: ((type: string, code: number, message: string) => void) | null = null;
+  private eventCb: ((type: string, code: number, message: string,
+                     startUs: number, endUs: number) => void) | null = null;
   private settingsCb: ((key: string, value: number | boolean | string) => void) | null = null;
 
   constructor() {
@@ -155,7 +158,10 @@ export class PlayerCore {
 
   /* D9's cheap insurance: the callbacks the spec's scenarios assert on. */
   onStateChange(cb: (s: PlayerState) => void): void { this.stateCb = cb; }
-  onEvent(cb: (type: string, code: number, message: string) => void): void { this.eventCb = cb; }
+  /* Task 3.6 grew the two timing params (the subtitle window — the display needs to know when
+   * to unshow).  Callers that only care about the first three still assign. */
+  onEvent(cb: (type: string, code: number, message: string,
+               startUs: number, endUs: number) => void): void { this.eventCb = cb; }
   onSettingsChange(cb: (key: string, value: number | boolean | string) => void): void { this.settingsCb = cb; }
 
   getState(): PlayerState { return this.state; }
@@ -254,14 +260,15 @@ export class PlayerCore {
 
   /* The native event bridge hands events here (the NAPI tsfn lands them on the JS thread).
    * Only the instance that owns native takes them. */
-  handleEvent(type: string, code: number, message: string): void {
+  handleEvent(type: string, code: number, message: string,
+              startUs: number, endUs: number): void {
     if (this !== nativeOwner)
       return;
     if (type === 'completed' && this.state === PlayerState.Playing) {
       this.transition(PlayerState.Completed);   /* the table's event edge */
     }
     if (this.eventCb)
-      this.eventCb(type, code, message);
+      this.eventCb(type, code, message, startUs, endUs);
   }
 
   /* --- internals --- */
@@ -278,7 +285,7 @@ export class PlayerCore {
     if (this.stateCb)
       this.stateCb(PlayerState.Error);
     if (this.eventCb)
-      this.eventCb('error', -1, reason);   /* the distinguishable info the spec wants */
+      this.eventCb('error', -1, reason, 0, 0);   /* the distinguishable info the spec wants */
   }
 
   /* Propagation lands here (setGlobalDefault walked us): only called for NON-overridden
@@ -310,7 +317,7 @@ export class PlayerCore {
 try {
   native.setEventCallback((ev: NativePlayerEvent) => {
     for (const inst of liveInstances)
-      inst.handleEvent(ev.type, ev.code, ev.message);
+      inst.handleEvent(ev.type, ev.code, ev.message, ev.start_us, ev.end_us);
   });
 } catch (e) {
   hilog.warn(DOMAIN, TAG, 'event bridge not wired: %{public}s', (e as Error).message);

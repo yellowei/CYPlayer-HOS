@@ -49,6 +49,8 @@
 #define CYPLAYER_SUBTITLES_H
 
 #include <stddef.h>
+#include <libavcodec/avcodec.h>   /* AVPacket / AVSubtitle — task 3.6's live-path entry */
+#include <libavutil/rational.h>   /* AVRational */
 
 #define SUB_MAX_EVENTS 32
 #define SUB_TEXT_MAX   256
@@ -73,5 +75,17 @@ struct sub_track {
  * path, measured behavior stated in the header.  Returns 0, or -1 with a reason in `err`. */
 int subtitles_parse(const char *url, int stream_index, long long start_us,
                     struct sub_track *out, char *err, size_t errlen);
+
+/* Task 3.6's live path: one decoded subtitle packet -> one event, through the SAME strip and
+ * the SAME absolute-time rule the golden validated (the +23 ms rides along honestly — the
+ * header's measurements are the parse's AND this path's).  The playback loop calls it on its
+ * own thread (the demuxer's owner — playback.h) and forwards the event to ArkTS through the
+ * event bridge.  Returns 1 when an event was filled, 0 when the packet carries no displayable
+ * text (nothing to show, nothing to say).  The bridge's msg field is 256 — display text that
+ * long is rare and truncates there, not here. */
+int subtitles_event_from_packet(const AVPacket *pkt, const AVSubtitle *sub,
+                                AVRational time_base,
+                                long long *start_us, long long *end_us,
+                                char *out, size_t outlen);
 
 #endif /* CYPLAYER_SUBTITLES_H */

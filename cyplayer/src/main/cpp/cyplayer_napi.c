@@ -764,12 +764,27 @@ static napi_value selectAudioTrack(napi_env env, napi_callback_info info) {
   return NULL;
 }
 
+/* Task 3.6: the subtitle switch — the same shape, the .d.ts states the contract (-2 = off). */
+static napi_value selectSubtitleTrack(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1];
+  int32_t idx;
+
+  napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
+  if (argc < 1 || napi_get_value_int32(env, argv[0], &idx) != napi_ok) {
+    napi_throw_error(env, NULL, "selectSubtitleTrack(streamIndex: number) - the avformat index of a subtitle stream, or -2 for off");
+    return NULL;
+  }
+  playback_select_subtitle_track(idx);
+  return NULL;
+}
+
 /* ---- Task 2.7: the event bridge and the lifecycle ---- */
 
 /* D7: native -> ArkTS events ride a threadsafe function (the same shape as the rgb bridge
  * above).  The state machine itself lives in ArkTS (D9); native reports "completed" at EOF
  * and the error edge stays synchronous — the caller asked for it and can carry it there. */
-typedef struct { char type[32]; int code; char msg[256]; } evt_pkt;
+typedef struct { char type[32]; int code; char msg[256]; long long start_us, end_us; } evt_pkt;
 static napi_threadsafe_function g_evt_tsfn;
 
 static void evt_call_js(napi_env env, napi_value js_cb, void *context, void *data) {
@@ -785,6 +800,10 @@ static void evt_call_js(napi_env env, napi_value js_cb, void *context, void *dat
   napi_set_named_property(env, obj, "code", v);
   napi_create_string_utf8(env, pkt->msg, NAPI_AUTO_LENGTH, &v);
   napi_set_named_property(env, obj, "message", v);
+  napi_create_int64(env, pkt->start_us, &v);              /* task 3.6: the display window */
+  napi_set_named_property(env, obj, "start_us", v);
+  napi_create_int64(env, pkt->end_us, &v);
+  napi_set_named_property(env, obj, "end_us", v);
   argv[0] = obj;
   napi_get_global(env, &global);
   napi_call_function(env, global, js_cb, 1, argv, NULL);
@@ -793,7 +812,8 @@ static void evt_call_js(napi_env env, napi_value js_cb, void *context, void *dat
 
 /* Runs on the playback thread — enqueue and go, never block the pipeline (the rgb sink's
  * rule, same reason). */
-static void playback_event(const char *event, int code, const char *msg) {
+static void playback_event(const char *event, int code, const char *msg,
+                           long long start_us, long long end_us) {
   evt_pkt *pkt;
 
   if (!g_evt_tsfn)
@@ -804,6 +824,8 @@ static void playback_event(const char *event, int code, const char *msg) {
   snprintf(pkt->type, sizeof pkt->type, "%s", event);
   pkt->code = code;
   snprintf(pkt->msg, sizeof pkt->msg, "%s", msg ? msg : "");
+  pkt->start_us = start_us;
+  pkt->end_us = end_us;
   if (napi_call_threadsafe_function(g_evt_tsfn, pkt, napi_tsfn_nonblocking) != napi_ok)
     free(pkt);   /* queue full or closed — drop the event */
 }
@@ -1095,6 +1117,7 @@ static napi_value Init(napi_env env, napi_value exports) {
     { "seekTo",      NULL, seekTo,      NULL, NULL, NULL, napi_default, NULL },
     { "setVolume",   NULL, setVolume,   NULL, NULL, NULL, napi_default, NULL },
     { "selectAudioTrack", NULL, selectAudioTrack, NULL, NULL, NULL, napi_default, NULL },
+    { "selectSubtitleTrack", NULL, selectSubtitleTrack, NULL, NULL, NULL, napi_default, NULL },
     { "setEventCallback", NULL, setEventCallback, NULL, NULL, NULL, napi_default, NULL },
     { "prepare",   NULL, napi_prepare,  NULL, NULL, NULL, napi_default, NULL },
     { "play",      NULL, napi_play,     NULL, NULL, NULL, napi_default, NULL },

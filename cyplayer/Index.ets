@@ -252,6 +252,11 @@ export function selectAudioTrack(streamIndex: number): void {
   native.selectAudioTrack(streamIndex);
 }
 
+/* Mirrors the .d.ts (task 3.6's subtitle switch — the request pattern; -2 = off). */
+export function selectSubtitleTrack(streamIndex: number): void {
+  native.selectSubtitleTrack(streamIndex);
+}
+
 /* Task 2.8: the ffmpeg command-line entry (D7).  Thin pass-through like the rest of this
  * file — args is the full argv including the program name, and the Promise resolves with
  * the CLI's exit code.  The queueing and the internal lock are the native side's (see the
@@ -314,3 +319,7 @@ export { attachBreakpoint } from './src/main/ets/BreakpointObserver';
 export { LoadingModel, resolveUi, uiDefault, setUiDefault, isUiKey, UI_KEYS } from './src/main/ets/UiSettings';
 export type { UiStyle } from './src/main/ets/UiSettings';
 export { LoadingIndicator } from './src/main/ets/LoadingIndicator';
+
+/* Task 3.6's subtitle display end (the 字幕轨 requirement's other half) — same split, same
+ * rule: the model is pure, the component is thin, both re-exported. */
+export { SubtitleModel, SubtitleView } from './src/main/ets/Subtitles';
