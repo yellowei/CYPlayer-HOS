@@ -8,6 +8,8 @@ import stateMachineTest from './StateMachine.test';
 import ffmainTest from './FfMain.test';
 import subtitleGoldenTest from './SubtitleGolden.test';
 import controlPanelTest from './ControlPanel.test';
+import gestureLayerTest from './GestureLayer.test';
+import gestureInjectionTest from './GestureInjection.test';
 import settingsTest from './Settings.test';
 import abilityTest from './Ability.test';
 
@@ -35,5 +37,11 @@ export default function testsuite() {
   subtitleGoldenTest();
   // Task 3.1's panel logic is pure ArkTS (ControlPanel.ets's split) — no native, no rendering.
   controlPanelTest();
+  // Task 3.2's gesture logic is pure ArkTS too (GestureLayer.ets's split) — same placement
+  // rule as the panel's: before Settings, which gets to be last.
+  gestureLayerTest();
+  // The injection test drives the test module's own page (the stage the GestureLayer hosts) —
+  // it needs the UI up, so it runs with the other UI tests, before Settings gets to be last.
+  gestureInjectionTest();
   settingsTest();
 }

@@ -48,6 +48,7 @@ struct audio {
   struct pkt_node *qhead, *qtail;
   int qcount, qmax;
   int eof, stop;                 /* eof: drain requested; stop: quit now */
+  int flush_req;                 /* task 3.2: the seek's decoder flush, run by THIS thread (audio.h) */
   int running;                   /* audio thread alive */
   pthread_t tid;
 
@@ -65,6 +66,9 @@ struct audio {
   /* clock: media = anchor_media_us + (pos - anchor_pos) * 1e6 / rate * speed */
   long long anchor_media_us, anchor_pos;
   int anchored;
+
+  float volume;                  /* task 3.2 [0,1] — the gesture layer's; applied to the
+                                  * renderer when one exists, and at start when it appears */
 
   OH_AudioStreamBuilder *builder;
   OH_AudioRenderer *renderer;
@@ -150,6 +154,14 @@ static void *audio_thread(void *opaque) {
 
   for (;;) {
     pthread_mutex_lock(&a->qlock);
+    if (a->flush_req) {
+      /* The seek's decoder flush lands HERE — the decoder and the anchor belong to this
+       * thread (audio.h's ownership rule); the producer flushed queue/ring/Sonic and signaled
+       * to get us here. */
+      a->flush_req = 0;
+      avcodec_flush_buffers(a->ctx);
+      a->anchored = 0;   /* re-anchor on the first frame after the seek */
+    }
     while (!a->qcount && !a->eof && !a->stop)
       pthread_cond_wait(&a->qcond, &a->qlock);
     if (a->stop || (!a->qcount && a->eof)) {
@@ -313,6 +325,8 @@ int audio_start(struct audio *a) {
   if (OH_AudioRenderer_Start(a->renderer) != AUDIOSTREAM_SUCCESS)
     return -1;
   a->started = 1;
+  if (a->volume != 1.0f)   /* task 3.2: a gesture landed before the renderer existed — honor it */
+    OH_AudioRenderer_SetVolume(a->renderer, a->volume);
   if (!a->tid) {   /* first start creates the thread; a resume from pause does not need a
                     * new one — the old one is parked on qcond, alive (running stays 1
                     * through pause for exactly this reason: close must still join it) */
@@ -393,6 +407,46 @@ long long audio_buffered_us(struct audio *a) {
   us = (long long)a->fill * 1000000LL / ((long long)a->rate * a->channels * 2);
   pthread_mutex_unlock(&a->rlock);
   return us;
+}
+
+void audio_set_volume(struct audio *a, double vol) {
+  if (vol < 0.0) vol = 0.0;
+  if (vol > 1.0) vol = 1.0;
+  a->volume = (float)vol;
+  if (a->renderer)
+    OH_AudioRenderer_SetVolume(a->renderer, a->volume);   /* the NDK call — see audio.h */
+}
+
+void audio_flush(struct audio *a) {
+  struct pkt_node *node;
+
+  pthread_mutex_lock(&a->qlock);
+  while ((node = a->qhead) != NULL) {   /* the queue owns its nodes (malloc) and its packets */
+    a->qhead = node->next;
+    av_packet_free(&node->pkt);
+    free(node);
+  }
+  a->qtail = NULL;
+  a->qcount = 0;
+  a->flush_req = 1;                     /* the decoder half runs on the audio thread (audio.h) */
+  pthread_cond_signal(&a->qcond);
+  pthread_mutex_unlock(&a->qlock);
+
+  pthread_mutex_lock(&a->rlock);
+  a->head = 0;
+  a->fill = 0;
+  pthread_cond_signal(&a->rcond_space); /* a producer parked on space wakes to the new emptiness */
+  pthread_mutex_unlock(&a->rlock);
+
+  pthread_mutex_lock(&a->slock);        /* Sonic's contract: the audio thread runs it, setSpeed
+                                         * takes slock — the flush honors the same lock */
+  if (a->sonic) {
+    sonicDestroyStream(a->sonic);
+    a->sonic = sonicCreateStream(a->rate, a->channels);
+    if (a->sonic)
+      sonicSetSpeed(a->sonic, (float)a->speed);
+  }
+  pthread_mutex_unlock(&a->slock);
 }
 
 int audio_set_speed(struct audio *a, double speed) {

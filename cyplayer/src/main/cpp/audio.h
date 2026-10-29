@@ -74,6 +74,16 @@ long long audio_clock_us(struct audio *a);
  * with no read-ahead queue, so on this path the ring IS the buffer).  Caller takes rlock. */
 long long audio_buffered_us(struct audio *a);
 
+/* Task 3.2's gesture verbs.  Volume [0,1] lands on the renderer's own SetVolume (the NDK call
+ * exists — native_audiorenderer.h:341); the value is stored so a prepare-before-play instance
+ * answers the gesture too, and start applies it once the renderer exists.  audio_flush is the
+ * seek's producer-side flush: the queue, the ring and Sonic are the producer's and are flushed
+ * here; the audio DECODER and the clock anchor belong to the audio thread, so that half is
+ * REQUESTED (flush_req) and runs on the thread's own wake-up — the same ownership rule the
+ * demuxer follows in playback.h. */
+void audio_set_volume(struct audio *a, double vol);
+void audio_flush(struct audio *a);
+
 /* Speed in [0.5, 2.0] — Sonic's speed/pitch pair (speed = tempo, pitch = the compensation
  * multiplier that restores the original pitch: 2x is setSpeed(2)+setPitch(0.5), the README's
  * own pairing).  Re-anchors the clock so the mapping stays honest across the change.

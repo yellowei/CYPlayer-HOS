@@ -238,6 +238,15 @@ export function playbackStatus(): PlaybackStatus {
   return native.playbackStatus();
 }
 
+/* Mirrors the .d.ts — see the note at the top of the file.  Task 3.2's gesture verbs. */
+export function seekTo(targetUs: number): void {
+  native.seekTo(targetUs);
+}
+
+export function setVolume(vol: number): void {
+  native.setVolume(vol);
+}
+
 /* Task 2.8: the ffmpeg command-line entry (D7).  Thin pass-through like the rest of this
  * file — args is the full argv including the program name, and the Promise resolves with
  * the CLI's exit code.  The queueing and the internal lock are the native side's (see the
@@ -278,3 +287,8 @@ export type { PlayerSettings } from './src/main/ets/PlayerCore';
  * re-exported rather than mirrored (the rule the PlayerCore block above states). */
 export { PanelModel, ControlPanel } from './src/main/ets/ControlPanel';
 export type { ControlPanelCallbacks } from './src/main/ets/ControlPanel';
+
+/* Task 3.2's gesture layer (ui-layer 手势控制) — the component and its testable model,
+ * re-exported on the same rule as the two blocks above. */
+export { GestureModel, GestureLayer } from './src/main/ets/GestureLayer';
+export type { GestureVerbs, GestureGate } from './src/main/ets/GestureLayer';

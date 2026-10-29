@@ -227,6 +227,13 @@ export interface PlaybackStatus {
 
 export function playbackStatus(): PlaybackStatus;
 
+/* Task 3.2's gesture verbs — fire-and-forget; the semantics (and which thread performs the
+ * seek) are cyplayer/src/main/cpp/playback.h's.  The panel sees the result through
+ * playbackStatus, which is also why these return nothing. */
+export function seekTo(targetUs: number): void;
+
+export function setVolume(vol: number): void;   /* [0, 1] */
+
 /* Task 2.7: the lifecycle split — prepare opens (nothing flows), play starts the flow,
  * pause/resume freeze and unfreeze, stop tears down (the instance is ready to prepare
  * anew).  prepare/play THROW with the reason — the ArkTS state machine catches and takes

@@ -1,0 +1,215 @@
+/*
+ * Task 3.2's gesture layer — the ui-layer spec's 手势控制 requirement (D1: the UI layer lives
+ * in the HAR).  The same split as ControlPanel.ets: GestureModel is the pure logic — the
+ * spec's scenarios run against it in ohosTest — and the @Component below is thin ArkUI
+ * gesture wiring over it.
+ *
+ * THE SPEC'S LIST, and where each verb lands:
+ *   左右滑动 seek      -> the bridge's seekTo (playback.h: the playback thread performs it);
+ *                        proportional to the swipe (按滑动量), full width = full duration.
+ *   右侧上下滑动 音量   -> the bridge's setVolume; 松手即生效 — the drag PREVIEWs, the release
+ *                        COMMITS (the spec's words, made literal in the model).
+ *   左侧上下滑动 亮度   -> window brightness via the window API (no system permission needed
+ *                        for the app's own window — the spec's parenthetical, so this is the
+ *                        path; the host wires setBrightness, the demo calls window).
+ *   单击显隐            -> 3.1's PanelModel.tap (the panel's scenario already owns it).
+ *   双击                -> the host's control delegate (the source project wired this on BOTH
+ *                        kernels — it is the one verb that is the host's, not the library's).
+ *   触发条件门          -> setGate: the host answers per gesture BEFORE recognition; a veto
+ *                        must not touch the others (the scenario says exactly that).
+ *   锁定后输入失效      -> the 锁屏 requirement's edge, owned here: locked = every gesture and
+ *                        panel input dead, only unlock works (the scenario: 锁定状态下左右
+ *                        滑动 → 进度不变).
+ *
+ * Feedback strings: the spec wants 进度反馈/音量反馈 during the gestures; the model PRODUCES
+ * the text (the test asserts it), the component shows it, and 3.5's 操作提示 component is
+ * where the styling lands.
+ */
+
+/* The verbs — the host wires them (the demo wires to the bridge; brightness is the window
+ * API, which the host performs — D11's in-library management). */
+export interface GestureVerbs {
+  seekTo: (targetUs: number) => void;
+  setVolume: (vol: number) => void;
+  setBrightness: (level: number) => void;
+  panelTap: () => void;
+  doubleTap: () => void;
+}
+
+/* The trigger-condition gate: gesture names are 'seek' | 'volume' | 'brightness' | 'tap' |
+ * 'doubleTap'.  Return false to veto that gesture's entry into recognition. */
+export type GestureGate = (gesture: string) => boolean;
+
+export class GestureModel {
+  volume: number = 1.0;          /* the renderer's full volume until a swipe says otherwise */
+  brightness: number = 1.0;      /* the window's own brightness, [0,1] */
+  locked: boolean = false;       /* the 锁屏 requirement's flag — see the header */
+  feedback: string = '';         /* the spec's 反馈 text; 3.5 styles the component that shows it */
+  private verbs: GestureVerbs;
+  private gate: GestureGate = () => true;
+  private positionUs: number = 0;
+  private durationUs: number = 0;
+  private previewVolume: number = -1;   /* the drag's running value; release commits it */
+
+  /* verbs is optional so the @Component below can give `model` a default (ArkTS wants the
+   * initializer); the no-op fallback is what a host that wires nothing gets. */
+  constructor(verbs?: GestureVerbs) {
+    this.verbs = verbs ?? ({ seekTo: () => {}, setVolume: () => {}, setBrightness: () => {},
+                              panelTap: () => {}, doubleTap: () => {} } as GestureVerbs);
+  }
+
+  setGate(fn: GestureGate): void { this.gate = fn; }
+
+  /* The model needs the current position/duration to answer a swipe — the component feeds
+   * them from playbackStatus (the bridge's numbers; no invented smoothing). */
+  setStatus(positionUs: number, durationUs: number): void {
+    this.positionUs = positionUs;
+    this.durationUs = durationUs;
+  }
+
+  /* 左右滑动 seek — dx in px, widthPx the surface width; full width = full duration.
+   * Right swipe forward.  The gate answers BEFORE recognition (the spec's wording). */
+  swipeHorizontal(dxPx: number, widthPx: number): string {
+    if (this.locked) {
+      this.feedback = 'locked';
+      return this.feedback;
+    }
+    if (!this.gate('seek'))
+      return '';
+    if (this.durationUs <= 0 || widthPx <= 0)
+      return '';
+    const deltaUs = Math.round(dxPx / widthPx * this.durationUs);
+    let target = this.positionUs + deltaUs;
+    if (target < 0) target = 0;
+    if (target > this.durationUs) target = this.durationUs;
+    this.verbs.seekTo(target);
+    this.feedback = 'seek ' + Math.round(deltaUs / 1000) + ' ms';
+    return this.feedback;
+  }
+
+  /* 上下滑动 — right side volume, left side brightness (the spec's split).  dy positive =
+   * finger moved DOWN = value down.  The drag previews; release() commits (松手即生效). */
+  dragVertical(dyPx: number, heightPx: number, side: string): string {
+    if (this.locked) {
+      this.feedback = 'locked';
+      return this.feedback;
+    }
+    if (side === 'right') {
+      if (!this.gate('volume'))
+        return '';
+      const delta = heightPx > 0 ? dyPx / heightPx : 0;
+      let v = this.volume - delta;          /* up = louder */
+      if (v < 0) v = 0;
+      if (v > 1) v = 1;
+      this.previewVolume = v;
+      this.feedback = 'volume ' + Math.round(v * 100) + '%';
+    } else {
+      if (!this.gate('brightness'))
+        return '';
+      const delta = heightPx > 0 ? dyPx / heightPx : 0;
+      let b = this.brightness - delta;      /* up = brighter */
+      if (b < 0) b = 0;
+      if (b > 1) b = 1;
+      this.brightness = b;
+      this.verbs.setBrightness(b);          /* brightness commits live — it is the window's
+                                             * own knob; volume is the one the spec says
+                                             * takes effect on release */
+      this.feedback = 'brightness ' + Math.round(b * 100) + '%';
+    }
+    return this.feedback;
+  }
+
+  release(): void {
+    if (this.previewVolume >= 0) {
+      this.volume = this.previewVolume;
+      this.verbs.setVolume(this.volume);    /* 松手即生效 — the commit lives here */
+      this.previewVolume = -1;
+    }
+  }
+
+  tap(): void {
+    if (this.locked) {
+      this.feedback = 'locked';
+      return;
+    }
+    if (!this.gate('tap'))
+      return;
+    this.verbs.panelTap();
+  }
+
+  doubleTap(): void {
+    if (this.locked) {
+      this.feedback = 'locked';
+      return;
+    }
+    if (!this.gate('doubleTap'))
+      return;
+    this.verbs.doubleTap();
+  }
+
+  /* The 锁屏 requirement: locked = gestures and panel input dead, only unlock works. */
+  lock(): void { this.locked = true; }
+
+  unlock(): void { this.locked = false; }
+}
+
+/* The wiring.  ArkUI resolves taps vs pans on its own (a pan needs movement, a tap is a clean
+ * click); the two TapGesture counts need priorityGesture so the double wins over the single.
+ * The side of a vertical drag is the touch's globalX vs the container's midline — the spec's
+ * 左/右 halves, measured on the screen, not on the component. */
+@Component
+export struct GestureLayer {
+  model: GestureModel = new GestureModel();
+  @State feedback: string = '';
+  private midline: number = 0;
+
+  build() {
+    Stack() {
+      /* The gesture surface is the whole area; children (the player, the panel) ride above it
+       * and consume their own taps — the panel's buttons must not also fire the layer's tap. */
+      Column()
+        .width('100%').height('100%')
+        .gesture(
+          PanGesture({ direction: PanDirection.Horizontal })
+            .onActionEnd((e: GestureEvent) => {
+              if (e.fingerList.length === 0)
+                return;
+              this.feedback = this.model.swipeHorizontal(e.offsetX, this.midline * 2);
+            })
+        )
+        .gesture(
+          PanGesture({ direction: PanDirection.Vertical })
+            .onActionEnd((e: GestureEvent) => {
+              if (e.fingerList.length === 0)
+                return;
+              const side = e.fingerList[0].globalX > this.midline ? 'right' : 'left';
+              this.feedback = this.model.dragVertical(e.offsetY, this.midline, side);
+              this.model.release();   /* one-shot drags: the release IS the end */
+            })
+        )
+        .gesture(
+          TapGesture({ count: 1 })
+            .onAction(() => { this.model.tap(); this.feedback = this.model.feedback; })
+        )
+        .priorityGesture(
+          TapGesture({ count: 2 })
+            .onAction(() => { this.model.doubleTap(); this.feedback = this.model.feedback; })
+        )
+
+      if (this.feedback !== '') {
+        Text(this.feedback)
+          .fontSize(14).fontColor(Color.White)
+          .padding(6).backgroundColor('#66000000').borderRadius(4)
+          /* The label must never eat input — the spec wants feedback shown DURING gestures,
+           * and a label that swallows the next touch breaks exactly that.  The injection
+           * test found this: a click at screen center lands on the centered label. */
+          .hitTestBehavior(HitTestMode.None)
+      }
+    }
+    .width('100%').height('100%')
+    .onAreaChange((_o: Area, n: Area) => {
+      const s = n.width as number;
+      this.midline = s / 2;   /* the spec's 左/右 halves are screen halves */
+    })
+  }
+}

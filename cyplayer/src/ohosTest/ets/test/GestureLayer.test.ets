@@ -1,0 +1,114 @@
+/*
+ * Task 3.2's tests — the ui-layer spec's 手势控制 scenarios, run against GestureModel (the
+ * pure logic; GestureLayer.ets states why the logic lives one floor below the pixels).  The
+ * scenarios verbatim, one test each:
+ *   左右滑动 seek        — progress moves BY THE SWEEP AMOUNT, feedback shown during.
+ *   上下滑动调音量        — right half, volume changes with the swipe, feedback shown, and
+ *                          松手即生效 — so the test asserts the commit lands on release, not
+ *                          on drag.  That phrase is the thing under test.
+ *   触发条件门否决手势     — a veto on one gesture: it does not fire, the others do.
+ *   锁定后手势失效 (锁屏)  — locked swipe: progress unchanged, lock feedback shown.
+ * Plus 双击 — the requirement names it (the task line lists it), so the delegate gets a test.
+ *
+ * The verbs are spies: the test wires its own GestureVerbs and records what the model calls.
+ * The @Component's gesture wiring itself is verified by the automated gesture-injection test
+ * in the entry module's ohosTest (the task's 含自动化手势注入测试 line).
+ */
+import { describe, it, expect } from '@ohos/hypium';
+import { GestureModel } from '../../../../Index';
+import { GestureVerbs } from '../../../../Index';
+
+export default function gestureLayerTest() {
+  describe('GestureLayer', () => {
+    it('swipe_moves_progress_by_the_swipe_amount', 0, () => {
+      const seeks: number[] = [];
+      const m = new GestureModel({
+        seekTo: (t: number) => { seeks.push(t); },
+        setVolume: (_v: number) => {}, setBrightness: (_l: number) => {},
+        panelTap: () => {}, doubleTap: () => {},
+      } as GestureVerbs);
+      m.setStatus(0, 10000000);
+      /* Full width = full duration (the model's stated mapping); half width = half of it. */
+      const fb = m.swipeHorizontal(540, 1080);
+      expect(seeks.length).assertEqual(1);
+      expect(seeks[0]).assertEqual(5000000);
+      expect(fb.indexOf('seek') >= 0).assertTrue();   /* 过程中显示进度反馈 */
+      /* And back: from 5 s, a half-width left swipe lands on 0. */
+      m.setStatus(5000000, 10000000);
+      m.swipeHorizontal(-540, 1080);
+      expect(seeks.length).assertEqual(2);
+      expect(seeks[1]).assertEqual(0);
+    })
+
+    it('right_half_vertical_swipe_commits_volume_on_release', 0, () => {
+      const vols: number[] = [];
+      const m = new GestureModel({
+        seekTo: (_t: number) => {},
+        setVolume: (v: number) => { vols.push(v); }, setBrightness: (_l: number) => {},
+        panelTap: () => {}, doubleTap: () => {},
+      } as GestureVerbs);
+      /* Finger moves DOWN half the height = volume down half.  The drag PREVIEWs: the verb
+       * must not have fired yet — 松手即生效 says the commit is the release's. */
+      const fb = m.dragVertical(600, 1200, 'right');
+      expect(fb.indexOf('volume') >= 0).assertTrue();  /* 显示反馈 */
+      expect(vols.length).assertEqual(0);              /* not yet */
+      m.release();
+      expect(vols.length).assertEqual(1);              /* 松手即生效 */
+      expect(vols[0]).assertEqual(0.5);
+      expect(m.volume).assertEqual(0.5);
+    })
+
+    it('gate_veto_stops_that_gesture_and_leaves_the_others', 0, () => {
+      const calls: string[] = [];
+      const m = new GestureModel({
+        seekTo: (_t: number) => { calls.push('seek'); },
+        setVolume: (_v: number) => { calls.push('volume'); },
+        setBrightness: (_l: number) => { calls.push('brightness'); },
+        panelTap: () => { calls.push('tap'); }, doubleTap: () => { calls.push('doubleTap'); },
+      } as GestureVerbs);
+      m.setStatus(0, 10000000);
+      m.setGate((g: string) => g !== 'volume');        /* the host vetoes volume only */
+      m.dragVertical(600, 1200, 'right');
+      m.release();                                     /* a release with nothing previewed
+                                                        * must not fire the vetoed verb */
+      expect(calls.length).assertEqual(0);             /* 该手势不生效 */
+      m.dragVertical(-600, 1200, 'left');              /* brightness: not vetoed, commits live */
+      m.swipeHorizontal(540, 1080);                   /* seek: not vetoed */
+      m.tap();                                        /* tap: not vetoed */
+      m.doubleTap();                                  /* doubleTap: not vetoed */
+      expect(calls.join(',')).assertEqual('brightness,seek,tap,doubleTap');  /* 其余手势不受影响 */
+    })
+
+    it('locked_swipe_does_not_move_progress_and_shows_lock_feedback', 0, () => {
+      const seeks: number[] = [];
+      const taps: number[] = [];
+      const m = new GestureModel({
+        seekTo: (_t: number) => { seeks.push(1); },
+        setVolume: (_v: number) => {}, setBrightness: (_l: number) => {},
+        panelTap: () => { taps.push(1); }, doubleTap: () => {},
+      } as GestureVerbs);
+      m.setStatus(3000000, 10000000);
+      m.lock();
+      const fb = m.swipeHorizontal(540, 1080);
+      expect(seeks.length).assertEqual(0);             /* 播放进度不变 */
+      expect(fb).assertEqual('locked');                /* 界面显示锁定状态反馈 */
+      m.tap();
+      expect(taps.length).assertEqual(0);              /* 锁定后…输入失效 — the panel's too */
+      m.unlock();
+      m.swipeHorizontal(540, 1080);
+      expect(seeks.length).assertEqual(1);             /* 仅解锁按钮可用 — and after unlock,
+                                                        * everything works again */
+    })
+
+    it('double_tap_fires_the_host_delegate', 0, () => {
+      let fired = 0;
+      const m = new GestureModel({
+        seekTo: (_t: number) => {}, setVolume: (_v: number) => {},
+        setBrightness: (_l: number) => {}, panelTap: () => {},
+        doubleTap: () => { fired++; },
+      } as GestureVerbs);
+      m.doubleTap();
+      expect(fired).assertEqual(1);
+    })
+  })
+}

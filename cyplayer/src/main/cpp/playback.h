@@ -81,6 +81,19 @@ void playback_clocks(long long *audio_us, long long *video_us);
  * -1 when it reports none.  All -1 when nothing is prepared. */
 void playback_status(long long *position_us, long long *buffered_us, long long *duration_us);
 
+/* Task 3.2's gesture verbs.  Seek: the UI thread sets the target (µs, absolute media time);
+ * the PLAYBACK thread performs it — the demuxer belongs to that thread (the audio thread
+ * consumes a queue, not the demuxer), so the seek lands at the top of the loop:
+ * av_seek_frame(container, -1, target, BACKWARD) — a PLAYER lands on the keyframe at/before
+ * the target and the decoder drops to the exact point (the subtitle module's no-BACKWARD
+ * choice was the reference CLI's input-seek semantics; a player does what a player does —
+ * D3's "seek 语义要做对" line).  Both decoders then flush (the audio half through
+ * audio_flush's request), the pacing anchor resets, the audio queue/ring/Sonic drain.
+ * Volume [0,1] forwards to the audio path (audio.h); a video-only source stores it — there
+ * is no audio to volume yet. */
+void playback_seek(long long target_us);
+void playback_set_volume(double vol);
+
 /* Stop, join, tear the pipeline down.  Idempotent when nothing is running. */
 void playback_stop(void);
 

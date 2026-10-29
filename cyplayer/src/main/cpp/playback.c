@@ -60,6 +60,9 @@ struct playback {
   int audio_index;                /* the audio stream's avformat index, -1 when none */
   double speed;                   /* [0.5, 2.0] — the user decision from the settings discussion */
   long long last_drawn_pts;       /* the video clock: pts of the last frame handed to the screen */
+  volatile long long seek_us;     /* task 3.2: the gesture seek — UI sets, the loop performs
+                                     (playback.h); -1 = none pending */
+  double volume;                  /* task 3.2 [0,1] — forwarded to the audio path (audio.h) */
 };
 
 static struct playback *g_pb;     /* single instance for 2.4 — see playback.h */
@@ -241,6 +244,21 @@ static void *playback_thread(void *opaque) {
       usleep(50000);
     if (p->stop)
       break;
+    if (p->seek_us >= 0) {
+      /* Task 3.2's seek, performed HERE — the demuxer belongs to this thread (playback.h).
+       * Container-level (stream_index -1): the timestamp is AV_TIME_BASE µs directly.
+       * BACKWARD: a player lands on the keyframe at/before the target and the decoder drops
+       * to the exact point — the subtitle module's no-BACKWARD choice was the reference
+       * CLI's input-seek semantics, not this decision. */
+      long long target = p->seek_us;
+      p->seek_us = -1;
+      if (av_seek_frame(p->src.fmt, -1, target, AVSEEK_FLAG_BACKWARD) >= 0) {
+        avcodec_flush_buffers(p->avctx);    /* this thread's decoder */
+        if (p->audio)
+          audio_flush(p->audio);            /* the audio half runs its own flush contract */
+        have_t0 = 0;                        /* pacing re-anchors on the first frame after */
+      }
+    }
     ret = av_read_frame(p->src.fmt, pkt);
     if (ret == AVERROR_EOF)
       break;
@@ -306,6 +324,8 @@ int playback_prepare(const char *url, int stream_index, char *err, size_t errlen
     snprintf(err, errlen, "out of memory");
     return -1;
   }
+  p->seek_us = -1;   /* no seek pending — the loop reads -1 as "none" (playback.h) */
+  p->volume = 1.0;   /* full until the gesture layer says otherwise */
   if (demux_open(url, &p->src, err, errlen) != 0) {
     free(p);
     return -1;
@@ -501,6 +521,23 @@ void playback_clocks(long long *audio_us, long long *video_us) {
   }
   *audio_us = p->audio ? audio_clock_us(p->audio) : -1;
   *video_us = p->last_drawn_pts;
+}
+
+void playback_seek(long long target_us) {
+  struct playback *p = g_pb;
+  if (p)
+    p->seek_us = target_us;   /* the loop performs it — see playback.h */
+}
+
+void playback_set_volume(double vol) {
+  struct playback *p = g_pb;
+  if (!p)
+    return;
+  if (vol < 0.0) vol = 0.0;
+  if (vol > 1.0) vol = 1.0;
+  p->volume = vol;
+  if (p->audio)
+    audio_set_volume(p->audio, vol);
 }
 
 void playback_status(long long *position_us, long long *buffered_us, long long *duration_us) {

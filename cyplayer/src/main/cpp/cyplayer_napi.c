@@ -717,6 +717,36 @@ static napi_value playbackStatus(napi_env env, napi_callback_info info) {
   return out;
 }
 
+/* Task 3.2's gesture verbs — thin marshals; the semantics (and the thread that performs the
+ * seek) are playback.h's.  Fire-and-forget: the panel polls playbackStatus to see the result. */
+static napi_value seekTo(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1];
+  int64_t us;
+
+  napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
+  if (argc < 1 || napi_get_value_int64(env, argv[0], &us) != napi_ok) {
+    napi_throw_error(env, NULL, "seekTo(targetUs: number) - absolute media time, microseconds");
+    return NULL;
+  }
+  playback_seek((long long)us);
+  return NULL;
+}
+
+static napi_value setVolume(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1];
+  double vol;
+
+  napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
+  if (argc < 1 || napi_get_value_double(env, argv[0], &vol) != napi_ok) {
+    napi_throw_error(env, NULL, "setVolume(vol: number) - vol in [0, 1]");
+    return NULL;
+  }
+  playback_set_volume(vol);
+  return NULL;
+}
+
 /* ---- Task 2.7: the event bridge and the lifecycle ---- */
 
 /* D7: native -> ArkTS events ride a threadsafe function (the same shape as the rgb bridge
@@ -1045,6 +1075,8 @@ static napi_value Init(napi_env env, napi_value exports) {
     { "setSpeed",  NULL, setSpeed,  NULL, NULL, NULL, napi_default, NULL },
     { "clocks",    NULL, clocks,    NULL, NULL, NULL, napi_default, NULL },
     { "playbackStatus", NULL, playbackStatus, NULL, NULL, NULL, napi_default, NULL },
+    { "seekTo",      NULL, seekTo,      NULL, NULL, NULL, napi_default, NULL },
+    { "setVolume",   NULL, setVolume,   NULL, NULL, NULL, napi_default, NULL },
     { "setEventCallback", NULL, setEventCallback, NULL, NULL, NULL, napi_default, NULL },
     { "prepare",   NULL, napi_prepare,  NULL, NULL, NULL, napi_default, NULL },
     { "play",      NULL, napi_play,     NULL, NULL, NULL, napi_default, NULL },
