@@ -20,6 +20,7 @@ import listSceneTest from './ListScene.test';
 import visibilityTest from './Visibility.test';
 import multiInstanceTest from './MultiInstance.test';
 import concurrencyTest from './Concurrency.test';
+import kernelATest from './KernelA.test';
 import settingsTest from './Settings.test';
 import abilityTest from './Ability.test';
 
@@ -87,5 +88,8 @@ export default function testsuite() {
   // mechanism (fill the registry, the 9th create refuses cleanly).  Settings still gets to be
   // last.
   concurrencyTest();
+  // Task 5.1: the unified control surface — one code path (the PlayerKernel interface) drives
+  // both kernels on the same local source; the observed sequences must match.
+  kernelATest();
   settingsTest();
 }

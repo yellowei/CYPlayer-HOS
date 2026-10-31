@@ -338,3 +338,9 @@ export { SubtitleModel, SubtitleView } from './src/main/ets/Subtitles';
  * rule; the list component's thin wiring feeds it the framework's visible-item callbacks. */
 export { VisibilityModel } from './src/main/ets/VisibilityModel';
 export type { VisibilityCb } from './src/main/ets/VisibilityModel';
+
+/* Task 5.1 (D13): the unified control surface — the interface both kernels implement (the
+ * spec's 统一控制动词: 同名同形, capability subset, no promised interchangeability) — and
+ * kernel A's adapter, re-exported on the same rule as the blocks above. */
+export { AVPlayerCore } from './src/main/ets/AVPlayerCore';
+export type { PlayerKernel } from './src/main/ets/PlayerKernel';

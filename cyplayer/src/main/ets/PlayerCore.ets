@@ -32,6 +32,7 @@
 import native from 'libcyplayer_native.so';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { isUiKey, uiDefault, setUiDefault } from './UiSettings';
+import { PlayerKernel } from './PlayerKernel';   /* task 5.1 (D13): the surface both kernels share */
 
 const DOMAIN = 0xC123;
 const TAG = 'cyplayer';
@@ -109,7 +110,7 @@ const liveInstances: PlayerCore[] = [];
 /* The global default for one key, read through the switch rather than a Record cast —
  * ArkTS treats interfaces nominally, and a cast to Record<string, ...> is the kind of thing
  * that compiles today and argues tomorrow. */
-function globalDefault(key: string): number | boolean | string {
+export function globalDefault(key: string): number | boolean | string {   /* exported for AVPlayerCore (5.1) */
   if (isUiKey(key))
     return uiDefault(key);   /* the UI layer's keys live in UiSettings's table (3.5) */
   switch (key) {
@@ -146,7 +147,7 @@ export function setGlobalDefault(key: string, value: number | boolean | string):
  * bridge is global; the event belongs to whoever is driving. */
 let nativeOwner: PlayerCore | null = null;
 
-export class PlayerCore {
+export class PlayerCore implements PlayerKernel {
   /* Task 4.1 (D10): 0 = the legacy default path (the single-instance rule that predates the
    * registry — the existing tests and the demo live here); 1+ = a registry instance, allocated
    * on first bind.  The instance lives independently of any surface — bind/unbind below. */
@@ -282,6 +283,31 @@ export class PlayerCore {
       native.destroyInstance(this.handle);   /* stop FIRST (the machine's own edges) */
       this.handle = 0;
     }
+  }
+
+  /* Task 5.1 (the unified surface, PlayerKernel): the direct verbs, handle-routed like
+   * applySetting — the registry instances drive their own, the legacy default keeps the
+   * legacy verbs.  The gesture layer's shape: fire-and-forget; the panel sees the result
+   * through status. */
+  seek(targetUs: number): void {
+    if (this.handle !== 0)
+      native.seekH(this.handle, targetUs);
+    else if (this === nativeOwner)
+      native.seekTo(targetUs);
+  }
+
+  setVolume(vol: number): void {
+    if (this.handle !== 0)
+      native.setVolumeH(this.handle, vol);
+    else if (this === nativeOwner)
+      native.setVolume(vol);
+  }
+
+  setSpeed(rate: number): void {
+    if (this.handle !== 0)
+      native.setSpeedH(this.handle, rate);
+    else if (this === nativeOwner)
+      native.setSpeed(rate);
   }
 
   /* The per-instance lifecycle — the same transition table (D9), the _h entry points. */
