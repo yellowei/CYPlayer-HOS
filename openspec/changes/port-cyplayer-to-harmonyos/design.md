@@ -117,6 +117,8 @@ Sonic 是纯 C 零移植成本，插在解码与 AudioRenderer 之间（与源�
 ### D10: 列表集成——播放器实例与视图解耦，bind/unbind 表面
 ArkUI List/LazyForEach 回收即表面销毁。设计：播放器实例生命周期独立于 XComponent；提供 bind(surface)/unbind()，表面重建后 re-bind 恢复（契约见 specs/list-playback、render-pipeline）。这是主打场景的架构级设计点，不是实现细节。
 
+D10 的落地边界（2026-10-31 探索定稿，4.2 实现）：**机制/状态分离**。存活项 = 实例结构里的状态机值、位置、倍速、音量/静音、已选轨道；不存活项 = 循环线程、demuxer/解码器/音频通道、渲染槽与缓冲窗口。unbind 拆右边、不碰左边：对播放中的实例，unbind 先 join 循环线程再释放（4.1 的 join 修复是这一步的前提），状态机值原样保留——库不改播放状态，起播/停止由集成方经可见性事件决定。两条竞态由此落定：缓冲中被回收 = unbind join 即取消（本地源秒回；网络源的 join 等待是真机观察点）；seek 中被回收 = 在途 seek 在旧机制上跑完、结果落进位置字段（存活项），re-bind 后位置正确。可见性判定按 specs 口径（LazyForEach 可见集），嵌套取内外两层交集，边沿触发——纯模型 + 薄接线，与 D11 断点模型同形。
+
 ### D11: 响应式 UI——ArkUI 断点体系 + 全屏走 window 方向 API
 手机/平板/折叠屏/2in1 用断点重排（非逐行翻译 Masonry 布局）；全屏切换用窗口方向 API（对应源项目 AppDelegate 契约——鸿蒙上库内自管，不要求宿主实现回调）。
 

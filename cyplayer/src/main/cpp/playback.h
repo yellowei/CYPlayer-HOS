@@ -44,8 +44,43 @@ void playback_resume(void);
 /* Task 3.6 grew the payload: subtitle events carry their display window (absolute media-time
  * µs — the house unit) because the display needs to know when to unshow; the older events
  * pass 0/0.  The .d.ts's PlayerEvent mirrors the two fields. */
+/* Task 4.1 (D10): the instance registry — the player instance lives independently of any
+ * surface.  Handles are 1-based; 0 means "the legacy default instance" (the first one the
+ * legacy entry points created), so every pre-4.1 call shape and test stays untouched.  The
+ * registry cap is provisional until 4.4 measures the real ceiling. */
+#define PLAYBACK_MAX_INSTANCES 8
+int  playback_create(void);                 /* 0 when the registry is full */
+void playback_destroy(int handle);          /* the instance is gone; its settings go with it */
+
+/* bind/unbind — D10's contract (specs/list-playback 回收与恢复).  bind attaches a renderer to
+ * the named XComponent surface (the surface must be live — ArkUI created it); unbind releases
+ * the render context and the surface reference.  The survival boundary (the spec's words):
+ * position/speed/volume/tracks stay on the instance; surface/context/buffers do not — they
+ * rebuild on re-bind. */
+int  playback_bind(int handle, const char *surface_id, int w, int h, char *err, size_t errlen);
+void playback_unbind(int handle);
+
+/* The lifecycle, per instance (the legacy entry points below delegate here with the default
+ * handle).  reset is the ArkTS machine's own edge (native holds no stopped-but-retained state),
+ * so there is no reset_h. */
+int  playback_prepare_h(int handle, const char *url, int stream_index, char *err, size_t errlen);
+int  playback_play_h(int handle, char *err, size_t errlen);
+void playback_pause_h(int handle);
+void playback_resume_h(int handle);
+void playback_stop_h(int handle);
+/* The survival-boundary verbs, per instance — these values SURVIVE unbind (the spec's list). */
+void playback_set_speed_h(int handle, double speed);
+void playback_set_volume_h(int handle, double vol);
+void playback_seek_h(int handle, long long target_us);
+void playback_select_audio_track_h(int handle, int stream_index);
+void playback_select_subtitle_track_h(int handle, int stream_index);
+void playback_status_h(int handle, long long *position_us, long long *buffered_us,
+                       long long *duration_us);   /* the survival test reads it per instance */
+
+/* The event payload grew `instance` (task 4.1) — the bridge is one JS callback for the whole
+ * process (D7); the ArkTS side routes by this field.  0 = the legacy default instance. */
 typedef void (*playback_event_fn)(const char *event, int code, const char *msg,
-                                  long long start_us, long long end_us);
+                                  long long start_us, long long end_us, int instance);
 void playback_set_event_cb(playback_event_fn fn);
 
 /* Task 3.5: emit an event on the same bridge from anywhere in the native side — the ui-layer
@@ -54,7 +89,7 @@ void playback_set_event_cb(playback_event_fn fn);
  * was built for — D7's tsfn).  Task 3.6's 'subtitle'/'subtitle-clear' ride it too (the
  * playback thread — the loop is the demuxer's owner).  No-op until the bridge is set. */
 void playback_emit_event(const char *event, int code, const char *msg,
-                         long long start_us, long long end_us);
+                         long long start_us, long long end_us, int instance);
 
 /* Task 3.6: the subtitle track switch — the track_req pattern (JS sets, the loop performs;
  * -1 is the loop's own 'no request' sentinel, so OFF is -2).  The loop opens the decoder for
@@ -79,7 +114,9 @@ void playback_set_mode(int mode);
  * the playback thread and must not block long — the NAPI layer registers a threadsafe-function
  * sink here; the ArkTS side builds a PixelMap per frame.  The fallback event is logged once, the
  * first time a session takes this path.  NULL sink: fallback frames are logged and skipped. */
-typedef void (*playback_rgb_sink_fn)(const uint8_t *rgba, int w, int h, int stride);
+/* Task 4.1 grew `instance` (the same routing field as the event bridge — 0 = the legacy
+ * default instance); the demo's callback lambda takes the extra param. */
+typedef void (*playback_rgb_sink_fn)(const uint8_t *rgba, int w, int h, int stride, int instance);
 void playback_set_rgb_sink(playback_rgb_sink_fn fn);
 
 /* Task 2.6: speed in [0.5, 2.0] — Sonic's speed/pitch pair on the audio path, pace division

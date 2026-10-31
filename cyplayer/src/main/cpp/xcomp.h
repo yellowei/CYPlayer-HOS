@@ -30,7 +30,24 @@ struct renderer;
 int xcomp_register(napi_env env, napi_value surface_id, napi_value width, napi_value height,
                    char *err, size_t errlen);
 
-/* The one renderer, created by xcomp_register; NULL before it runs. */
+/* The one renderer, created by xcomp_register; NULL before it runs.  Slot 0 — the legacy
+ * default instance (handle 0); the lifecycle callbacks serve this slot (the libraryname
+ * pattern's component).  Task 4.1's registry entries below are driven by explicit bind/unbind
+ * from ArkUI — the list scene's lifecycle is the ArkUI item's (onLoad binds, onDisAppear
+ * unbinds), not the callbacks'. */
 struct renderer *xcomp_renderer(void);
+
+/* Task 4.1 (D10): the registry.  bind creates a NEW renderer for the named LIVE surface
+ * (the surfaceId string from getXComponentSurfaceId(); ArkUI created it) and hands the pointer
+ * to the instance; unbind releases the render context and the window we created from the
+ * surfaceId (the survival boundary — the instance lives, the surface/context do not).  The
+ * window we create here is ours; detach destroys it (the register path's ownership rule). */
+int  xcomp_bind(int handle, const char *surface_id, int w, int h, struct renderer **out,
+                char *err, size_t errlen);
+void xcomp_unbind(int handle);
+
+/* Task 4.1's baseline counter: live render contexts (slot 0 + the registry entries in use).
+ * The 100-recycle-cycle test asserts this returns to its pre-scroll value. */
+int  xcomp_renderer_count(void);
 
 #endif /* CYPLAYER_XCOMP_H */

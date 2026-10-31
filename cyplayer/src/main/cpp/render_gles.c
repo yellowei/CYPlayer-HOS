@@ -420,3 +420,18 @@ void renderer_destroy(struct renderer *r) {
   pthread_mutex_destroy(&r->m);
   free(r);
 }
+
+/* Task 4.1: the EGL teardown, run by the thread that made the context current (the loop
+ * thread, on its exit) — the per-instance EGL is what the recycle leaked: eglGetDisplay/
+ * Initialize/CreateContext/CreateWindowSurface each hold driver fds (the emulator's GPU
+ * passthrough measured ~20 per instance via the 10-cycle fd counter, 2026-10-31).  The
+ * renderer_destroy comment has always said the teardown belongs here; this is the code. */
+void renderer_release_egl(struct renderer *r) {
+  if (!r || r->dpy == EGL_NO_DISPLAY)
+    return;
+  eglMakeCurrent(r->dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+  if (r->surf != EGL_NO_SURFACE) { eglDestroySurface(r->dpy, r->surf); r->surf = EGL_NO_SURFACE; }
+  if (r->ctx != EGL_NO_CONTEXT) { eglDestroyContext(r->dpy, r->ctx); r->ctx = EGL_NO_CONTEXT; }
+  eglTerminate(r->dpy);
+  r->dpy = EGL_NO_DISPLAY;
+}

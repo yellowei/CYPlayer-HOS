@@ -23,6 +23,17 @@
 static OH_NativeXComponent *g_xc;
 static struct renderer *g_r;
 
+/* Task 4.1 (D10): the registry.  Slot 0 is the legacy default (g_xc/g_r above — the callbacks
+ * serve it); registry entries (handle 1+) are driven by explicit bind/unbind from ArkUI. */
+#define XCOMP_MAX_SLOTS 8
+struct surface_entry {
+  unsigned long long id;         /* the surfaceId number, 0 = free slot */
+  OHNativeWindow *win;           /* ours (created from the surfaceId) — unbind destroys it */
+  struct renderer *r;            /* the bound instance's render context */
+  int handle;
+};
+static struct surface_entry g_entries[XCOMP_MAX_SLOTS];
+
 /* The header's `void* window` is the OHNativeWindow* the render layer attaches — verified
  * against the installed SDK header 2026-10-23 (OnSurfaceCreated's signature, line 572). */
 static void on_surface_created(OH_NativeXComponent *component, void *window) {
@@ -99,4 +110,69 @@ int xcomp_register(napi_env env, napi_value surface_id, napi_value width, napi_v
 
 struct renderer *xcomp_renderer(void) {
   return g_r;
+}
+
+/* Task 4.1 (D10): the registry's bind/unbind (the header states the contract).  The size comes
+ * from the ArkTS side (getXComponentSurfaceRect — the register path's rule: no other way to the
+ * size before the libraryname pattern). */
+int xcomp_bind(int handle, const char *surface_id, int w, int h, struct renderer **out,
+               char *err, size_t errlen) {
+  struct surface_entry *e = NULL;
+  unsigned long long id = strtoull(surface_id, NULL, 10);
+  int i;
+
+  err[0] = '\0';
+  if (!id || w <= 0 || h <= 0) {
+    snprintf(err, errlen, "bind: bad surface id '%s' or size %dx%d", surface_id, w, h);
+    return -1;
+  }
+  for (i = 0; i < XCOMP_MAX_SLOTS; i++)
+    if (g_entries[i].id && g_entries[i].handle == handle) { e = &g_entries[i]; break; }
+  if (!e)
+    for (i = 0; i < XCOMP_MAX_SLOTS; i++)
+      if (!g_entries[i].id) { e = &g_entries[i]; break; }
+  if (!e) { snprintf(err, errlen, "bind: the surface registry is full"); return -1; }
+  if (!e->id) {
+    if (OH_NativeWindow_CreateNativeWindowFromSurfaceId(id, &e->win) != 0 || !e->win) {
+      snprintf(err, errlen, "bind: CreateNativeWindowFromSurfaceId(%llu) failed", id);
+      return -1;
+    }
+    if (renderer_create(&e->r, err, errlen) != 0) {
+      OH_NativeWindow_DestroyNativeWindow(e->win);
+      e->win = NULL;
+      return -1;
+    }
+    e->id = id;
+    e->handle = handle;
+  }
+  if (renderer_attach(e->r, e->win, (unsigned int)w, (unsigned int)h, 1, err, errlen) != 0)
+    return -1;
+  *out = e->r;
+  OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "xcomp: bound instance %{public}d to %{public}llx %dx%d",
+               handle, id, w, h);
+  return 0;
+}
+
+int xcomp_renderer_count(void) {
+  int n = g_r ? 1 : 0;   /* slot 0 — the legacy default's renderer */
+  for (int i = 0; i < XCOMP_MAX_SLOTS; i++)
+    if (g_entries[i].r)
+      n++;
+  return n;
+}
+
+void xcomp_unbind(int handle) {
+  for (int i = 0; i < XCOMP_MAX_SLOTS; i++) {
+    struct surface_entry *e = &g_entries[i];
+    if (e->id && e->handle == handle) {
+      if (e->r)
+        renderer_destroy(e->r);          /* detach inside — it owns the window it attached */
+      e->r = NULL;
+      e->win = NULL;
+      e->id = 0;
+      e->handle = 0;
+      OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "xcomp: unbound instance %{public}d", handle);
+      return;
+    }
+  }
 }

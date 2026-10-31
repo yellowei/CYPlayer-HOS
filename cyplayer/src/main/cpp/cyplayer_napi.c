@@ -57,7 +57,7 @@
  * frame (D4's "回退路径用 ArkUI Image + PixelMap").  The per-frame copy is the fallback's cost —
  * the YUV main path is the one that must not pay it (design line 11). */
 typedef struct {
-  int w, h, stride;
+  int w, h, stride, instance;   /* instance: task 4.1's routing field (0 = the legacy default) */
   size_t len;
   uint8_t data[];              /* the RGBA pixels, copied here by the sink — the caller's buffer
                                   dies the moment the sink returns */
@@ -73,7 +73,7 @@ static void rgb_buf_finalize(napi_env env, void *info, void *hint) {
 
 static void rgb_call_js(napi_env env, napi_value js_cb, void *context, void *data) {
   rgb_pkt *pkt = (rgb_pkt *)data;
-  napi_value buf, w_v, h_v, s_v, global, argv[4];
+  napi_value buf, w_v, h_v, s_v, inst_v, global, argv[5];
 
   (void)context;
   if (!js_cb) { free(pkt); return; }   /* the tsfn is torn down — nothing to call */
@@ -85,13 +85,14 @@ static void rgb_call_js(napi_env env, napi_value js_cb, void *context, void *dat
   napi_create_int32(env, pkt->w, &w_v);
   napi_create_int32(env, pkt->h, &h_v);
   napi_create_int32(env, pkt->stride, &s_v);
-  argv[0] = buf; argv[1] = w_v; argv[2] = h_v; argv[3] = s_v;
+  napi_create_int32(env, pkt->instance, &inst_v);   /* task 4.1: the routing field */
+  argv[0] = buf; argv[1] = w_v; argv[2] = h_v; argv[3] = s_v; argv[4] = inst_v;
   napi_get_global(env, &global);
-  napi_call_function(env, global, js_cb, 4, argv, NULL);
+  napi_call_function(env, global, js_cb, 5, argv, NULL);
   /* the packet's lifetime now belongs to the ArrayBuffer's finalize */
 }
 
-static void rgb_sink(const uint8_t *rgba, int w, int h, int stride) {
+static void rgb_sink(const uint8_t *rgba, int w, int h, int stride, int instance) {
   rgb_pkt *pkt;
   size_t len = (size_t)h * (size_t)stride;
 
@@ -100,7 +101,7 @@ static void rgb_sink(const uint8_t *rgba, int w, int h, int stride) {
   pkt = malloc(offsetof(rgb_pkt, data) + len);
   if (!pkt)
     return;
-  pkt->w = w; pkt->h = h; pkt->stride = stride; pkt->len = len;
+  pkt->w = w; pkt->h = h; pkt->stride = stride; pkt->len = len; pkt->instance = instance;
   memcpy(pkt->data, rgba, len);
   if (napi_call_threadsafe_function(g_rgb_tsfn, pkt, napi_tsfn_nonblocking) != napi_ok)
     free(pkt);   /* queue full or closed — drop the frame; the fallback must not block the pipeline */
@@ -764,6 +765,216 @@ static napi_value selectAudioTrack(napi_env env, napi_callback_info info) {
   return NULL;
 }
 
+/* Task 4.1 (D10): the instance registry + the surface lifecycle. */
+static napi_value createInstance(napi_env env, napi_callback_info info) {
+  (void)info;
+  napi_value out;
+  napi_create_int32(env, playback_create(), &out);
+  return out;
+}
+
+/* Task 4.1's baseline counter (the 100-recycle-cycle test). */
+static napi_value rendererCount(napi_env env, napi_callback_info info) {
+  (void)info;
+  napi_value out;
+  napi_create_int32(env, xcomp_renderer_count(), &out);
+  return out;
+}
+
+static napi_value bindSurface(napi_env env, napi_callback_info info) {
+  size_t argc = 4;
+  napi_value argv[4];
+  int32_t handle, w = 0, h = 0;
+  char id_str[64];
+  size_t got = 0;
+  char err[128];
+
+  napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
+  if (argc < 4 || napi_get_value_int32(env, argv[0], &handle) != napi_ok ||
+      napi_get_value_string_utf8(env, argv[1], id_str, sizeof id_str, &got) != napi_ok || !got ||
+      napi_get_value_int32(env, argv[2], &w) != napi_ok ||
+      napi_get_value_int32(env, argv[3], &h) != napi_ok) {
+    napi_throw_error(env, NULL, "bindSurface(handle: number, surfaceId: string, width: number, height: number)");
+    return NULL;
+  }
+  if (playback_bind(handle, id_str, w, h, err, sizeof err) != 0) {
+    napi_throw_error(env, NULL, err);
+    return NULL;
+  }
+  return NULL;
+}
+
+static napi_value unbind(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1];
+  int32_t handle;
+
+  napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
+  if (argc < 1 || napi_get_value_int32(env, argv[0], &handle) != napi_ok) {
+    napi_throw_error(env, NULL, "unbind(handle: number)");
+    return NULL;
+  }
+  playback_unbind(handle);
+  return NULL;
+}
+
+/* Task 4.1: the per-instance lifecycle + the survival-boundary verbs.  Same shapes as the
+ * legacy entries, handle first (the .d.ts states the contract). */
+#define H_HANDLE1(call) \
+  size_t argc = 1; \
+  napi_value argv[1]; \
+  int32_t handle; \
+  napi_get_cb_info(env, info, &argc, argv, NULL, NULL); \
+  if (argc < 1 || napi_get_value_int32(env, argv[0], &handle) != napi_ok) { \
+    napi_throw_error(env, NULL, "handle: number expected"); \
+    return NULL; \
+  } \
+  call; \
+  return NULL;
+
+static napi_value pauseH(napi_env env, napi_callback_info info) { H_HANDLE1(playback_pause_h(handle)); }
+static napi_value resumeH(napi_env env, napi_callback_info info) { H_HANDLE1(playback_resume_h(handle)); }
+static napi_value stopH(napi_env env, napi_callback_info info) { H_HANDLE1(playback_stop_h(handle)); }
+static napi_value destroyH(napi_env env, napi_callback_info info) { H_HANDLE1(playback_destroy(handle)); }
+
+static napi_value prepareH(napi_env env, napi_callback_info info) {
+  size_t argc = 3;
+  napi_value argv[3];
+  int32_t handle, idx = 0;
+  char url[512];
+  size_t got = 0;
+  char err[256];
+
+  napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
+  if (argc < 2 || napi_get_value_int32(env, argv[0], &handle) != napi_ok ||
+      napi_get_value_string_utf8(env, argv[1], url, sizeof url, &got) != napi_ok || !got) {
+    napi_throw_error(env, NULL, "prepareH(handle: number, url: string, streamIndex?: number)");
+    return NULL;
+  }
+  if (argc > 2)
+    napi_get_value_int32(env, argv[2], &idx);
+  if (playback_prepare_h(handle, url, idx, err, sizeof err) != 0) {
+    napi_throw_error(env, NULL, err);
+    return NULL;
+  }
+  return NULL;
+}
+
+static napi_value playH(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1];
+  int32_t handle;
+  char err[256];
+
+  napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
+  if (argc < 1 || napi_get_value_int32(env, argv[0], &handle) != napi_ok) {
+    napi_throw_error(env, NULL, "playH(handle: number)");
+    return NULL;
+  }
+  if (playback_play_h(handle, err, sizeof err) != 0) {
+    napi_throw_error(env, NULL, err);
+    return NULL;
+  }
+  return NULL;
+}
+
+static napi_value setSpeedH(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value argv[2];
+  int32_t handle;
+  double v;
+
+  napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
+  if (argc < 2 || napi_get_value_int32(env, argv[0], &handle) != napi_ok ||
+      napi_get_value_double(env, argv[1], &v) != napi_ok) {
+    napi_throw_error(env, NULL, "setSpeedH(handle: number, rate: number)");
+    return NULL;
+  }
+  playback_set_speed_h(handle, v);
+  return NULL;
+}
+
+static napi_value setVolumeH(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value argv[2];
+  int32_t handle;
+  double v;
+
+  napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
+  if (argc < 2 || napi_get_value_int32(env, argv[0], &handle) != napi_ok ||
+      napi_get_value_double(env, argv[1], &v) != napi_ok) {
+    napi_throw_error(env, NULL, "setVolumeH(handle: number, vol: number)");
+    return NULL;
+  }
+  playback_set_volume_h(handle, v);
+  return NULL;
+}
+
+static napi_value seekH(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value argv[2];
+  int32_t handle;
+  int64_t t;
+
+  napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
+  if (argc < 2 || napi_get_value_int32(env, argv[0], &handle) != napi_ok ||
+      napi_get_value_int64(env, argv[1], &t) != napi_ok) {
+    napi_throw_error(env, NULL, "seekH(handle: number, targetUs: number)");
+    return NULL;
+  }
+  playback_seek_h(handle, (long long)t);
+  return NULL;
+}
+
+static napi_value selectAudioTrackH(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value argv[2];
+  int32_t handle, idx;
+
+  napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
+  if (argc < 2 || napi_get_value_int32(env, argv[0], &handle) != napi_ok ||
+      napi_get_value_int32(env, argv[1], &idx) != napi_ok) {
+    napi_throw_error(env, NULL, "selectAudioTrackH(handle: number, streamIndex: number)");
+    return NULL;
+  }
+  playback_select_audio_track_h(handle, idx);
+  return NULL;
+}
+
+static napi_value selectSubtitleTrackH(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value argv[2];
+  int32_t handle, idx;
+
+  napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
+  if (argc < 2 || napi_get_value_int32(env, argv[0], &handle) != napi_ok ||
+      napi_get_value_int32(env, argv[1], &idx) != napi_ok) {
+    napi_throw_error(env, NULL, "selectSubtitleTrackH(handle: number, streamIndex: number)");
+    return NULL;
+  }
+  playback_select_subtitle_track_h(handle, idx);
+  return NULL;
+}
+
+static napi_value statusH(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1], out, v;
+  int32_t handle;
+  long long pos = -1, buf = -1, dur = -1;
+
+  napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
+  if (argc < 1 || napi_get_value_int32(env, argv[0], &handle) != napi_ok) {
+    napi_throw_error(env, NULL, "statusH(handle: number)");
+    return NULL;
+  }
+  playback_status_h(handle, &pos, &buf, &dur);
+  napi_create_object(env, &out);
+  napi_create_int64(env, pos, &v); napi_set_named_property(env, out, "position_us", v);
+  napi_create_int64(env, buf, &v); napi_set_named_property(env, out, "buffered_us", v);
+  napi_create_int64(env, dur, &v); napi_set_named_property(env, out, "duration_us", v);
+  return out;
+}
+
 /* Task 3.6: the subtitle switch — the same shape, the .d.ts states the contract (-2 = off). */
 static napi_value selectSubtitleTrack(napi_env env, napi_callback_info info) {
   size_t argc = 1;
@@ -784,7 +995,8 @@ static napi_value selectSubtitleTrack(napi_env env, napi_callback_info info) {
 /* D7: native -> ArkTS events ride a threadsafe function (the same shape as the rgb bridge
  * above).  The state machine itself lives in ArkTS (D9); native reports "completed" at EOF
  * and the error edge stays synchronous — the caller asked for it and can carry it there. */
-typedef struct { char type[32]; int code; char msg[256]; long long start_us, end_us; } evt_pkt;
+typedef struct { char type[32]; int code; char msg[256]; long long start_us, end_us;
+                 int instance; } evt_pkt;
 static napi_threadsafe_function g_evt_tsfn;
 
 static void evt_call_js(napi_env env, napi_value js_cb, void *context, void *data) {
@@ -804,6 +1016,8 @@ static void evt_call_js(napi_env env, napi_value js_cb, void *context, void *dat
   napi_set_named_property(env, obj, "start_us", v);
   napi_create_int64(env, pkt->end_us, &v);
   napi_set_named_property(env, obj, "end_us", v);
+  napi_create_int32(env, pkt->instance, &v);            /* task 4.1: the routing field */
+  napi_set_named_property(env, obj, "instance", v);
   argv[0] = obj;
   napi_get_global(env, &global);
   napi_call_function(env, global, js_cb, 1, argv, NULL);
@@ -813,7 +1027,7 @@ static void evt_call_js(napi_env env, napi_value js_cb, void *context, void *dat
 /* Runs on the playback thread — enqueue and go, never block the pipeline (the rgb sink's
  * rule, same reason). */
 static void playback_event(const char *event, int code, const char *msg,
-                           long long start_us, long long end_us) {
+                           long long start_us, long long end_us, int instance) {
   evt_pkt *pkt;
 
   if (!g_evt_tsfn)
@@ -826,6 +1040,7 @@ static void playback_event(const char *event, int code, const char *msg,
   snprintf(pkt->msg, sizeof pkt->msg, "%s", msg ? msg : "");
   pkt->start_us = start_us;
   pkt->end_us = end_us;
+  pkt->instance = instance;   /* task 4.1: the ArkTS side routes by this */
   if (napi_call_threadsafe_function(g_evt_tsfn, pkt, napi_tsfn_nonblocking) != napi_ok)
     free(pkt);   /* queue full or closed — drop the event */
 }
@@ -1118,6 +1333,22 @@ static napi_value Init(napi_env env, napi_value exports) {
     { "setVolume",   NULL, setVolume,   NULL, NULL, NULL, napi_default, NULL },
     { "selectAudioTrack", NULL, selectAudioTrack, NULL, NULL, NULL, napi_default, NULL },
     { "selectSubtitleTrack", NULL, selectSubtitleTrack, NULL, NULL, NULL, napi_default, NULL },
+    { "createInstance", NULL, createInstance, NULL, NULL, NULL, napi_default, NULL },
+    { "rendererCount", NULL, rendererCount, NULL, NULL, NULL, napi_default, NULL },
+    { "bindSurface", NULL, bindSurface, NULL, NULL, NULL, napi_default, NULL },
+    { "unbind", NULL, unbind, NULL, NULL, NULL, napi_default, NULL },
+    { "prepareH", NULL, prepareH, NULL, NULL, NULL, napi_default, NULL },
+    { "playH", NULL, playH, NULL, NULL, NULL, napi_default, NULL },
+    { "pauseH", NULL, pauseH, NULL, NULL, NULL, napi_default, NULL },
+    { "resumeH", NULL, resumeH, NULL, NULL, NULL, napi_default, NULL },
+    { "stopH", NULL, stopH, NULL, NULL, NULL, napi_default, NULL },
+    { "destroyInstance", NULL, destroyH, NULL, NULL, NULL, napi_default, NULL },
+    { "setSpeedH", NULL, setSpeedH, NULL, NULL, NULL, napi_default, NULL },
+    { "setVolumeH", NULL, setVolumeH, NULL, NULL, NULL, napi_default, NULL },
+    { "seekH", NULL, seekH, NULL, NULL, NULL, napi_default, NULL },
+    { "selectAudioTrackH", NULL, selectAudioTrackH, NULL, NULL, NULL, napi_default, NULL },
+    { "selectSubtitleTrackH", NULL, selectSubtitleTrackH, NULL, NULL, NULL, napi_default, NULL },
+    { "statusH", NULL, statusH, NULL, NULL, NULL, napi_default, NULL },
     { "setEventCallback", NULL, setEventCallback, NULL, NULL, NULL, napi_default, NULL },
     { "prepare",   NULL, napi_prepare,  NULL, NULL, NULL, napi_default, NULL },
     { "play",      NULL, napi_play,     NULL, NULL, NULL, napi_default, NULL },

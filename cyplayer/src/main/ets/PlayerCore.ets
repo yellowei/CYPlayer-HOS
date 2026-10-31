@@ -75,6 +75,8 @@ interface NativePlayerEvent {
   message: string;
   start_us: number;   /* task 3.6: the subtitle display window (the .d.ts grew the fields) */
   end_us: number;
+  instance: number;   /* task 4.1 (D10): which instance the event belongs to — the dispatch
+                         routes by this; 0 = the legacy default */
 }
 
 /* The global defaults object (D8).  setGlobalDefault propagates to live instances'
@@ -145,6 +147,10 @@ export function setGlobalDefault(key: string, value: number | boolean | string):
 let nativeOwner: PlayerCore | null = null;
 
 export class PlayerCore {
+  /* Task 4.1 (D10): 0 = the legacy default path (the single-instance rule that predates the
+   * registry — the existing tests and the demo live here); 1+ = a registry instance, allocated
+   * on first bind.  The instance lives independently of any surface — bind/unbind below. */
+  handle: number = 0;
   private state: PlayerState = PlayerState.Idle;
   private overrides: Map<string, number | boolean | string> = new Map();
   private stateCb: ((s: PlayerState) => void) | null = null;
@@ -258,11 +264,86 @@ export class PlayerCore {
     return true;
   }
 
+  /* ---- task 4.1 (D10): the surface lifecycle + the per-instance path ---- */
+
+  bind(surfaceId: string, w: number, h: number): void {
+    if (this.handle === 0)
+      this.handle = native.createInstance();   /* the list scene's instances are registry ones */
+    native.bindSurface(this.handle, surfaceId, w, h);
+  }
+
+  unbind(): void {
+    if (this.handle !== 0)
+      native.unbind(this.handle);   /* the render context does not survive; the instance does */
+  }
+
+  destroy(): void {
+    if (this.handle !== 0) {
+      native.destroyInstance(this.handle);   /* stop FIRST (the machine's own edges) */
+      this.handle = 0;
+    }
+  }
+
+  /* The per-instance lifecycle — the same transition table (D9), the _h entry points. */
+  prepareOn(url: string, streamIndex?: number): boolean {
+    if (this.state !== PlayerState.Idle)
+      return false;
+    try {
+      native.prepareH(this.handle, url, streamIndex === undefined ? 0 : streamIndex);
+    } catch (e) {
+      this.toError((e as Error).message);
+      return true;
+    }
+    this.transition(PlayerState.Prepared);
+    return true;
+  }
+
+  playOn(): boolean {
+    if (this.state !== PlayerState.Prepared && this.state !== PlayerState.Paused)
+      return false;
+    if (this.state === PlayerState.Paused)
+      return this.resumeOn();
+    try {
+      native.playH(this.handle);
+    } catch (e) {
+      this.toError((e as Error).message);
+      return true;
+    }
+    this.transition(PlayerState.Playing);
+    return true;
+  }
+
+  pauseOn(): boolean {
+    if (this.state !== PlayerState.Playing)
+      return false;
+    native.pauseH(this.handle);
+    this.transition(PlayerState.Paused);
+    return true;
+  }
+
+  resumeOn(): boolean {
+    if (this.state !== PlayerState.Paused)
+      return false;
+    native.resumeH(this.handle);
+    this.transition(PlayerState.Playing);
+    return true;
+  }
+
+  stopOn(): boolean {
+    if (this.state === PlayerState.Idle)
+      return false;
+    native.stopH(this.handle);
+    this.transition(PlayerState.Stopped);
+    return true;
+  }
+
   /* The native event bridge hands events here (the NAPI tsfn lands them on the JS thread).
    * Only the instance that owns native takes them. */
   handleEvent(type: string, code: number, message: string,
               startUs: number, endUs: number): void {
-    if (this !== nativeOwner)
+    /* The dispatch already routed by handle (task 4.1); the nativeOwner check stays for the
+     * legacy default (the single-instance rule that predates the registry). */
+    if (this.handle === 0 && this !== nativeOwner)
       return;
     if (type === 'completed' && this.state === PlayerState.Playing) {
       this.transition(PlayerState.Completed);   /* the table's event edge */
@@ -316,8 +397,11 @@ export class PlayerCore {
  * bridge is a degraded player, not a broken import. */
 try {
   native.setEventCallback((ev: NativePlayerEvent) => {
+    /* Task 4.1 (D10): route by instance.  The bridge is one JS callback for the whole process
+     * (D7); each event names the instance it belongs to (0 = the legacy default). */
     for (const inst of liveInstances)
-      inst.handleEvent(ev.type, ev.code, ev.message, ev.start_us, ev.end_us);
+      if (inst.handle === ev.instance)
+        inst.handleEvent(ev.type, ev.code, ev.message, ev.start_us, ev.end_us);
   });
 } catch (e) {
   hilog.warn(DOMAIN, TAG, 'event bridge not wired: %{public}s', (e as Error).message);

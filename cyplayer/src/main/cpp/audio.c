@@ -43,6 +43,8 @@ struct pkt_node {
 };
 
 struct audio {
+  int handle;                    /* task 4.1: the playback instance this path belongs to —
+                                    the loading edges route through it on the shared bridge */
   /* decoder + resampler (the audio thread's tools) */
   struct AVCodecContext *ctx;
   struct AVFrame *frame;
@@ -140,9 +142,9 @@ static OH_AudioData_Callback_Result on_write(OH_AudioRenderer *renderer, void *u
   pthread_mutex_unlock(&a->rlock);
   /* The tsfn call is thread-safe by design (D7); emit outside the ring lock anyway. */
   if (dry)
-    playback_emit_event("buffering", 0, "");
+    playback_emit_event("buffering", 0, "", 0, 0, a->handle);
   if (refilled)
-    playback_emit_event("buffered", 0, "");
+    playback_emit_event("buffered", 0, "", 0, 0, a->handle);
   return AUDIO_DATA_CALLBACK_RESULT_VALID;
 }
 
@@ -342,10 +344,11 @@ static void *audio_thread(void *opaque) {
 /* ---- public ---- */
 
 struct audio *audio_open(const struct AVCodecParameters *par, int tb_num, int tb_den,
-                         char *err, size_t errlen) {
+                         int handle, char *err, size_t errlen) {
   int rate = par->sample_rate, channels = par->ch_layout.nb_channels;
   struct audio *a = calloc(1, sizeof(*a));
   if (!a) { snprintf(err, errlen, "audio: out of memory"); return NULL; }
+  a->handle = handle;   /* task 4.1: the bridge routes the loading edges by this */
   a->rate = rate;
   a->channels = channels;
   a->tb_num = tb_num;

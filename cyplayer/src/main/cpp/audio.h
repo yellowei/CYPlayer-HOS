@@ -42,7 +42,10 @@ struct audio;
  * started, thread not running); audio_start starts them.  The state machine's prepare must
  * be able to open without flowing (idle -> prepared), and pause must be able to stop the
  * flow without tearing down.  Returns NULL on failure with the reason in err. */
+/* Task 4.1: `handle` is the playback instance this path belongs to — the loading edges
+ * ('buffering'/'buffered') route through it on the shared bridge. */
 struct audio *audio_open(const struct AVCodecParameters *par, int tb_num, int tb_den,
+                         int handle,
                          char *err, size_t errlen);
 
 /* Start the renderer and the thread (from audio_open's created state, and again after

@@ -16,9 +16,16 @@ export interface Injected {
   taps: number;
   doubleTaps: number;
   bpTiers: string[];       /* task 3.4: the tier names the page's observer pushed, in order */
+  listReady: boolean;      /* task 4.1: the page's LazyForEach stage is mounted + measured */
+  lifecycleRssKb: number;  /* task 4.1: one full instance lifecycle's steady RSS delta, measured
+                            * by the page (create→bind→prepare→play→stop→unbind→destroy) — the
+                            * ceiling the 100-cycle test's RSS growth must not exceed */
   bpMarker: MarkerPos;     /* task 3.4: the marker's PHYSICAL center in px — it moves with the
                             * window (rotation swaps the display, resize shrinks it), so the test
                             * reads it fresh before every injection instead of computing it */
+  scrollCmd: ((dir: string) => void) | null;  /* task 4.1: the page registers its List scroller
+                            * here and the test calls it — shell-free recycle driving (the
+                            * delegator's spawns contaminate the counters under test) */
 }
 
 export interface MarkerPos {
@@ -27,7 +34,7 @@ export interface MarkerPos {
 }
 
 export const recorder: Injected = { seek: [], volume: [], brightness: [], taps: 0, doubleTaps: 0,
-  bpTiers: [], bpMarker: { x: 0, y: 0 } };
+  bpTiers: [], bpMarker: { x: 0, y: 0 }, listReady: false, lifecycleRssKb: -1, scrollCmd: null };
 
 export function resetRecorder(): void {
   recorder.seek = [];
@@ -36,5 +43,6 @@ export function resetRecorder(): void {
   recorder.taps = 0;
   recorder.doubleTaps = 0;
   recorder.bpTiers = [];
-  /* bpMarker is NOT reset — the page owns it and it is the window's truth, not test state. */
+  /* bpMarker / listReady / lifecycleRssKb / scrollCmd are NOT reset — the page owns them and
+   * they are the stage's truth, not test state. */
 }

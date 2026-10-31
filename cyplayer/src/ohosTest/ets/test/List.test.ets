@@ -16,6 +16,7 @@ import menuPanelTest from './MenuPanel.test';
 import breakpointTest from './Breakpoint.test';
 import uiSettingsTest from './UiSettings.test';
 import subtitlesTest from './Subtitles.test';
+import listSceneTest from './ListScene.test';
 import settingsTest from './Settings.test';
 import abilityTest from './Ability.test';
 
@@ -69,5 +70,8 @@ export default function testsuite() {
   // Task 3.6's display end: the model's half is pure, the live half owns native alone (the
   // single-instance rule — it owns it the moment it prepares, and releases on stop).
   subtitlesTest();
+  // Task 4.1's list stage: the page hosts the LazyForEach, the test scrolls 100 cycles and
+  // checks the counters.  It runs last-but-one (the long one), before Settings gets to be last.
+  listSceneTest();
   settingsTest();
 }

@@ -51,5 +51,8 @@ int  renderer_draw(struct renderer *r, const unsigned char *y, int ystride,
                    const unsigned char *u, int ustride, const unsigned char *v, int vstride,
                    int w, int h);
 void renderer_destroy(struct renderer *r);
+/* Task 4.1: the EGL teardown, run by the thread that made the context current (the loop
+ * thread, on its exit) before renderer_destroy's bookkeeping runs. */
+void renderer_release_egl(struct renderer *r);
 
 #endif /* CYPLAYER_RENDER_GLES_H */

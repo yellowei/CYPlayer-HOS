@@ -198,7 +198,7 @@ export function stopVideo(): void;
  * ArkTS side builds a PixelMap per frame and shows it via an Image component (D4).  The buffer
  * is only valid during the call — copy what you keep. */
 export function setRgbFallbackCallback(cb: (buffer: ArrayBuffer, width: number, height: number,
-                                            stride: number) => void): void;
+                                            stride: number, instance: number) => void): void;
 
 /* Task 2.6: speed in [0.5, 2.0] — Sonic's speed/pitch pair on the audio path (pitch is the
  * compensation multiplier that keeps the tone), pace division on the video-only path.
@@ -261,7 +261,40 @@ export interface PlayerEvent {
   start_us: number;  /* task 3.6: the subtitle display window, absolute media-time µs —
                       * the house unit; 0/0 on the older event types */
   end_us: number;
+  instance: number;  /* task 4.1 (D10): which instance the event belongs to — 0 = the legacy
+                      * default; the ArkTS side routes PlayerCore instances by this */
 }
+
+/* Task 4.1 (D10): the instance registry + the surface lifecycle.  createInstance returns the
+ * handle (0 when the registry is full); bindSurface attaches the instance's renderer to a LIVE
+ * XComponent surface (throw with the reason on failure); unbind releases the render context
+ * and the surface reference.  The survival boundary is the spec's (list-playback): position/
+ * speed/volume/tracks stay on the instance; surface/context/buffers rebuild on re-bind. */
+export function createInstance(): number;
+export function rendererCount(): number;   /* task 4.1: live render contexts — the baseline counter */
+export function bindSurface(handle: number, surfaceId: string, width: number, height: number): void;
+export function unbind(handle: number): void;
+
+/* Task 4.1: the per-instance lifecycle + the survival-boundary verbs (playback.h states the
+ * thread rules; the state machine stays ArkTS-side — D9).  prepare/play throw with the reason
+ * like their legacy twins.  statusH answers the same shape as playbackStatus. */
+export function prepareH(handle: number, url: string, streamIndex?: number): void;
+export function playH(handle: number): void;
+export function pauseH(handle: number): void;
+export function resumeH(handle: number): void;
+export function stopH(handle: number): void;
+export function destroyInstance(handle: number): void;
+export function setSpeedH(handle: number, rate: number): void;
+export function setVolumeH(handle: number, vol: number): void;
+export function seekH(handle: number, targetUs: number): void;
+export function selectAudioTrackH(handle: number, streamIndex: number): void;
+export function selectSubtitleTrackH(handle: number, streamIndex: number): void;
+export interface InstanceStatus {
+  position_us: number;
+  buffered_us: number;
+  duration_us: number;
+}
+export function statusH(handle: number): InstanceStatus;
 
 /* Task 3.6: the subtitle track switch (specs 字幕轨) — the avformat index of a SUBTITLE
  * stream, or -2 for off.  The request pattern (playback.h): JS sets, the playback loop

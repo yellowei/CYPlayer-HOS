@@ -316,6 +316,15 @@ export { attachBreakpoint } from './src/main/ets/BreakpointObserver';
 
 /* Task 3.5's customization surface (settings-api 可定制项) and the loading/feedback components
  * — the pure model and the resolve layer, re-exported on the same rule as the blocks above. */
+/* Task 4.1 (D10): the instance registry + the surface lifecycle — thin pass-throughs like the
+ * rest of this file (the .d.ts states the contract; PlayerCore drives them). */
+export function createInstance(): number { return native.createInstance(); }
+export function bindSurface(handle: number, surfaceId: string, w: number, h: number): void {
+  native.bindSurface(handle, surfaceId, w, h);
+}
+export function unbind(handle: number): void { native.unbind(handle); }
+export function rendererCount(): number { return native.rendererCount(); }
+
 export { LoadingModel, resolveUi, uiDefault, setUiDefault, isUiKey, UI_KEYS } from './src/main/ets/UiSettings';
 export type { UiStyle } from './src/main/ets/UiSettings';
 export { LoadingIndicator } from './src/main/ets/LoadingIndicator';

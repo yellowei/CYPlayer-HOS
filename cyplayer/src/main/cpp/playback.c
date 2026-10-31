@@ -13,6 +13,7 @@
 #include "demux.h"
 #include "audio.h"
 #include "subtitles.h"   /* task 3.6: the live subtitle path — the strip + the timing rule */
+#include "xcomp.h"       /* task 4.1: the surface registry (D10's bind side) */
 
 #include <errno.h>
 #include <stdio.h>
@@ -46,6 +47,11 @@
 #define LOG_TAG    "cyplayer"
 
 struct playback {
+  int handle;                     /* task 4.1: 0 = the legacy default instance; 1+ = registry.
+                                     The instance lives independently of any surface (D10). */
+  struct renderer *r;             /* task 4.1: this instance's render context — built on bind,
+                                     released on unbind (the survival boundary: it does NOT
+                                     survive; position/speed/volume/tracks do) */
   struct demux_source src;
   AVCodecContext *avctx;
   AVFrame *frame;
@@ -72,7 +78,95 @@ struct playback {
   AVCodecContext *sub_avctx;      /* the subtitle decoder, opened on this thread */
 };
 
-static struct playback *g_pb;     /* single instance for 2.4 — see playback.h */
+static struct playback *g_pb;     /* the DEFAULT instance (handle 0) — the legacy entry points
+                                     drive this one; the pre-4.1 call shapes stay untouched */
+
+/* ---- task 4.1: the instance registry (D10) ---- */
+
+static struct playback *g_inst[PLAYBACK_MAX_INSTANCES];
+
+/* The loop's sentinels — the struct's zero is 0, and 0 is a real stream index (3.6 measured
+ * the cost of forgetting this) — plus the survival-boundary defaults (volume/speed: the spec's
+ * list of what lives through unbind starts at these).  Both create and the legacy prepare
+ * call this. */
+static void init_defaults(struct playback *p) {
+  p->seek_us = -1;
+  p->track_req = -1;
+  p->sub_req = -1;
+  p->sub_index = -1;
+  p->audio_index = -1;
+  p->volume = 1.0;
+  p->speed = 1.0;
+}
+
+static struct playback *resolve(int handle) {
+  if (handle == 0)
+    return g_pb;
+  if (handle >= 1 && handle <= PLAYBACK_MAX_INSTANCES)
+    return g_inst[handle - 1];
+  return NULL;
+}
+
+int playback_create(void) {
+  struct playback *p;
+  int i;
+
+  for (i = 0; i < PLAYBACK_MAX_INSTANCES; i++) {
+    if (!g_inst[i]) {
+      p = calloc(1, sizeof *p);
+      if (!p)
+        return 0;
+      p->handle = i + 1;
+      init_defaults(p);
+      g_inst[i] = p;
+      return p->handle;
+    }
+  }
+  return 0;   /* the registry is full — the cap is 4.4's to measure; this one is provisional */
+}
+
+/* The instance is gone; its settings go with it.  The caller (the ArkTS machine) stops FIRST —
+ * the spec's 实例销毁释放资源 counts (threads, audio sessions, render contexts) are the proof
+ * that stop really released them. */
+void playback_destroy(int handle) {
+  struct playback *p = resolve(handle);
+
+  if (!p || p == g_pb)
+    return;                       /* the default instance is not a registry slot */
+  if (p->prepared || p->th)
+    return;                       /* not torn down — stop first (the machine's own edges) */
+  for (int i = 0; i < PLAYBACK_MAX_INSTANCES; i++)
+    if (g_inst[i] == p)
+      g_inst[i] = NULL;
+  free(p);
+}
+
+/* D10's bind/unbind — the xcomp registry does the surface work; the instance keeps the
+ * renderer pointer it is handed (the loop draws through p->r, falling back to the default
+ * slot for the legacy instance).  The survival boundary: the render context does NOT survive
+ * unbind; position/speed/volume/tracks (the instance's own fields) do. */
+int playback_bind(int handle, const char *surface_id, int w, int h, char *err, size_t errlen) {
+  struct playback *p = resolve(handle);
+  struct renderer *r = NULL;
+
+  if (!p) {
+    snprintf(err, errlen, "bind: no such instance");
+    return -1;
+  }
+  if (xcomp_bind(handle, surface_id, w, h, &r, err, errlen) != 0)
+    return -1;
+  p->r = r;
+  return 0;
+}
+
+void playback_unbind(int handle) {
+  struct playback *p = resolve(handle);
+
+  if (!p)
+    return;
+  xcomp_unbind(handle);
+  p->r = NULL;
+}
 
 static playback_event_fn g_event_cb;   /* task 2.7: the ArkTS event bridge (playback.h) */
 
@@ -83,9 +177,9 @@ void playback_set_event_cb(playback_event_fn fn) {
 /* Task 3.5: the shared emit entry (the header states the callers).  The completed edge above
  * keeps its own direct call — it checks !p->stop first, which is this function's business. */
 void playback_emit_event(const char *event, int code, const char *msg,
-                         long long start_us, long long end_us) {
+                         long long start_us, long long end_us, int instance) {
   if (g_event_cb)
-    g_event_cb(event, code, msg, start_us, end_us);
+    g_event_cb(event, code, msg, start_us, end_us, instance);
 }
 
 static playback_rgb_sink_fn g_rgb_sink;   /* set by the NAPI layer — see playback.h */
@@ -125,7 +219,7 @@ static void rgb_fallback(struct playback *p, AVFrame *f) {
                        f->width, f->height, AV_PIX_FMT_RGBA, SWS_POINT, NULL, NULL, NULL);
   if (sws) {
     if (sws_scale(sws, (const uint8_t *const *)f->data, f->linesize, 0, f->height, dst, dst_ls) > 0)
-      g_rgb_sink(rgba, f->width, f->height, dst_ls[0]);
+      g_rgb_sink(rgba, f->width, f->height, dst_ls[0], p->handle);
     sws_freeContext(sws);
   } else {
     OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, LOG_TAG,
@@ -228,7 +322,8 @@ static void drain_draw(struct playback *p, struct renderer *r, int *have_t0,
 
 static void *playback_thread(void *opaque) {
   struct playback *p = (struct playback *)opaque;
-  struct renderer *r = xcomp_renderer();
+  struct renderer *r = p->r ? p->r : xcomp_renderer();   /* task 4.1: the instance's own; the
+                                                           * legacy default falls back to slot 0 */
   AVPacket *pkt;
   int have_t0 = 0;
   struct timespec t0;
@@ -273,7 +368,7 @@ static void *playback_thread(void *opaque) {
           audio_flush(p->audio);            /* the audio half runs its own flush contract */
         if (p->sub_avctx) {
           avcodec_flush_buffers(p->sub_avctx);
-          playback_emit_event("subtitle-clear", 0, "", 0, 0);  /* 不残留旧字幕 (the spec) */
+          playback_emit_event("subtitle-clear", 0, "", 0, 0, p->handle);  /* 不残留 (the spec) */
         }
         have_t0 = 0;                        /* pacing re-anchors on the first frame after */
       }
@@ -324,7 +419,7 @@ static void *playback_thread(void *opaque) {
         }
       }
       OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "subtitle switch: routing -> %{public}d", p->sub_index);
-      playback_emit_event("subtitle-clear", 0, "", 0, 0);
+      playback_emit_event("subtitle-clear", 0, "", 0, 0, p->handle);
     }
     ret = av_read_frame(p->src.fmt, pkt);
     if (ret == AVERROR_EOF)
@@ -354,7 +449,7 @@ static void *playback_thread(void *opaque) {
         if (subtitles_event_from_packet(pkt, &sub,
                 p->src.fmt->streams[p->sub_index]->time_base,
                 &s, &e, text, sizeof text))
-          playback_emit_event("subtitle", 0, text, s, e);
+          playback_emit_event("subtitle", 0, text, s, e, p->handle);
         avsubtitle_free(&sub);
       }
     }
@@ -376,11 +471,14 @@ static void *playback_thread(void *opaque) {
    * not "the last packet was read".  The hold below keeps the last frame on screen until stop,
    * which is what the UI layer's replay entry screenshots. */
   if (!p->stop && g_event_cb)
-    g_event_cb("completed", 0, "", 0, 0);
+    g_event_cb("completed", 0, "", 0, 0, p->handle);
   OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "playback: EOF, holding until stop");
   while (!p->stop)
     usleep(100000);
 
+  if (p->r && r)
+    renderer_release_egl(r);   /* task 4.1: the instance's own EGL dies with this thread (the
+                                  legacy slot-0 fallback belongs to the demo and stays) */
   av_packet_free(&pkt);
   return NULL;
 }
@@ -389,35 +487,21 @@ static void *playback_thread(void *opaque) {
  * software decoder is the emulator's only path (the goldens' yuv420p is what the render layer
  * eats); the hardware path's buffers are not app-addressable here — pinned in
  * HwDecode.test.ets.  No renderer required at this edge: headless prepare is the test shape. */
-int playback_prepare(const char *url, int stream_index, char *err, size_t errlen) {
-  struct playback *p;
+/* The shared body.  `p` is already allocated (the legacy path allocates its default instance;
+ * the registry path's create did).  On failure the core closes what it opened and leaves the
+ * struct alone — the caller decides whether the struct dies (legacy) or lives (registry). */
+static int prepare_core(struct playback *p, const char *url, int stream_index,
+                        char *err, size_t errlen) {
   const AVStream *st;
   const AVCodec *codec;
   int ret;
 
   err[0] = '\0';
-  if (g_pb) {
-    snprintf(err, errlen, "playback already running (single-instance until 4.1 — 2.8's lock is the command entry's, not multi-instance)");
-    return -1;
-  }
   if (!url || !url[0]) {
     snprintf(err, errlen, "no url given");
     return -1;
   }
-
-  p = calloc(1, sizeof *p);
-  if (!p) {
-    snprintf(err, errlen, "out of memory");
-    return -1;
-  }
-  p->seek_us = -1;   /* no seek pending — the loop reads -1 as "none" (playback.h) */
-  p->volume = 1.0;   /* full until the gesture layer says otherwise */
-  p->track_req = -1; /* no switch pending — same convention (task 3.3) */
-  p->sub_req = -1;   /* task 3.6: same sentinel — without this the block runs once at startup
-                        (the struct's zero is 0, and 0 is a real stream index) */
-  p->sub_index = -1;
   if (demux_open(url, &p->src, err, errlen) != 0) {
-    free(p);
     return -1;
   }
   if (stream_index < 0 || (unsigned int)stream_index >= p->src.fmt->nb_streams) {
@@ -458,13 +542,12 @@ int playback_prepare(const char *url, int stream_index, char *err, size_t errlen
    * that will not open costs us sound, not the picture.  Created, not started — the start
    * is playback_play's (the 2.7 split; audio.h). */
   p->audio_index = -1;
-  p->speed = 1.0;
   for (unsigned int i = 0; i < p->src.fmt->nb_streams; i++) {
     const AVStream *as = p->src.fmt->streams[i];
     if (as->codecpar->codec_type != AVMEDIA_TYPE_AUDIO)
       continue;
     p->audio_index = (int)i;
-    p->audio = audio_open(as->codecpar, as->time_base.num, as->time_base.den, err, errlen);
+    p->audio = audio_open(as->codecpar, as->time_base.num, as->time_base.den, p->handle, err, errlen);
     if (!p->audio) {
       OH_LOG_Print(LOG_APP, LOG_WARN, LOG_DOMAIN, LOG_TAG,
                    "playback: audio open failed (%{public}s) — video-only this session", err);
@@ -474,7 +557,6 @@ int playback_prepare(const char *url, int stream_index, char *err, size_t errlen
   }
 
   p->prepared = 1;
-  g_pb = p;
   OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "playback: prepared %{public}s[%{public}d]",
                url, stream_index);
   return 0;
@@ -485,16 +567,46 @@ fail_src:
   if (p->avctx)
     avcodec_free_context(&p->avctx);
   demux_close(&p->src);
-  free(p);
   return -1;
+}
+
+int playback_prepare(const char *url, int stream_index, char *err, size_t errlen) {
+  struct playback *p;
+  int ret;
+
+  if (g_pb) {
+    snprintf(err, errlen, "playback already running (the DEFAULT instance is single — the multi-instance path is createInstance, task 4.1)");
+    return -1;
+  }
+  p = calloc(1, sizeof *p);
+  if (!p) {
+    snprintf(err, errlen, "out of memory");
+    return -1;
+  }
+  init_defaults(p);
+  ret = prepare_core(p, url, stream_index, err, errlen);
+  if (ret != 0) {
+    free(p);
+    return -1;
+  }
+  g_pb = p;   /* handle 0 — the legacy entry points' default */
+  return 0;
+}
+
+int playback_prepare_h(int handle, const char *url, int stream_index, char *err, size_t errlen) {
+  struct playback *p = resolve(handle);
+
+  if (!p || p == g_pb) {
+    snprintf(err, errlen, "prepare_h: no such registry instance");
+    return -1;
+  }
+  return prepare_core(p, url, stream_index, err, errlen);   /* the struct lives through failure */
 }
 
 /* Task 2.7's play — the prepared -> playing edge: start the audio path, start the thread.
  * The renderer is optional here (headless); if one exists its mode is whatever
  * playback_set_mode last set (the demo's) — mode is the renderer's, not the instance's. */
-int playback_play(char *err, size_t errlen) {
-  struct playback *p = g_pb;
-
+static int play_core(struct playback *p, char *err, size_t errlen) {
   err[0] = '\0';
   if (!p || !p->prepared) {
     snprintf(err, errlen, "play: nothing prepared");
@@ -518,6 +630,9 @@ int playback_play(char *err, size_t errlen) {
   return 0;
 }
 
+int playback_play(char *err, size_t errlen) { return play_core(g_pb, err, errlen); }
+int playback_play_h(int handle, char *err, size_t errlen) { return play_core(resolve(handle), err, errlen); }
+
 /* 2.4's original entry, kept for the demo: prepare + play.  It keeps the old contract that
  * the surface must be registered first (the demo's onLoad guarantees it); prepare/play
  * themselves are headless-legal for the tests. */
@@ -539,9 +654,7 @@ int playback_start(const char *url, int stream_index, int mode, char *err, size_
  * Resume releases the renderer FIRST (data starts flowing), then the video flag — the other
  * order would let the video thread race ahead of a still-frozen audio clock and pay for it
  * in dropped frames at the first sample after resume. */
-void playback_pause(void) {
-  struct playback *p = g_pb;
-
+static void pause_core(struct playback *p) {
   if (!p || p->prepared)
     return;   /* nothing playing to pause */
   p->paused = 1;
@@ -550,9 +663,7 @@ void playback_pause(void) {
   OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "playback: paused");
 }
 
-void playback_resume(void) {
-  struct playback *p = g_pb;
-
+static void resume_core(struct playback *p) {
   if (!p || p->prepared)
     return;
   if (p->audio)
@@ -561,11 +672,43 @@ void playback_resume(void) {
   OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "playback: resumed");
 }
 
+void playback_pause(void) { pause_core(g_pb); }
+void playback_pause_h(int handle) { pause_core(resolve(handle)); }
+void playback_resume(void) { resume_core(g_pb); }
+void playback_resume_h(int handle) { resume_core(resolve(handle)); }
+
 void playback_set_mode(int mode) {
   struct renderer *r = xcomp_renderer();
   OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "playback: set mode %{public}d", mode);
   if (r)
     renderer_set_mode(r, mode);
+}
+
+/* Tear the resources down; the struct itself survives for a registry instance (the instance
+ * lives independently of the surface — D10), and the legacy default frees as it always did. */
+static void stop_core(struct playback *p) {
+  if (!p)
+    return;
+  p->stop = 1;
+  if (p->th)
+    pthread_join(p->th, NULL);   /* the loop sees stop and exits — join it, so the frees below
+                                  * happen after the thread is gone AND destroy's guard is
+                                  * honest: unjoined, p->th stayed set, the registry filled
+                                  * after 8 recycles, and the 100-cycle test measured exactly
+                                  * that leak (threads 14 -> 2).  The old condition (!prepared)
+                                  * was inverted — it joined only when there was no thread. */
+  p->th = 0;
+  audio_close(p->audio);   /* joins the audio thread, stops the renderer, frees the path */
+  p->audio = NULL;
+  if (p->sub_avctx)
+    avcodec_free_context(&p->sub_avctx);
+  if (p->frame)
+    av_frame_free(&p->frame);
+  if (p->avctx)
+    avcodec_free_context(&p->avctx);
+  demux_close(&p->src);
+  p->prepared = 0;
+  OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "playback: stopped");
 }
 
 void playback_stop(void) {
@@ -574,31 +717,30 @@ void playback_stop(void) {
   if (!p)
     return;
   g_pb = NULL;
-  p->stop = 1;
-  if (!p->prepared)
-    pthread_join(p->th, NULL);   /* prepared-but-never-played has no thread to join */
-  audio_close(p->audio);   /* joins the audio thread, stops the renderer, frees the path */
-  if (p->frame)
-    av_frame_free(&p->frame);
-  if (p->avctx)
-    avcodec_free_context(&p->avctx);
-  demux_close(&p->src);
-  free(p);
-  OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "playback: stopped");
+  stop_core(p);
+  free(p);   /* the legacy default's lifecycle always ended here */
+}
+
+void playback_stop_h(int handle) {
+  struct playback *p = resolve(handle);
+
+  if (!p || p == g_pb)
+    return;   /* the default instance is not a registry slot */
+  stop_core(p);   /* the instance lives on — its settings are the survival boundary */
 }
 
 /* Task 2.6: speed in [0.5, 2.0] — the range the settings discussion settled on.  On the
  * audio path it is Sonic's speed/pitch pair (audio.h); on the video-only path the pace
  * division (pace() above).  Safe to call during playback. */
-void playback_set_speed(double speed) {
-  struct playback *p = g_pb;
-
+static void set_speed_core(struct playback *p, double speed) {
   if (!p || speed < 0.5 || speed > 2.0)
     return;
   p->speed = speed;
   if (p->audio)
     audio_set_speed(p->audio, speed);
 }
+void playback_set_speed(double speed) { set_speed_core(g_pb, speed); }
+void playback_set_speed_h(int handle, double speed) { set_speed_core(resolve(handle), speed); }
 
 /* The two clocks, microseconds — the sync measurement reads these (audio.h: audio is the
  * hardware truth; video is the last frame handed to the screen). */
@@ -613,14 +755,14 @@ void playback_clocks(long long *audio_us, long long *video_us) {
   *video_us = p->last_drawn_pts;
 }
 
-void playback_seek(long long target_us) {
-  struct playback *p = g_pb;
+static void seek_core(struct playback *p, long long target_us) {
   if (p)
     p->seek_us = target_us;   /* the loop performs it — see playback.h */
 }
+void playback_seek(long long target_us) { seek_core(g_pb, target_us); }
+void playback_seek_h(int handle, long long target_us) { seek_core(resolve(handle), target_us); }
 
-void playback_set_volume(double vol) {
-  struct playback *p = g_pb;
+static void set_volume_core(struct playback *p, double vol) {
   if (!p)
     return;
   if (vol < 0.0) vol = 0.0;
@@ -629,9 +771,10 @@ void playback_set_volume(double vol) {
   if (p->audio)
     audio_set_volume(p->audio, vol);
 }
+void playback_set_volume(double vol) { set_volume_core(g_pb, vol); }
+void playback_set_volume_h(int handle, double vol) { set_volume_core(resolve(handle), vol); }
 
-void playback_select_audio_track(int stream_index) {
-  struct playback *p = g_pb;
+static void select_audio_track_core(struct playback *p, int stream_index) {
   if (!p)
     return;
   /* The JS thread sets the flag; the playback thread performs it (the demuxer is its own —
@@ -640,30 +783,41 @@ void playback_select_audio_track(int stream_index) {
   p->track_req = stream_index;
   OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "track switch: requested %{public}d", stream_index);
 }
+void playback_select_audio_track(int stream_index) { select_audio_track_core(g_pb, stream_index); }
+void playback_select_audio_track_h(int handle, int stream_index) { select_audio_track_core(resolve(handle), stream_index); }
 
 /* Task 3.6: the subtitle switch — the same request pattern (the header states it; -2 = off
  * because -1 is the loop's sentinel).  The index is validated in the loop, where nb_streams
  * is read by the thread that owns the format context. */
-void playback_select_subtitle_track(int stream_index) {
-  struct playback *p = g_pb;
+static void select_subtitle_track_core(struct playback *p, int stream_index) {
   if (!p)
     return;
   p->sub_req = stream_index;
   OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "subtitle switch: requested %{public}d", stream_index);
 }
+void playback_select_subtitle_track(int stream_index) { select_subtitle_track_core(g_pb, stream_index); }
+void playback_select_subtitle_track_h(int handle, int stream_index) { select_subtitle_track_core(resolve(handle), stream_index); }
 
-void playback_status(long long *position_us, long long *buffered_us, long long *duration_us) {
-  struct playback *p = g_pb;
+static void status_core(struct playback *p, long long *position_us, long long *buffered_us,
+                        long long *duration_us) {
   long long audio_us, video_us;
 
   if (!p) {
     *position_us = *buffered_us = *duration_us = -1;
     return;
   }
-  playback_clocks(&audio_us, &video_us);
+  audio_us = p->audio ? audio_clock_us(p->audio) : -1;   /* the clocks' own rule (audio.h) */
+  video_us = p->last_drawn_pts;
   *position_us = p->audio ? audio_us : video_us;
   *buffered_us = (p->audio && *position_us >= 0) ? *position_us + audio_buffered_us(p->audio)
                                                  : *position_us;
   *duration_us = p->src.fmt && p->src.fmt->duration != AV_NOPTS_VALUE
                ? p->src.fmt->duration : -1;
+}
+void playback_status(long long *position_us, long long *buffered_us, long long *duration_us) {
+  status_core(g_pb, position_us, buffered_us, duration_us);
+}
+void playback_status_h(int handle, long long *position_us, long long *buffered_us,
+                       long long *duration_us) {
+  status_core(resolve(handle), position_us, buffered_us, duration_us);
 }

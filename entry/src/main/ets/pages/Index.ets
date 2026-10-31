@@ -175,7 +175,9 @@ struct Index {
       onReplay: () => { this.panelReplay(); },
       /* onFullscreen left unset — the panel performs D11's window flip itself. */
     };
-    setRgbFallbackCallback((buf: ArrayBuffer, w: number, h: number, stride: number) => {
+    setRgbFallbackCallback((buf: ArrayBuffer, w: number, h: number, stride: number,
+                            instance: number) => {
+      void instance;   /* task 4.1: the routing field — the demo is the default instance */
       try {
         /* InitializationOptions has no stride field — createPixelMapSync wants packed rows.
          * The native side's dst stride is w*4 (playback.c's swscale), so the buffer usually
