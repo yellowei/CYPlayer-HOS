@@ -332,3 +332,8 @@ export { LoadingIndicator } from './src/main/ets/LoadingIndicator';
 /* Task 3.6's subtitle display end (the 字幕轨 requirement's other half) — same split, same
  * rule: the model is pure, the component is thin, both re-exported. */
 export { SubtitleModel, SubtitleView } from './src/main/ets/Subtitles';
+
+/* Task 4.2's visibility model (the 可见性驱动策略 core, D10) — pure, re-exported on the same
+ * rule; the list component's thin wiring feeds it the framework's visible-item callbacks. */
+export { VisibilityModel } from './src/main/ets/VisibilityModel';
+export type { VisibilityCb } from './src/main/ets/VisibilityModel';

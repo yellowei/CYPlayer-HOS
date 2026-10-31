@@ -379,14 +379,19 @@ export class PlayerCore {
       this.settingsCb(key, value);
   }
 
-  /* Apply to native where a primitive exists today (speed, mode — on the instance that owns
-   * native).  The rest are stored; the pipeline that consumes them is 2.8's (header note). */
+  /* Apply to native where a primitive exists — task 4.2 routes this by handle: the registry's
+   * instances apply their own settings (the spec's 实例设置互不覆盖), the legacy default (the
+   * nativeOwner, handle 0) keeps the legacy verbs.  renderMode stays nativeOwner-only (no
+   * per-instance mode verb yet; the spec's isolation scenario is speed).  The rest are stored;
+   * the pipeline that consumes them is 2.8's (header note). */
   private applySetting(key: string, value: number | boolean | string): void {
-    if (this !== nativeOwner)
-      return;
-    if (key === 'speed' && this.state !== PlayerState.Idle)
-      native.setSpeed(value as number);
-    if (key === 'renderMode')
+    if (key === 'speed' && this.state !== PlayerState.Idle) {
+      if (this.handle !== 0)
+        native.setSpeedH(this.handle, value as number);
+      else if (this === nativeOwner)
+        native.setSpeed(value as number);
+    }
+    if (key === 'renderMode' && this === nativeOwner)
       native.setMode(value as number);
   }
 }

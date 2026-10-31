@@ -26,6 +26,21 @@ export interface Injected {
   scrollCmd: ((dir: string) => void) | null;  /* task 4.1: the page registers its List scroller
                             * here and the test calls it — shell-free recycle driving (the
                             * delegator's spawns contaminate the counters under test) */
+  testSurfaces: TestSurfaces;  /* task 4.2: three tiny surfaces the page reports on onLoad —
+                            * the test is the integrator (its own PlayerCores bind here); the
+                            * page is just the surface provider */
+}
+
+export interface TestSurfaces {
+  a: SurfaceRef;
+  b: SurfaceRef;
+  rebind: SurfaceRef;
+}
+
+export interface SurfaceRef {
+  id: string;
+  w: number;
+  h: number;
 }
 
 export interface MarkerPos {
@@ -34,7 +49,9 @@ export interface MarkerPos {
 }
 
 export const recorder: Injected = { seek: [], volume: [], brightness: [], taps: 0, doubleTaps: 0,
-  bpTiers: [], bpMarker: { x: 0, y: 0 }, listReady: false, lifecycleRssKb: -1, scrollCmd: null };
+  bpTiers: [], bpMarker: { x: 0, y: 0 }, listReady: false, lifecycleRssKb: -1, scrollCmd: null,
+  testSurfaces: { a: { id: '', w: 0, h: 0 }, b: { id: '', w: 0, h: 0 },
+                  rebind: { id: '', w: 0, h: 0 } } };
 
 export function resetRecorder(): void {
   recorder.seek = [];
@@ -43,6 +60,6 @@ export function resetRecorder(): void {
   recorder.taps = 0;
   recorder.doubleTaps = 0;
   recorder.bpTiers = [];
-  /* bpMarker / listReady / lifecycleRssKb / scrollCmd are NOT reset — the page owns them and
-   * they are the stage's truth, not test state. */
+  /* bpMarker / listReady / lifecycleRssKb / scrollCmd / testSurfaces are NOT reset — the page
+   * owns them and they are the stage's truth, not test state. */
 }

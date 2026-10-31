@@ -37,7 +37,7 @@ import { fileIo as fs } from '@kit.CoreFileKit';
 import { abilityDelegatorRegistry } from '@kit.TestKit';
 import { GestureModel, GestureLayer, BreakpointTracker, BreakpointTier, LayoutPanel,
   breakpointForWidth, PlayerCore, resolveUi, uiDefault, UiStyle } from '../../../../../Index';
-import { recorder } from '../../shared/InjectionRecorder';
+import { recorder, SurfaceRef } from '../../shared/InjectionRecorder';
 
 /* The page's own minimal data source (LazyForEach's contract) — 20 items, the spec's list.
  * The static set never changes, so the listener slots exist to satisfy the interface and
@@ -80,6 +80,9 @@ struct Index {
   private spareCtrl: XComponentController = new XComponentController();
   private listScroller: ListScroller = new ListScroller();
   private scrollCursor: number = 0;
+  private testCtrlA: XComponentController = new XComponentController();
+  private testCtrlB: XComponentController = new XComponentController();
+  private testCtrlR: XComponentController = new XComponentController();
   private fixturePath: string = '';
   private style: UiStyle = resolveUi(uiDefault);
 
@@ -201,6 +204,19 @@ struct Index {
     } catch (e) {
       return '';
     }
+  }
+
+  /* Task 4.2: the test's surfaces report through here — the test is the integrator, the page
+   * is just the surface provider. */
+  private reportTestSurface(which: string, ctrl: XComponentController): void {
+    const rect = ctrl.getXComponentSurfaceRect();
+    const ref: SurfaceRef = { id: ctrl.getXComponentSurfaceId(), w: rect.surfaceWidth, h: rect.surfaceHeight };
+    if (which === 'a')
+      recorder.testSurfaces.a = ref;
+    else if (which === 'b')
+      recorder.testSurfaces.b = ref;
+    else
+      recorder.testSurfaces.rebind = ref;
   }
 
   private async realPid(): Promise<number> {
@@ -326,6 +342,21 @@ struct Index {
           .width(2).height(2)
           .position({ x: -10, y: -10 })
           .onLoad(() => { this.runSpareLifecycle(this.spareCtrl); })
+
+        /* Task 4.2: the test's surfaces — tiny, offscreen, live; the test binds its own
+         * PlayerCores to them (the page never touches these players). */
+        XComponent({ id: 'test_a', type: XComponentType.SURFACE, controller: this.testCtrlA })
+          .width(2).height(2)
+          .position({ x: -10, y: -20 })
+          .onLoad(() => { this.reportTestSurface('a', this.testCtrlA); })
+        XComponent({ id: 'test_b', type: XComponentType.SURFACE, controller: this.testCtrlB })
+          .width(2).height(2)
+          .position({ x: -10, y: -30 })
+          .onLoad(() => { this.reportTestSurface('b', this.testCtrlB); })
+        XComponent({ id: 'test_rebind', type: XComponentType.SURFACE, controller: this.testCtrlR })
+          .width(2).height(2)
+          .position({ x: -10, y: -40 })
+          .onLoad(() => { this.reportTestSurface('rebind', this.testCtrlR); })
       }
       .width('100%').height('55%')
 

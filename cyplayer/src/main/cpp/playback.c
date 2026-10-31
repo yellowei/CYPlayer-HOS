@@ -67,6 +67,11 @@ struct playback {
   int audio_index;                /* the audio stream's avformat index, -1 when none */
   double speed;                   /* [0.5, 2.0] — the user decision from the settings discussion */
   long long last_drawn_pts;       /* the video clock: pts of the last frame handed to the screen */
+  long long survived_position_us; /* task 4.2 (D10): the master position, copied from the clock
+                                   * each loop iteration — the clocks are mechanism (they die on
+                                   * unbind); this field is state, it survives.  status_core
+                                   * reports THIS, so the position reads the same live and after
+                                   * a recycle. */
   volatile long long seek_us;     /* task 3.2: the gesture seek — UI sets, the loop performs
                                      (playback.h); -1 = none pending */
   double volume;                  /* task 3.2 [0,1] — forwarded to the audio path (audio.h) */
@@ -90,6 +95,7 @@ static struct playback *g_inst[PLAYBACK_MAX_INSTANCES];
  * list of what lives through unbind starts at these).  Both create and the legacy prepare
  * call this. */
 static void init_defaults(struct playback *p) {
+  p->survived_position_us = 0;   /* task 4.2: the state that outlives the mechanism (D10) */
   p->seek_us = -1;
   p->track_req = -1;
   p->sub_req = -1;
@@ -164,6 +170,30 @@ void playback_unbind(int handle) {
 
   if (!p)
     return;
+  /* D10 (task 4.2): unbind tears down the MECHANISM on a playing instance — join the loop
+   * first (the EGL teardown belongs to that thread and runs on its exit, before the renderer
+   * is freed below), then close the audio path, the decoders, the demuxer, free the surface.
+   * The STATE survives: the state machine value, survived_position_us, speed, volume, the
+   * selected tracks — the library does not auto-change the play state (the spec); the
+   * integrator's policy drives the next play/stop.  The page's stop-then-unbind policy lands
+   * here already stopped; the spec's race scenarios land here mid-flight. */
+  if (p->th) {
+    p->stop = 1;
+    pthread_join(p->th, NULL);
+    p->th = 0;
+  }
+  if (p->audio) {
+    audio_close(p->audio);
+    p->audio = NULL;
+  }
+  if (p->frame)
+    av_frame_free(&p->frame);
+  if (p->avctx)
+    avcodec_free_context(&p->avctx);
+  if (p->sub_avctx)
+    avcodec_free_context(&p->sub_avctx);
+  demux_close(&p->src);
+  p->prepared = 0;
   xcomp_unbind(handle);
   p->r = NULL;
 }
@@ -354,6 +384,7 @@ static void *playback_thread(void *opaque) {
       usleep(50000);
     if (p->stop)
       break;
+    p->survived_position_us = p->audio ? audio_clock_us(p->audio) : p->last_drawn_pts;
     if (p->seek_us >= 0) {
       /* Task 3.2's seek, performed HERE — the demuxer belongs to this thread (playback.h).
        * Container-level (stream_index -1): the timestamp is AV_TIME_BASE µs directly.
@@ -808,7 +839,8 @@ static void status_core(struct playback *p, long long *position_us, long long *b
   }
   audio_us = p->audio ? audio_clock_us(p->audio) : -1;   /* the clocks' own rule (audio.h) */
   video_us = p->last_drawn_pts;
-  *position_us = p->audio ? audio_us : video_us;
+  *position_us = p->survived_position_us;   /* task 4.2: the field, not the live clock — the
+                                             * clocks are mechanism; the field is state (D10) */
   *buffered_us = (p->audio && *position_us >= 0) ? *position_us + audio_buffered_us(p->audio)
                                                  : *position_us;
   *duration_us = p->src.fmt && p->src.fmt->duration != AV_NOPTS_VALUE

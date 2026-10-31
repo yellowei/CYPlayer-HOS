@@ -17,6 +17,8 @@ import breakpointTest from './Breakpoint.test';
 import uiSettingsTest from './UiSettings.test';
 import subtitlesTest from './Subtitles.test';
 import listSceneTest from './ListScene.test';
+import visibilityTest from './Visibility.test';
+import multiInstanceTest from './MultiInstance.test';
 import settingsTest from './Settings.test';
 import abilityTest from './Ability.test';
 
@@ -73,5 +75,12 @@ export default function testsuite() {
   // Task 4.1's list stage: the page hosts the LazyForEach, the test scrolls 100 cycles and
   // checks the counters.  It runs last-but-one (the long one), before Settings gets to be last.
   listSceneTest();
+  // Task 4.2's visibility model is pure (VisibilityModel.ets imports nothing) — the spec's
+  // enter / edge-no-repeat / nested-intersection scenarios run here; Settings still gets to
+  // be last.
+  visibilityTest();
+  // Task 4.2's device scenarios — the test is the integrator on the page's test surfaces (the
+  // pure half is Visibility.test above).  Settings still gets to be last.
+  multiInstanceTest();
   settingsTest();
 }
