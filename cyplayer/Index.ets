@@ -206,9 +206,10 @@ export function stopVideo(): void {
   native.stopVideo();
 }
 
-/* Mirrors the .d.ts — see the note at the top of the file. */
+/* Mirrors the .d.ts — see the note at the top of the file.  Task 4.1: the payload grew the
+ * instance field (the ArkTS routing); the mirror follows the .d.ts. */
 export function setRgbFallbackCallback(cb: (buffer: ArrayBuffer, width: number, height: number,
-                                            stride: number) => void): void {
+                                            stride: number, instance: number) => void): void {
   native.setRgbFallbackCallback(cb);
 }
 

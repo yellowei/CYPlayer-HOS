@@ -9,6 +9,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
 import { image } from '@kit.ImageKit';
+import { router } from '@kit.ArkUI';
 import { CYPLAYER_SCAFFOLD, avVersion, depsReport, smbProbe, DepsReport, SmbProbeResult,
   registerXComponent, playVideo, setMode, stopVideo, setRgbFallbackCallback,
   audioSpike, AudioSpikeResult, setSpeed, clocks, ClocksResult,
@@ -243,6 +244,11 @@ struct Index {
         .fontSize(14)
 
       Divider().margin({ top: 8, bottom: 8 })
+
+      /* Task 4.3: the demo list page — the integrator's play-on-enter/stop-on-leave policy
+       * through the visibility events (the source project's 主打场景). */
+      Button('list demo — the 主打场景')
+        .onClick(() => { router.pushUrl({ url: 'pages/ListDemo' }); })
 
       Button('avVersion()')
         .onClick(() => {
