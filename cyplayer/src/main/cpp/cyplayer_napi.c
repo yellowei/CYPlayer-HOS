@@ -960,7 +960,7 @@ static napi_value statusH(napi_env env, napi_callback_info info) {
   size_t argc = 1;
   napi_value argv[1], out, v;
   int32_t handle;
-  long long pos = -1, buf = -1, dur = -1;
+  long long pos = -1, buf = -1, dur = -1, drawn = -1, dropped = -1;
 
   napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
   if (argc < 1 || napi_get_value_int32(env, argv[0], &handle) != napi_ok) {
@@ -972,6 +972,10 @@ static napi_value statusH(napi_env env, napi_callback_info info) {
   napi_create_int64(env, pos, &v); napi_set_named_property(env, out, "position_us", v);
   napi_create_int64(env, buf, &v); napi_set_named_property(env, out, "buffered_us", v);
   napi_create_int64(env, dur, &v); napi_set_named_property(env, out, "duration_us", v);
+  /* Task 4.4: the sync counters — the spec's criterion reads these, not the screen. */
+  playback_counters_h(handle, &drawn, &dropped);
+  napi_create_int64(env, drawn, &v); napi_set_named_property(env, out, "frames_drawn", v);
+  napi_create_int64(env, dropped, &v); napi_set_named_property(env, out, "frames_dropped", v);
   return out;
 }
 

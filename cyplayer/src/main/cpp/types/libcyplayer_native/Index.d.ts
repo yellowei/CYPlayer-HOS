@@ -293,6 +293,10 @@ export interface InstanceStatus {
   position_us: number;
   buffered_us: number;
   duration_us: number;
+  /* Task 4.4: the per-instance sync counters — the loop's two outcomes (the spec's
+   * 无静默丢帧 criterion: drops must be visible). */
+  frames_drawn: number;
+  frames_dropped: number;
 }
 export function statusH(handle: number): InstanceStatus;
 

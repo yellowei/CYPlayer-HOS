@@ -76,6 +76,9 @@ void playback_select_audio_track_h(int handle, int stream_index);
 void playback_select_subtitle_track_h(int handle, int stream_index);
 void playback_status_h(int handle, long long *position_us, long long *buffered_us,
                        long long *duration_us);   /* the survival test reads it per instance */
+/* Task 4.4: the per-instance sync counters (the spec's 无静默丢帧 criterion — drops must be
+ * observable).  The loop thread writes; JS reads (the house volatile pattern, benign). */
+void playback_counters_h(int handle, long long *drawn, long long *dropped);
 
 /* The event payload grew `instance` (task 4.1) — the bridge is one JS callback for the whole
  * process (D7); the ArkTS side routes by this field.  0 = the legacy default instance. */

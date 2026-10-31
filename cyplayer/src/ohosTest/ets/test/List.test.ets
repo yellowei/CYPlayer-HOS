@@ -19,6 +19,7 @@ import subtitlesTest from './Subtitles.test';
 import listSceneTest from './ListScene.test';
 import visibilityTest from './Visibility.test';
 import multiInstanceTest from './MultiInstance.test';
+import concurrencyTest from './Concurrency.test';
 import settingsTest from './Settings.test';
 import abilityTest from './Ability.test';
 
@@ -82,5 +83,9 @@ export default function testsuite() {
   // Task 4.2's device scenarios — the test is the integrator on the page's test surfaces (the
   // pure half is Visibility.test above).  Settings still gets to be last.
   multiInstanceTest();
+  // Task 4.4: the concurrency ladder (1..3 — the emulator's honest range) + the declared cap's
+  // mechanism (fill the registry, the 9th create refuses cleanly).  Settings still gets to be
+  // last.
+  concurrencyTest();
   settingsTest();
 }

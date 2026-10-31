@@ -72,6 +72,11 @@ struct playback {
                                    * unbind); this field is state, it survives.  status_core
                                    * reports THIS, so the position reads the same live and after
                                    * a recycle. */
+  volatile long long frames_drawn, frames_dropped;  /* task 4.4 (spec 无静默丢帧): the sync
+                                   * budget's two outcomes, counted per instance — the loop
+                                   * writes, JS reads (the house cross-thread pattern).  A drop
+                                   * under load is the spec's allowed degradation; a drop nobody
+                                   * can see is what the spec forbids. */
   volatile long long seek_us;     /* task 3.2: the gesture seek — UI sets, the loop performs
                                      (playback.h); -1 = none pending */
   double volume;                  /* task 3.2 [0,1] — forwarded to the audio path (audio.h) */
@@ -96,6 +101,7 @@ static struct playback *g_inst[PLAYBACK_MAX_INSTANCES];
  * call this. */
 static void init_defaults(struct playback *p) {
   p->survived_position_us = 0;   /* task 4.2: the state that outlives the mechanism (D10) */
+  p->frames_drawn = p->frames_dropped = 0;   /* task 4.4: the counters the spec's criterion reads */
   p->seek_us = -1;
   p->track_req = -1;
   p->sub_req = -1;
@@ -323,10 +329,16 @@ static void draw_frame(struct playback *p, struct renderer *r, int *have_t0,
   /* Pace first, then route — the schedule is the pipeline's; the path is the frame's. */
   pts_us = (f->pts == AV_NOPTS_VALUE) ? -1
          : (long long)av_rescale_q(f->pts, p->tb, (AVRational){ 1, 1000000 });
-  if (!pace(p, pts_us, have_t0, t0))
+  if (!pace(p, pts_us, have_t0, t0)) {
+    if (!p->stop)
+      p->frames_dropped++;   /* task 4.4: the budget's other outcome — counted, so the
+                              * degradation stays visible (the spec's 无静默丢帧) */
     return;   /* dropped: the clock ran more than the budget past this frame */
+  }
   if (p->stop)
     return;
+  p->frames_drawn++;   /* task 4.4: passed the budget — handed to the screen (the fallback and
+                        * headless paths are the same decision, so they count too) */
   p->last_drawn_pts = pts_us;   /* the video clock: what the screen is showing */
   if (f->format != AV_PIX_FMT_YUV420P) {
     rgb_fallback(p, f);
@@ -852,4 +864,17 @@ void playback_status(long long *position_us, long long *buffered_us, long long *
 void playback_status_h(int handle, long long *position_us, long long *buffered_us,
                        long long *duration_us) {
   status_core(resolve(handle), position_us, buffered_us, duration_us);
+}
+
+/* Task 4.4 (spec 无静默丢帧): the per-instance sync counters.  The loop thread writes them;
+ * JS reads — the house cross-thread pattern (volatile, benign).  -1 = no such instance. */
+void playback_counters_h(int handle, long long *drawn, long long *dropped) {
+  struct playback *p = resolve(handle);
+
+  if (!p) {
+    *drawn = *dropped = -1;
+    return;
+  }
+  *drawn = p->frames_drawn;
+  *dropped = p->frames_dropped;
 }
