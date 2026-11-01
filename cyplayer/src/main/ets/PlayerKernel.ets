@@ -14,7 +14,21 @@
  */
 import { PlayerState } from './PlayerCore';
 
+/* Task 5.2 (the shared-UI requirement): the capability answer the panel gate reads.  The
+ * gate HIDES entries an instance cannot serve (the spec's 隐藏或禁用 — hiding is the half
+ * this house implements; the scenario allows either).  Both kernels answer this from their
+ * own headers' lists — stated subsets, not invented flags. */
+export interface KernelCaps {
+  clarity: boolean;         /* per-stream/clarity selection — kernel B's (3.3's
+                               orchestration); kernel A has none (AVPlayer selects no stream) */
+  subtitleSwitch: boolean;  /* kernel B's (3.6); kernel A's system callback is not wired */
+  hardwareDecode: boolean;  /* kernel B's decode dispatch (D6); AVPlayer exposes no knob */
+  bufferWindow: boolean;    /* settings-api items kernel B acts on; AVPlayer exposes none */
+  deinterlace: boolean;
+}
+
 export interface PlayerKernel {
+  capabilities(): KernelCaps;
   onStateChange(cb: (s: PlayerState) => void): void;
   onEvent(cb: (type: string, code: number, message: string,
                startUs: number, endUs: number) => void): void;

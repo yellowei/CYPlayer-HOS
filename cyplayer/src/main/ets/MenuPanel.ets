@@ -25,6 +25,7 @@
 import { BreakpointTracker, BreakpointTier, LayoutPanel, layoutFor } from './Breakpoint';
 import { attachBreakpoint } from './BreakpointObserver';
 import { UiStyle, resolveUi, uiDefault } from './UiSettings';
+import { KernelCaps } from './PlayerKernel';   /* task 5.2: the capability gate reads the kernel's answer */
 
 export interface MenuSubItem {
   title: string;
@@ -39,6 +40,8 @@ export interface MenuEntry {
   subItems?: MenuSubItem[];     /* an entry WITH sub-items is enterable (点击进二级); its own
                                    * click navigates, it does not fire an action */
   subTitle?: string;            /* the second level's top title (带顶部标题) */
+  requires?: string;            /* task 5.2 (the shared-UI gate): the capability key the
+                                   * instance must answer true — else the entry is hidden */
 }
 
 export interface MenuSlider {
@@ -53,10 +56,33 @@ export class MenuModel {
   slider: MenuSlider | null = null;
   openIndex: number = -1;              /* -1 = first level; >= 0 = inside that entry's sub-items */
   private currentCb: (() => number) | null = null;   /* settings-api: the last-selected index */
+  private kernelCaps: KernelCaps | null = null;      /* task 5.2: the gate's answer (null = no gate) */
 
   setEntries(entries: MenuEntry[]): void { this.entries = entries; }
   setSlider(slider: MenuSlider | null): void { this.slider = slider; }
   setCurrentCallback(cb: (() => number) | null): void { this.currentCb = cb; }
+  setKernelCaps(caps: KernelCaps | null): void { this.kernelCaps = caps; }
+
+  /* Task 5.2 (the spec's 面板项按内核能力降级): entries that REQUIRE a capability the
+   * instance lacks are hidden (隐藏 — the gate's chosen half); the rest are normal.  With no
+   * caps set the list is the plain entries — the 3.3 tests' indices never shift. */
+  private capOk(key: string): boolean {
+    if (!this.kernelCaps)
+      return true;
+    const c = this.kernelCaps;
+    switch (key) {
+      case 'clarity': return c.clarity;
+      case 'subtitleSwitch': return c.subtitleSwitch;
+      case 'hardwareDecode': return c.hardwareDecode;
+      case 'bufferWindow': return c.bufferWindow;
+      case 'deinterlace': return c.deinterlace;
+      default: return true;   /* unknown key — nothing gates it */
+    }
+  }
+
+  visibleEntries(): MenuEntry[] {
+    return this.entries.filter((e: MenuEntry): boolean => !e.requires || this.capOk(e.requires));
+  }
 
   /* The host's answer, for the component's check mark.  -1 = the host says nothing is current. */
   currentLevel(): number { return this.currentCb ? this.currentCb() : -1; }
@@ -64,7 +90,7 @@ export class MenuModel {
   /* A first-level click: enter if it has sub-items, fire if it is a leaf (the spec's
    * 点击进二级 / 动作各自触发 split). */
   click(index: number): string {
-    const e = this.entries[index];
+    const e = this.visibleEntries()[index];   /* the component's index is the VISIBLE list's */
     if (!e)
       return '';
     if (e.subItems && e.subItems.length > 0) {
@@ -79,7 +105,7 @@ export class MenuModel {
   }
 
   clickSub(index: number, subIndex: number): void {
-    const e = this.entries[index];
+    const e = this.visibleEntries()[index];
     const s = e && e.subItems ? e.subItems[subIndex] : null;
     if (s && s.action)
       s.action();
@@ -139,7 +165,7 @@ export struct MenuPanel {
   build() {
     Column() {
       if (this.openIndex < 0) {
-        ForEach(this.model.entries, (e: MenuEntry, i: number) => {
+        ForEach(this.model.visibleEntries(), (e: MenuEntry, i: number) => {
           Row() {
             Text(e.icon).fontSize(16).margin({ right: 8 })
             Text(e.title).fontSize(15).layoutWeight(1)
@@ -155,9 +181,10 @@ export struct MenuPanel {
         }, (e: MenuEntry, i: number) => 'e' + i)
       } else {
         /* The second level — the top title the spec's 带顶部标题 asks for. */
-        Text(this.model.entries[this.openIndex].subTitle ?? this.model.entries[this.openIndex].title)
+        Text(this.model.visibleEntries()[this.openIndex].subTitle ??
+          this.model.visibleEntries()[this.openIndex].title)
           .fontSize(13).fontColor('#888888').padding(12)
-        ForEach(this.model.entries[this.openIndex].subItems ?? [], (s: MenuSubItem, i: number) => {
+        ForEach(this.model.visibleEntries()[this.openIndex].subItems ?? [], (s: MenuSubItem, i: number) => {
           Row() {
             Text(s.icon).fontSize(16).margin({ right: 8 })
             Text(s.title).fontSize(15).layoutWeight(1)

@@ -343,4 +343,4 @@ export type { VisibilityCb } from './src/main/ets/VisibilityModel';
  * spec's 统一控制动词: 同名同形, capability subset, no promised interchangeability) — and
  * kernel A's adapter, re-exported on the same rule as the blocks above. */
 export { AVPlayerCore } from './src/main/ets/AVPlayerCore';
-export type { PlayerKernel } from './src/main/ets/PlayerKernel';
+export type { PlayerKernel, KernelCaps } from './src/main/ets/PlayerKernel';

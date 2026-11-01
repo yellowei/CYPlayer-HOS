@@ -32,7 +32,7 @@
 import native from 'libcyplayer_native.so';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { isUiKey, uiDefault, setUiDefault } from './UiSettings';
-import { PlayerKernel } from './PlayerKernel';   /* task 5.1 (D13): the surface both kernels share */
+import { PlayerKernel, KernelCaps } from './PlayerKernel';   /* task 5.1 (D13): the surface both kernels share */
 
 const DOMAIN = 0xC123;
 const TAG = 'cyplayer';
@@ -172,6 +172,13 @@ export class PlayerCore implements PlayerKernel {
   onSettingsChange(cb: (key: string, value: number | boolean | string) => void): void { this.settingsCb = cb; }
 
   getState(): PlayerState { return this.state; }
+
+  /* Task 5.2 (the panel gate's answer): kernel B serves the settings API it has always
+   * served — the header states which items apply where; nothing hides on this kernel. */
+  capabilities(): KernelCaps {
+    return { clarity: true, subtitleSwitch: true, hardwareDecode: true,
+             bufferWindow: true, deinterlace: true };
+  }
 
   /* Effective value: explicit override, else global default (D8).  Strings joined the value
    * domain with 3.5's customization keys (icons/text/colors); the native keys keep their own

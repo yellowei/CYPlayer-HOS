@@ -21,7 +21,8 @@
  *   - protocols: the system framework reaches local/HTTP(S)/HLS; RTMP/RTSP/smbp fail at
  *     prepare with a distinguishable error — the spec's boundary, landed with 5.2 and carried
  *     by the integration doc.
- *   - the subtitle feed (the 'subtitle' events) is kernel B's until 5.2 wires kernel A's.
+ *   - the subtitle feed (the 'subtitle' events) is kernel B's — the system's callback is
+ *     not wired; the panel hides the entry on this kernel via the capability gate (5.2).
  *
  * D10's split holds: unbind tears down the MECHANISM (for AVPlayer that is stop -> reset —
  * the system detaches the surface there); the state fields (position/speed/volume) survive on
@@ -33,7 +34,7 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { PlayerState, stateName, globalDefault } from './PlayerCore';
-import { PlayerKernel } from './PlayerKernel';
+import { PlayerKernel, KernelCaps } from './PlayerKernel';
 import { isUiKey, uiDefault } from './UiSettings';
 
 const DOMAIN = 0xC123;
@@ -79,6 +80,13 @@ export class AVPlayerCore implements PlayerKernel {
 
   getState(): PlayerState { return this.state; }
 
+  /* Task 5.2: the panel gate's answer — the subset this header states.  Everything the
+   * system exposes no knob for answers false; the panel hides those entries. */
+  capabilities(): KernelCaps {
+    return { clarity: false, subtitleSwitch: false, hardwareDecode: false,
+             bufferWindow: false, deinterlace: false };
+  }
+
   /* Effective value: explicit override, else global default (D8) — the same read shape
    * PlayerCore's has; the header states the push half. */
   setting(key: string): number | boolean | string {
@@ -102,7 +110,19 @@ export class AVPlayerCore implements PlayerKernel {
   prepare(url: string, streamIndex?: number): boolean {
     if (this.state !== PlayerState.Idle)
       return false;
-    void streamIndex;   /* the subset: AVPlayer has no per-stream prepare — 5.2's panel hides it */
+    /* Task 5.2 (spec 协议边界 — the dividing line, documented not smoothed): the system
+     * framework reaches local/HTTP(S)/HLS; RTMP, RTSP and smbp answer HERE with the
+     * distinguishable error the spec asks for, the instance takes the machine's error edge,
+     * and reset() returns it to idle for a supported source.  Business that needs these
+     * protocols uses the FFmpeg kernel. */
+    if (url.startsWith('rtsp://') || url.startsWith('rtsps://') || url.startsWith('rtspu://') ||
+        url.startsWith('rtmp://') || url.startsWith('rtmps://') || url.startsWith('rtmpt://') ||
+        url.startsWith('smbp://')) {
+      this.toError('protocol not supported on kernel A (the system framework cannot reach it) ' +
+        '— use the FFmpeg kernel');
+      return true;   /* the error edge IS a transition (PlayerCore's shape) */
+    }
+    void streamIndex;   /* the subset: AVPlayer has no per-stream prepare — the panel hides it */
     this.transition(PlayerState.Prepared);
     this.chain(async (av) => {
       /* A local sandbox path is the APP's mount view — the media service (another process)

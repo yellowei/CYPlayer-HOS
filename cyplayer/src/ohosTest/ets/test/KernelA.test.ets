@@ -1,6 +1,8 @@
 /*
- * Task 5.1 — the unified control surface on the device (spec 统一控制动词, the 控制动词形状
- * 一致 scenario): ONE drive function, typed PlayerKernel, runs BOTH kernels through the same
+ * Task 5.1 + 5.2 — the unified control surface on the device (spec 统一控制动词, the
+ * 控制动词形状一致 scenario) plus 5.2's two scenarios (the protocol boundary's distinguishable
+ * error + the panel gate hiding per-kernel entries): ONE drive function, typed PlayerKernel,
+ * runs BOTH kernels through the same
  * call list on the same local source — the test proves the shape by having literally one code
  * path (the scenario's THEN: 形状一致, 无需分叉适配代码).  The source is golden-h264.mp4
  * (H.264+AAC — the codecs the system framework reaches; the FFmpeg kernel plays anything, the
@@ -21,7 +23,8 @@ import { describe, it, expect } from '@ohos/hypium';
 import { abilityDelegatorRegistry } from '@kit.TestKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { PlayerCore, PlayerKernel, AVPlayerCore, PlayerState, stateName } from '../../../../Index';
+import { PlayerCore, PlayerKernel, AVPlayerCore, PlayerState, stateName,
+  MenuModel, MenuEntry, KernelCaps } from '../../../../Index';
 import { recorder, SurfaceRef } from '../shared/InjectionRecorder';
 
 function settle(ms: number): Promise<void> {
@@ -107,6 +110,57 @@ export default function kernelATest() {
       hilog.info(0xC123, 'cyplayer',
         '5.1 shape record — kernel B events: %{public}s | kernel A events: %{public}s',
         b[1].join(','), a[1].join(','));
+    })
+
+    it('protocol_boundary_errors_then_instance_reusable', 0, async () => {
+      /* Task 5.2 — the spec's 不支持协议明确报错 scenario: prepare answers an out-of-scope
+       * protocol with the DISTINGUISHABLE error (the machine's error edge — the reason rides
+       * the event), and the instance returns to idle (reset — the machine's edge) and plays
+       * a supported source: 可继续使用.  The boundary is the spec's dividing line — the
+       * integration doc carries it; the adapter documents it, does not smooth it. */
+      const k = new AVPlayerCore();
+      const events: string[] = [];
+      k.onEvent((type: string, code: number, message: string,
+                 startUs: number, endUs: number) => { events.push(type + '|' + message); });
+      expect(k.prepare('rtsp://example.invalid/stream')).assertTrue();  /* the error edge is a transition */
+      expect(k.getState()).assertEqual(PlayerState.Error as number);
+      expect(events.length).assertEqual(1);
+      expect(events[0].indexOf('protocol not supported') >= 0).assertTrue();   /* distinguishable */
+      expect(k.reset()).assertTrue();
+      expect(k.getState()).assertEqual(PlayerState.Idle as number);
+      const path = await stage('golden-h264.mp4');
+      expect(k.prepare(path, 0)).assertTrue();
+      await settle(1500);
+      expect(k.play()).assertTrue();
+      await settle(2000);
+      expect(k.getState()).assertEqual(PlayerState.Playing as number);   /* 可继续使用 */
+      expect(k.stop()).assertTrue();
+      expect(k.reset()).assertTrue();
+    })
+
+    it('panel_items_hide_per_kernel_capability', 0, async () => {
+      /* Task 5.2 — the spec's 面板项按内核能力降级 scenario, run against the pure model (the
+       * 3.3 split): an entry that REQUIRES a capability the instance lacks is hidden; the
+       * rest are normal.  The caps are the kernels' own answers (PlayerKernel.capabilities). */
+      const fired: string[] = [];
+      const mk = (caps: KernelCaps): MenuModel => {
+        const m = new MenuModel();
+        const clarity: MenuEntry = { title: 'clarity', icon: '⚡', requires: 'clarity',
+          subItems: [{ title: 'high', icon: '', action: (): void => { fired.push('high'); } }] };
+        const speed: MenuEntry = { title: 'speed', icon: '▶',
+          action: (): void => { fired.push('speed'); } };
+        m.setEntries([clarity, speed]);
+        m.setKernelCaps(caps);
+        return m;
+      };
+      const mA = mk(new AVPlayerCore().capabilities());     /* kernel A: no clarity tiers */
+      expect(mA.visibleEntries().length).assertEqual(1);    /* the clarity entry is hidden... */
+      expect(mA.visibleEntries()[0].title).assertEqual('speed');   /* ...the rest normal */
+      const mB = mk(new PlayerCore().capabilities());       /* kernel B: all served */
+      expect(mB.visibleEntries().length).assertEqual(2);
+      /* The visible list is what the component renders; click resolves through it. */
+      expect(mA.click(0)).assertEqual('fired');
+      expect(fired.join(',')).assertEqual('speed');
     })
 
     it('kernel_a_settings_api_shape_holds_alone', 0, async () => {
