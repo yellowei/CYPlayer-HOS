@@ -6,6 +6,6 @@
   "author": "",
   "license": "",
   "dependencies": {
-    "cyplayer": "file:../cyplayer"
+    "@cy/harmonyos-player": "file:../cyplayer"
   }
 }

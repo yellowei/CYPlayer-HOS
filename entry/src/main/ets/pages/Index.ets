@@ -17,7 +17,7 @@ import { CYPLAYER_SCAFFOLD, avVersion, depsReport, smbProbe, DepsReport, SmbProb
   PlayerCore, PlayerState, PanelModel, ControlPanel, ControlPanelCallbacks,
   BreakpointTracker, BreakpointTier, LayoutPanel, layoutFor, attachBreakpoint,
   GestureModel, UiStyle, resolveUi, uiDefault, LoadingModel, LoadingIndicator,
-  SubtitleModel, SubtitleView, selectSubtitleTrack, playbackStatus } from 'cyplayer';
+  SubtitleModel, SubtitleView, selectSubtitleTrack, playbackStatus } from '@cy/harmonyos-player';
 
 const DOMAIN = 0xC123;
 const TAG = 'cyplayer-demo';

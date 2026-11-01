@@ -15,7 +15,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
 import { router } from '@kit.ArkUI';
-import { PlayerCore, VisibilityModel } from 'cyplayer';
+import { PlayerCore, VisibilityModel } from '@cy/harmonyos-player';
 
 const DOMAIN = 0xC123;
 const TAG = 'cyplayer-demo';
