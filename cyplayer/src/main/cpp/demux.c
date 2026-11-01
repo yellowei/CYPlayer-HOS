@@ -197,6 +197,7 @@ void demux_close(struct demux_source *src) {
 int demux_open(const char *url, struct demux_source *src, char *err, size_t errlen) {
   struct smbp_parts pp;
   struct smb_target t;
+  AVDictionary *opts = NULL;
   int is_smbp, ret;
 
   memset(src, 0, sizeof *src);
@@ -206,6 +207,14 @@ int demux_open(const char *url, struct demux_source *src, char *err, size_t errl
     FAIL("no url given");
 
   is_smbp = (strncmp(url, SMBP_PREFIX, strlen(SMBP_PREFIX)) == 0);
+
+  /* Task 5.3 (spec SMB 共享协议): the OLD smb:// prefix (the source project's libsmbclient
+   * spelling — the BREAKING change to smbp://) must answer a DISTINGUISHABLE error that
+   * NAMES the replacement, not FFmpeg's generic "Protocol not found".  The check lands
+   * before the open, so it costs no round-trip. */
+  if (!is_smbp && strncmp(url, "smb://", 6) == 0)
+    FAIL("protocol smb:// is not supported (the source project's libsmbclient spelling) — "
+         "use smbp:// (the libsmb2 bridge) instead");
 
   src->fmt = avformat_alloc_context();
   if (!src->fmt)
@@ -237,8 +246,18 @@ int demux_open(const char *url, struct demux_source *src, char *err, size_t errl
     src->fmt->flags |= AVFMT_FLAG_CUSTOM_IO;   /* load-bearing — see the file header */
   }
 
+  /* Task 5.3 (measured 2026-11-01): the demo's one-click regression got appfreeze'd on this
+   * VM — a hung RTSP connect blocked the main thread ~9 s and the system's main-thread
+   * freeze threshold (~6 s) killed the process mid-run.  Network opens get a bounded socket
+   * timeout (µs — the tcp/tls/rtsp layers all honour "timeout") so every leg reports inside
+   * the window.  Local paths and the smbp bridge (its own 10 s) are untouched. */
+  if (!is_smbp && (strncmp(url, "http", 4) == 0 || strncmp(url, "rtmp", 4) == 0 ||
+                   strncmp(url, "rtsp", 4) == 0))
+    av_dict_set(&opts, "timeout", "5000000", 0);
+
   /* url is NULL on the bridge path: the input is already open, it is just not a URL. */
-  ret = avformat_open_input(&src->fmt, is_smbp ? NULL : url, NULL, NULL);
+  ret = avformat_open_input(&src->fmt, is_smbp ? NULL : url, NULL, &opts);
+  av_dict_free(&opts);   /* unconsumed entries stay ours on every path */
   if (ret < 0) {
     snprintf(err, errlen, "avformat_open_input failed (%d)", ret);
     demux_close(src);

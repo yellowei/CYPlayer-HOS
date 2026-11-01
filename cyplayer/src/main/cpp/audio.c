@@ -294,7 +294,19 @@ static void *audio_thread(void *opaque) {
         /* the first frame anchors the clock (audio.h: the hardware truth, mapped) */
         if (!a->anchored && pts >= 0) {
           a->anchor_media_us = pts;
-          a->anchor_pos = 0;      /* the counter starts at zero at Start */
+          /* Mid-stream re-anchors (the seek flush, the track switch) must anchor at the
+           * counter's ACTUAL position — the renderer was never restarted, it has consumed
+           * seconds of frames already; anchoring at 0 made the clock jump forward by the
+           * whole consumed amount (measured 2026-11-01, task 5.3: seek to 2 s read 7.3 s).
+           * The zero is only right for the FIRST anchor, right after Start — and it stays
+           * the fallback when the timestamp read fails (renderer not running yet). */
+          long long pos = 0;
+          struct timespec ts;
+          if (a->renderer &&
+              OH_AudioRenderer_GetTimestamp(a->renderer, CLOCK_MONOTONIC, &pos, &ts) == AUDIOSTREAM_SUCCESS)
+            a->anchor_pos = pos;
+          else
+            a->anchor_pos = 0;    /* the counter starts at zero at Start */
           a->anchored = 1;
         }
         if (a->swr) {

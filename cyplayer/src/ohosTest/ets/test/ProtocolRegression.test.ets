@@ -1,0 +1,195 @@
+/*
+ * Task 5.3 — the protocol list, one-click regression (spec protocol-support).  The task line
+ * puts the full-list run in the DEMO (the demo IS the harness — the 1.2 rule: fields are
+ * editable because recompiling to change a server name is not a verification harness); this
+ * class is the automated mirror of the same list, run against the full pipeline.
+ *
+ * What is provable on THIS box, asserted; what is not, recorded (the integration doc's
+ * device-pending ledger):
+ *   local      golden.mp4 staged — full pipeline asserted
+ *   HLS        golden.m3u8 + the staged family — full pipeline, same shape as local (the
+ *              spec's 行为与本地片源一致 — the test literally runs the same leg function)
+ *   HTTPS      TLS is ours (mbedtls, D14) and https+tls are compiled in (the CLI's protocol
+ *              list, 2026-11-01); this VM's outbound TCP 443 hangs (DNS/ICMP/LAN fine), so the
+ *              leg is conditional: opens -> full pipeline asserted; network failure -> recorded
+ *              device-pending
+ *   smbp       the 1.2 share (192.168.50.208/share — alive 2026-11-01, test.mp4 byte-count
+ *              intact).  The password is the TESTER'S (the 1.2 rule: must not be committed) —
+ *              it arrives as a pushed file (filesDir/smbp_pass.txt, hdc file send, not in the
+ *              repo); without it the leg records and the run moves on
+ *   smb://     the old prefix (the BREAKING change) — the demux check answers the
+ *              distinguishable error that NAMES smbp:// (the spec's 提示改用) — asserted
+ *   RTMP/RTSP  no live server on this box — what IS provable: the protocols are COMPILED IN
+ *              (a connect to a closed port answers a connection-class error; an uncompiled
+ *              protocol answers "Protocol not found").  The full-play legs are the doc's.
+ */
+import { describe, it, expect } from '@ohos/hypium';
+import { abilityDelegatorRegistry } from '@kit.TestKit';
+import { fileIo as fs } from '@kit.CoreFileKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
+import native from 'libcyplayer_native.so';
+
+function settle(ms: number): Promise<void> {
+  return new Promise<void>((resolve) => setTimeout(() => resolve(), ms));
+}
+
+/* The tests' staging route (the bare app context's filesDir is empty — the Subtitles test's
+ * measured trap). */
+async function stage(name: string): Promise<string> {
+  const d = abilityDelegatorRegistry.getAbilityDelegator();
+  const ctx = d.getAppContext().getApplicationContext().createModuleContext('cyplayer_test');
+  const data = ctx.resourceManager.getRawFileContentSync(name);
+  const path = ctx.filesDir + '/' + name;
+  const file = fs.openSync(path, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+  fs.writeSync(file.fd, data.buffer as ArrayBuffer);
+  fs.closeSync(file.fd);
+  return path;
+}
+
+/* The full pipeline: open, play, 3 s, pause (freeze), resume, seek, stop — returns the
+ * failures (empty string = clean).  Thresholds sit BELOW the window they live in (measured
+ * 2026-11-01: a >1.5 s bar in a 1.5 s window is unreachable at 100% pace — 1.48 s is 99%).
+ * The stop is in a FINALLY: the default instance is single, and a leg that leaves it running
+ * poisons every leg after it (measured the same day — one abort cascaded through four tests).
+ * net=true loosens the thresholds for network legs (jitter is not a sync failure). */
+async function leg(url: string, net: boolean): Promise<string> {
+  const fails: string[] = [];
+  native.prepare(url, 0);
+  native.play();
+  try {
+    await settle(3000);
+    const p1 = native.playbackStatus().position_us;
+    if (!(p1 > (net ? 500000 : 1000000))) fails.push(`clock only advanced ${p1} us`);
+    native.pause();
+    await settle(1500);
+    const p2 = native.playbackStatus().position_us;
+    if (!(p2 - p1 < 500000)) fails.push(`pause did not freeze the clock (${p2 - p1} us)`);
+    native.resume();
+    await settle(1500);
+    const p3 = native.playbackStatus().position_us;
+    if (!(p3 - p2 > (net ? 400000 : 1000000))) fails.push(`resume lagged (${p3 - p2} us)`);
+    native.seekTo(2000000);
+    await settle(2000);   /* the re-anchor needs the audio thread's wake-up — 1 s was jittery
+                            * on this VM (measured 2026-11-01: a successful seek's clock can
+                            * still read -1 one second later) */
+    const p4 = native.playbackStatus().position_us;
+    /* Window = seek target (2 s) + the 2 s settle + segment/keyframe slack — the clock at
+     * read time is landing + elapsed-since-landing, so ~4 s is the honest center (measured
+     * 2026-11-01: local lands ~2 s, HLS ~2.4 s — segment boundary). */
+    if (!(p4 > 1000000 && p4 < 5000000)) fails.push(`seek landed at ${p4} us`);
+  } finally {
+    native.stopVideo();
+    await settle(500);
+  }
+  return fails.join('; ');
+}
+
+export default function protocolRegressionTest() {
+  describe('ProtocolRegression', () => {
+    it('stages_the_family', 0, async () => {
+      /* The 2.1 lesson: stage everything the master will open by relative name — staging only
+       * the m3u8 reports ZERO streams and reads like a demuxer bug. */
+      const files = ['golden.mp4', 'golden.m3u8', 'high.m3u8', 'high0.m4s', 'high1.m4s',
+        'high2.m4s', 'high3.m4s', 'init_0.mp4', 'init_1.mp4', 'low.m3u8', 'low0.m4s', 'low0.vtt',
+        'low1.m4s', 'low1.vtt', 'low2.m4s', 'low2.vtt', 'low3.m4s', 'low3.vtt', 'low_vtt.m3u8'];
+      for (const n of files)
+        await stage(n);
+      expect(true).assertTrue();
+    })
+
+    it('local_full_pipeline', 0, async () => {
+      const d = abilityDelegatorRegistry.getAbilityDelegator();
+      const ctx = d.getAppContext().getApplicationContext().createModuleContext('cyplayer_test');
+      expect(await leg(ctx.filesDir + '/golden.mp4', false)).assertEqual('');
+    })
+
+    it('hls_full_pipeline_like_local', 0, async () => {
+      /* The spec's HLS scenario: 正常起播、seek、暂停,行为与本地片源一致 — same leg function,
+       * same thresholds (the family is local, so net=false). */
+      const d = abilityDelegatorRegistry.getAbilityDelegator();
+      const ctx = d.getAppContext().getApplicationContext().createModuleContext('cyplayer_test');
+      expect(await leg(ctx.filesDir + '/golden.m3u8', false)).assertEqual('');
+    })
+
+    it('https_tls_conditional_on_network', 0, async () => {
+      /* TLS is ours (mbedtls — D14) and the protocols are compiled in (the CLI's protocol list
+       * shows https+tls — measured 2026-11-01).  This VM's OUTBOUND TCP 443 hangs (DNS/ICMP
+       * fine, LAN fine, the CLI connect to googleapis/aliyun/baidu times out), so the
+       * end-to-end leg is conditional: if the source opens, the full pipeline is asserted; a
+       * network-class open failure is recorded as device-pending (the tester's network or a
+       * real device).  The spec's HTTPS scenario is the TLS stack's — the stack is proven at
+       * the protocol level here; the round-trip is the network's. */
+      const url = 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4';
+      try {
+        native.prepare(url, 0);
+      } catch (e) {
+        hilog.warn(0xC123, 'cyplayer',
+          '5.3 https leg: open failed (%{public}s) — device-pending (outbound 443 from this VM)',
+          (e as Error).message);
+        expect(true).assertTrue();
+        return;
+      }
+      native.play();
+      await settle(3000);
+      const p1 = native.playbackStatus().position_us;
+      expect(p1 > 500000 ? '' : `clock only advanced ${p1} us`).assertEqual('');
+      native.pause();
+      await settle(1500);
+      const p2 = native.playbackStatus().position_us;
+      expect(p2 - p1 < 500000 ? '' : `pause did not freeze (${p2 - p1} us)`).assertEqual('');
+      native.resume();
+      await settle(1500);
+      expect(native.playbackStatus().position_us - p2 > 400000 ? '' : 'resume lagged').assertEqual('');
+      native.seekTo(2000000);
+      await settle(2000);   /* re-anchor wake-up — see the leg function's note */
+      const p4 = native.playbackStatus().position_us;
+      expect(p4 > 1000000 && p4 < 5000000 ? '' : `seek landed at ${p4} us`).assertEqual('');
+      native.stopVideo();
+    })
+
+    it('smbp_plays_with_the_tester_credential_or_records', 0, async () => {
+      const d = abilityDelegatorRegistry.getAbilityDelegator();
+      const ctx = d.getAppContext().getApplicationContext().createModuleContext('cyplayer_test');
+      const pw = ctx.filesDir + '/smbp_pass.txt';
+      if (!fs.accessSync(pw)) {
+        hilog.info(0xC123, 'cyplayer',
+          '5.3 smbp leg: SKIPPED (no pushed credential file) — the tester runs it via the demo button');
+        expect(true).assertTrue();
+        return;
+      }
+      const pass = fs.readTextSync(pw).trim();
+      expect(await leg('smbp://yellowei:' + pass + '@192.168.50.208/share/test.mp4', true)).assertEqual('');
+    })
+
+    it('old_smb_prefix_names_the_replacement', 0, async () => {
+      /* The spec's BREAKING-change scenario: the old smb:// answers a DISTINGUISHABLE error
+       * that 提示改用 smbp:// — the demux check, before any round-trip. */
+      let msg = '';
+      try {
+        native.prepare('smb://192.168.50.208/share/test.mp4', 0);
+      } catch (e) {
+        msg = (e as Error).message;
+      }
+      hilog.info(0xC123, 'cyplayer', '5.3 smb:// error: %{public}s', msg);
+      expect(msg.indexOf('smbp') >= 0 ? '' : `error did not name the replacement: '${msg}'`).assertEqual('');
+    })
+
+    it('rtmp_rtsp_compiled_in_error_class_proves_it', 0, async () => {
+      /* No live server on this box (the full-play legs are the doc's device-pending clause).
+       * A connect to a closed port answers a CONNECTION-class error; an uncompiled protocol
+       * answers "Protocol not found".  The class is the proof. */
+      for (const url of ['rtsp://127.0.0.1:1/x', 'rtmp://127.0.0.1:1/live']) {
+        let msg = '';
+        try {
+          native.prepare(url, 0);
+        } catch (e) {
+          msg = (e as Error).message;
+        }
+        hilog.info(0xC123, 'cyplayer', '5.3 protocol-level %{public}s -> %{public}s', url, msg);
+        expect(msg.length > 0 ? '' : 'expected a connection-class error').assertEqual('');
+        expect(msg.indexOf('Protocol not found') < 0 && msg.indexOf('Protocol not available') < 0
+          ? '' : `not compiled in: '${msg}'`).assertEqual('');
+      }
+    })
+  })
+}

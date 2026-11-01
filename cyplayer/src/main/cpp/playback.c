@@ -405,7 +405,33 @@ static void *playback_thread(void *opaque) {
        * CLI's input-seek semantics, not this decision. */
       long long target = p->seek_us;
       p->seek_us = -1;
-      if (av_seek_frame(p->src.fmt, -1, target, AVSEEK_FLAG_BACKWARD) >= 0) {
+      /* Task 5.3: the landing log — the seek is a request pattern, so without this the whole
+       * path is silent and a silent failure is indistinguishable from a silent success (the
+       * 5.3 ladder caught exactly that on the emulator 2026-11-01). */
+      OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
+                   "seek: performing %{public}lld us (inst %{public}d)", target, p->handle);
+      /* hls_read_seek indexes s->streams[stream_index] — the container-level -1 is OUT OF
+       * RANGE for the HLS master (mov handles -1; HLS does not — measured 2026-11-01: the
+       * seek executed, reported success, and silently did nothing).  For HLS, seek through
+       * the first real stream; the timestamp stays AV_TIME_BASE µs (hls_read_seek rescales
+       * it — the units we already speak). */
+      int si = -1;
+      int r;
+      if (p->src.fmt->iformat && strcmp(p->src.fmt->iformat->name, "hls") == 0 &&
+          p->src.fmt->nb_streams > 0) {
+        /* hls_read_seek's own rescale runs stream_tb -> AV_TIME_BASE, so it wants the
+         * timestamp in the STREAM's time_base with a valid stream_index — exactly the
+         * contract avformat_seek_file keeps (the CLI's working input seek goes through it).
+         * av_seek_frame's old-API paths rescale for BOTH -1 and >=0 and double-scale the
+         * value into EIO (measured 2026-11-01: executed, returned -1, did nothing). */
+        int64_t ts = av_rescale_q(target, (AVRational){ 1, 1000000 },
+                                  p->src.fmt->streams[0]->time_base);
+        r = avformat_seek_file(p->src.fmt, 0, ts, ts, ts, AVSEEK_FLAG_BACKWARD);
+      } else {
+        r = av_seek_frame(p->src.fmt, -1, target, AVSEEK_FLAG_BACKWARD);
+      }
+      (void) si;
+      if (r >= 0) {
         avcodec_flush_buffers(p->avctx);    /* this thread's decoder */
         if (p->audio)
           audio_flush(p->audio);            /* the audio half runs its own flush contract */
@@ -414,6 +440,10 @@ static void *playback_thread(void *opaque) {
           playback_emit_event("subtitle-clear", 0, "", 0, 0, p->handle);  /* 不残留 (the spec) */
         }
         have_t0 = 0;                        /* pacing re-anchors on the first frame after */
+      } else {
+        OH_LOG_Print(LOG_APP, LOG_WARN, LOG_DOMAIN, LOG_TAG,
+                     "seek: av_seek_frame FAILED for %{public}lld us (si %{public}d) -> %{public}d",
+                     target, si, r);
       }
     }
     if (p->track_req >= 0) {

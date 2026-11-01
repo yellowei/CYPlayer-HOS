@@ -50,6 +50,12 @@ struct Index {
   @State remotePath: string = 'test.mp4';
   @State user: string = 'yellowei';
   @State password: string = '';
+  /* Task 5.3: the protocol one-click regression's editable legs (the 1.2 rule: the tester's
+   * sources, not panel constants; the password above is the tester's to fill). */
+  @State regHttps: string = 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4';
+  @State regRtmp: string = 'rtmp://192.168.50.208/live/test';
+  @State regRtsp: string = 'rtsp://192.168.50.208/live/test';
+  @State regOut: string = '(idle)';
 
   /* Task 2.4's verification surface.  The path is inside the app sandbox (the golden pushed with
    * hdc file send); the picture on screen is the test — the probe proved this emulator
@@ -232,6 +238,58 @@ struct Index {
     return dst;
   }
 
+  /* Task 5.3: the protocol one-click regression (the spec's 全清单在 demo 一键回归).  The demo
+   * IS the harness — the tester fills the fields and taps.  Each leg: open, play, 3 s, report
+   * the clock, stop; failures report and the run moves on.  The automated mirror is
+   * ProtocolRegression.test.ets (there the smbp leg needs the pushed credential file; here the
+   * password field is the tester's). */
+  private sleep(ms: number): Promise<void> {
+    return new Promise<void>((resolve) => setTimeout(() => resolve(), ms));
+  }
+
+  private async regLeg(name: string, url: string): Promise<void> {
+    try {
+      playVideo(url, this.playStream, this.playMode);
+      await this.sleep(3000);
+      const pos = playbackStatus().position_us;
+      this.regOut = name + ': position ' + pos + ' us';
+      hilog.info(DOMAIN, TAG, '5.3 demo %{public}s: %{public}s', name, this.regOut);
+      stopVideo();
+    } catch (e) {
+      this.regOut = name + ' FAILED: ' + (e as Error).message;
+      hilog.warn(DOMAIN, TAG, '5.3 demo %{public}s: %{public}s', name, this.regOut);
+    }
+    await this.sleep(500);
+  }
+
+  private async protocolRegression(): Promise<void> {
+    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    /* Stage the HLS family (the 2.1 lesson: the master opens its playlists by relative name —
+     * staging only the master reports ZERO streams and reads like a demuxer bug). */
+    const hls = ['golden.m3u8', 'high.m3u8', 'high0.m4s', 'high1.m4s', 'high2.m4s', 'high3.m4s',
+      'init_0.mp4', 'init_1.mp4', 'low.m3u8', 'low0.m4s', 'low0.vtt', 'low1.m4s', 'low1.vtt',
+      'low2.m4s', 'low2.vtt', 'low3.m4s', 'low3.vtt', 'low_vtt.m3u8'];
+    for (const n of hls) {
+      const dst = ctx.filesDir + '/' + n;
+      if (!fs.accessSync(dst)) {
+        const data = ctx.resourceManager.getRawFileContentSync(n);
+        const file = fs.openSync(dst, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE);
+        fs.writeSync(file.fd, data.buffer);
+        fs.closeSync(file.fd);
+      }
+    }
+    await this.regLeg('local', ctx.filesDir + '/golden.mp4');
+    await this.regLeg('hls', ctx.filesDir + '/golden.m3u8');
+    await this.regLeg('https', this.regHttps);
+    await this.regLeg('rtmp', this.regRtmp);
+    await this.regLeg('rtsp', this.regRtsp);
+    const cred = this.user ? this.user + (this.password ? ':' + this.password : '') + '@' : '';
+    await this.regLeg('smbp', 'smbp://' + cred + this.server + '/' + this.share + '/' + this.remotePath);
+    await this.regLeg('smb-old(expect the smbp hint)', 'smb://' + this.server + '/' + this.share + '/' + this.remotePath);
+    this.regOut = 'regression done — see the log';
+    hilog.info(DOMAIN, TAG, '5.3 demo: one-click regression complete');
+  }
+
   build() {
     Scroll() {
     Column({ space: 8 }) {
@@ -297,6 +355,22 @@ struct Index {
           }
         })
       Text(this.probeOut)
+        .fontSize(14)
+
+      Divider().margin({ top: 8, bottom: 8 })
+
+      /* Task 5.3: the protocol one-click regression (the spec's 全清单在 demo 一键回归).  The
+       * fields are editable on purpose — the tester's sources; the password above is the
+       * tester's to fill.  The automated mirror is ProtocolRegression.test.ets. */
+      TextInput({ text: this.regHttps, placeholder: 'https source' })
+        .onChange((v: string) => { this.regHttps = v; })
+      TextInput({ text: this.regRtmp, placeholder: 'rtmp source (needs a live server)' })
+        .onChange((v: string) => { this.regRtmp = v; })
+      TextInput({ text: this.regRtsp, placeholder: 'rtsp source (needs a live server)' })
+        .onChange((v: string) => { this.regRtsp = v; })
+      Button('protocol regression (one-click)')
+        .onClick(() => { this.protocolRegression(); })
+      Text(this.regOut)
         .fontSize(14)
 
       Button('audioSpike() - can this device produce sound?')

@@ -21,6 +21,7 @@ import visibilityTest from './Visibility.test';
 import multiInstanceTest from './MultiInstance.test';
 import concurrencyTest from './Concurrency.test';
 import kernelATest from './KernelA.test';
+import protocolRegressionTest from './ProtocolRegression.test';
 import settingsTest from './Settings.test';
 import abilityTest from './Ability.test';
 
@@ -91,5 +92,8 @@ export default function testsuite() {
   // Task 5.1: the unified control surface — one code path (the PlayerKernel interface) drives
   // both kernels on the same local source; the observed sequences must match.
   kernelATest();
+  // Task 5.3: the protocol list, automated mirror of the demo's one-click regression (the
+  // demo stays the tester's harness — the 1.2 rule).  Settings still gets to be last.
+  protocolRegressionTest();
   settingsTest();
 }
