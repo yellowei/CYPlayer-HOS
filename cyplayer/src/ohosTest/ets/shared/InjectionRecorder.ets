@@ -35,6 +35,9 @@ export interface TestSurfaces {
   a: SurfaceRef;
   b: SurfaceRef;
   rebind: SurfaceRef;
+  shot: SurfaceRef;   /* task 5.5: the screenshot test's surface — the frame's native size
+                       * (320x240), so the GL readback answers at 1:1 and byte-compares
+                       * against the reference tool's extracted frame */
 }
 
 export interface SurfaceRef {
@@ -51,7 +54,7 @@ export interface MarkerPos {
 export const recorder: Injected = { seek: [], volume: [], brightness: [], taps: 0, doubleTaps: 0,
   bpTiers: [], bpMarker: { x: 0, y: 0 }, listReady: false, lifecycleRssKb: -1, scrollCmd: null,
   testSurfaces: { a: { id: '', w: 0, h: 0 }, b: { id: '', w: 0, h: 0 },
-                  rebind: { id: '', w: 0, h: 0 } } };
+                  rebind: { id: '', w: 0, h: 0 }, shot: { id: '', w: 0, h: 0 } } };
 
 export function resetRecorder(): void {
   recorder.seek = [];

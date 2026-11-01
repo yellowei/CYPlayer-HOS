@@ -30,6 +30,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <stdbool.h>   /* the optional useHw arg (task 2.3) — the napi headers do not pull it in */
+#include <pthread.h>   /* task 5.5: the g_shot_fb lock (the worker thread reads what the pipeline thread writes) */
 
 #include <napi/native_api.h>
 #include <node_api.h>          /* struct napi_module, NAPI_MODULE, napi_module_register */
@@ -92,9 +93,21 @@ static void rgb_call_js(napi_env env, napi_value js_cb, void *context, void *dat
   /* the packet's lifetime now belongs to the ArrayBuffer's finalize */
 }
 
+/* Task 5.5 (spec 截图): the fallback path's answer — the last frame the sink delivered IS
+ * the displayed frame on this path (the spec's 两种渲染路径下结果一致: the GL path answers a
+ * readback, this path answers its own last delivery; Screenshot.test.ets checks both against
+ * the reference tool's extracted frame).  Kept per instance (task 4.1's routing field); the
+ * verb below answers from here when the instance's live path is the fallback. */
+static struct { int instance; int w, h, stride; size_t len; unsigned char *px; } g_shot_fb[8];
+/* Task 5.5: the verb answers from here on a worker thread (the async conversion) while
+ * rgb_sink rewrites it from the pipeline thread — the kept frame is read and written under
+ * this lock. */
+static pthread_mutex_t g_shot_fb_m = PTHREAD_MUTEX_INITIALIZER;
+
 static void rgb_sink(const uint8_t *rgba, int w, int h, int stride, int instance) {
   rgb_pkt *pkt;
   size_t len = (size_t)h * (size_t)stride;
+  int slot = instance < 8 ? instance : 0;   /* the fallback keeps the last frame per instance */
 
   if (!g_rgb_tsfn)
     return;
@@ -103,8 +116,158 @@ static void rgb_sink(const uint8_t *rgba, int w, int h, int stride, int instance
     return;
   pkt->w = w; pkt->h = h; pkt->stride = stride; pkt->len = len; pkt->instance = instance;
   memcpy(pkt->data, rgba, len);
+  if (slot < 8) {
+    unsigned char *keep = malloc(len);
+    if (keep) {
+      pthread_mutex_lock(&g_shot_fb_m);   /* task 5.5: the verb reads this from a worker thread */
+      free(g_shot_fb[slot].px);
+      memcpy(keep, rgba, len);
+      g_shot_fb[slot].px = keep; g_shot_fb[slot].instance = instance;
+      g_shot_fb[slot].w = w; g_shot_fb[slot].h = h; g_shot_fb[slot].stride = stride;
+      g_shot_fb[slot].len = len;
+      pthread_mutex_unlock(&g_shot_fb_m);
+    }
+  }
   if (napi_call_threadsafe_function(g_rgb_tsfn, pkt, napi_tsfn_nonblocking) != napi_ok)
     free(pkt);   /* queue full or closed — drop the frame; the fallback must not block the pipeline */
+}
+
+/* Task 5.5's verb (playback.h).  handle 0 = the default instance (the demo's shape).  The GL
+ * path goes through playback_screenshot (the loop thread answers — the readback refuses other
+ * callers, render_gles.h); the fallback path answers from g_shot_fb (the last frame this
+ * instance's sink delivered).  Which path is live is the frame format's — the answer is
+ * whichever one is displaying this instance's frames.
+ *
+ * ASYNC (the .d.ts says Promise): the GL path's answer needs the loop to WAKE — a paused loop
+ * parks and never answers on its own, and the JS thread cannot borrow the context while parked
+ * (measured 2026-11-02: the borrow's makeCurrent answers but the read answers nothing useful).
+ * So the request pattern's poll runs on the worker thread below, which leaves the JS thread
+ * free to resume the loop between the request and the answer — the shape Screenshot.test.ets
+ * drives.  The ffmpegCommand pattern (this file's own async precedent). */
+typedef struct {
+  int handle;
+  napi_deferred deferred;
+  napi_async_work work;
+  unsigned char *px;      /* malloc'd answer — the readback's buffer, or the locked copy of the
+                           * kept fallback frame; freed in complete after the JS-thread copy */
+  unsigned int w, h;
+  int stride;
+  char err[256];          /* empty = answered */
+} shot_job;
+
+/* The fallback's kept frame, copied under the lock (rgb_sink rewrites it from the pipeline
+ * thread).  0 on a copy, -1 when the slot is empty. */
+static int shot_fb_copy(shot_job *j, int slot) {
+  int rc = -1;
+
+  pthread_mutex_lock(&g_shot_fb_m);
+  if (g_shot_fb[slot].px) {
+    unsigned char *keep = malloc(g_shot_fb[slot].len);
+    if (keep) {
+      memcpy(keep, g_shot_fb[slot].px, g_shot_fb[slot].len);
+      j->px = keep;
+      j->w = (unsigned)g_shot_fb[slot].w;
+      j->h = (unsigned)g_shot_fb[slot].h;
+      j->stride = g_shot_fb[slot].stride;
+      rc = 0;
+    }
+  }
+  pthread_mutex_unlock(&g_shot_fb_m);
+  return rc;
+}
+
+static void shot_execute(napi_env env, void *data, void *hint) {
+  shot_job *j = (shot_job *)data;
+  int handle = j->handle;
+  int is_fallback = 0;
+
+  (void)env; (void)hint;
+  if (handle >= 1 && handle <= 8 && shot_fb_copy(j, handle) == 0)
+    is_fallback = 1;   /* a registry instance on the fallback path answers here */
+  if (!is_fallback) {
+    if (playback_screenshot(handle, &j->px, &j->w, &j->h, j->err, sizeof j->err) != 0) {
+      if (handle == 0 && shot_fb_copy(j, 0) == 0)
+        is_fallback = 1;   /* the default instance on the fallback path */
+      else
+        return;            /* err written — complete rejects */
+    }
+    j->stride = (int)j->w * 4;   /* the readback is packed RGBA */
+  }
+  if (is_fallback && playback_fallback_active(handle) != 1) {
+    /* the fallback keeps the frame, but the GL path is live — answer the GL path's readback
+     * instead (the spec's 一致 is the two paths answering the SAME frame; the test drives one
+     * path at a time, so the live path answers). */
+    free(j->px);
+    j->px = NULL;
+    if (playback_screenshot(handle, &j->px, &j->w, &j->h, j->err, sizeof j->err) != 0)
+      return;
+    j->stride = (int)j->w * 4;
+  }
+}
+
+static void shot_complete(napi_env env, napi_status status, void *data) {
+  shot_job *j = (shot_job *)data;
+
+  (void)status;
+  if (j->err[0]) {
+    napi_value msg;
+    OH_LOG_Print(LOG_APP, LOG_WARN, LOG_DOMAIN, LOG_TAG, "screenshot reject: %{public}s", j->err);
+    napi_create_string_utf8(env, j->err, NAPI_AUTO_LENGTH, &msg);
+    napi_reject_deferred(env, j->deferred, msg);
+  } else {
+    napi_value result, buf, w_v, h_v, s_v;
+    void *dst = NULL;
+    size_t bytes = (size_t)j->h * (size_t)j->stride;
+    napi_create_int32(env, (int)j->w, &w_v);
+    napi_create_int32(env, (int)j->h, &h_v);
+    napi_create_int32(env, j->stride, &s_v);
+    napi_create_arraybuffer(env, bytes, NULL, &buf);
+    napi_get_arraybuffer_info(env, buf, &dst, NULL);
+    memcpy(dst, j->px, bytes);
+    napi_create_object(env, &result);
+    napi_set_named_property(env, result, "buffer", buf);
+    napi_set_named_property(env, result, "width", w_v);
+    napi_set_named_property(env, result, "height", h_v);
+    napi_set_named_property(env, result, "stride", s_v);
+    napi_resolve_deferred(env, j->deferred, result);
+  }
+  free(j->px);
+  napi_delete_async_work(env, j->work);
+  free(j);
+}
+
+static napi_value screenshot(napi_env env, napi_callback_info info) {
+  napi_value argv0, promise, resource_name;
+  size_t argc = 1;
+  shot_job *j;
+  int handle = 0;
+  napi_valuetype ty;
+
+  if (napi_get_cb_info(env, info, &argc, &argv0, NULL, NULL) != napi_ok) {
+    napi_throw_error(env, NULL, "screenshot(handle?)");
+    return NULL;
+  }
+  if (argc >= 1) {
+    napi_typeof(env, argv0, &ty);
+    if (ty == napi_number)
+      napi_get_value_int32(env, argv0, &handle);
+  }
+  j = calloc(1, sizeof *j);
+  if (!j) {
+    napi_throw_error(env, NULL, "out of memory");
+    return NULL;
+  }
+  j->handle = handle;
+  napi_create_promise(env, &j->deferred, &promise);
+  napi_create_string_utf8(env, "cyplayer_screenshot", NAPI_AUTO_LENGTH, &resource_name);
+  if (napi_create_async_work(env, NULL, resource_name, shot_execute, shot_complete,
+                             j, &j->work) != napi_ok) {
+    free(j);
+    napi_throw_error(env, NULL, "screenshot: async work failed");
+    return NULL;
+  }
+  napi_queue_async_work(env, j->work);
+  return promise;
 }
 
 static napi_value setRgbFallbackCallback(napi_env env, napi_callback_info info) {
@@ -1359,6 +1522,7 @@ static napi_value Init(napi_env env, napi_value exports) {
     { "pause",     NULL, napi_pause,    NULL, NULL, NULL, napi_default, NULL },
     { "resume",    NULL, napi_resume,   NULL, NULL, NULL, napi_default, NULL },
     { "ffmpegCommand", NULL, ffmpegCommand, NULL, NULL, NULL, napi_default, NULL },
+    { "screenshot",   NULL, screenshot,   NULL, NULL, NULL, napi_default, NULL },
     { "subtitleEvents", NULL, subtitleEvents, NULL, NULL, NULL, napi_default, NULL },
   };
   napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);

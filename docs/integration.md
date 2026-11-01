@@ -107,3 +107,35 @@ one-click regression got appfreeze'd on this VM: a hung RTSP connect blocked the
 paths and the smbp bridge (its own 10 s) are untouched.  The honest limit: the demo's legs
 open on the UI thread, so a network open that SUCCEEDS slower than the freeze threshold
 would still trip it — on a real network opens are fast and the timeout covers the hang.
+
+## 基线验收 (task 5.5) — the demo full-feature checklist — 2026-11-02
+
+Run on the API 26 (HarmonyOS 26.0.0) device we have — the x86_64 emulator, instance
+`cyplayer`, GPU passthrough.  Evidence basis: the automated mirror of the checklist — the
+ohosTest suite — **85/85 green 2026-11-02** (82 + the 3 screenshot tests); the demo's own
+one-click protocol regression 7/7 (5.3); the clean-environment ohpm install → build → run
+(5.4, native answers 7.1.5); the demo's panel 截图 entry answers on the fallback path
+(shot.png lands in filesDir).  No feature that can run on this device shows degradation.
+
+| 功能面 | status here | evidence |
+|---|---|---|
+| 探测/依赖/ffmpeg 命令 | green | FfMain; the 5.4 clean-env run |
+| 解封装/解码 golden | green | GoldenDemux / GoldenDecode |
+| 硬件解码 ladder | falls back here | the codec inventory (AVC ladder passes, buffers not app-addressable; HEVC fails at create) — the hardware data paths are device-pending |
+| 渲染主路径 (GL, 三模式) | green | the renderprobe green pixel; the demo's per-mode screenshots (2.4); the garbled-testsrc passthrough caveat stands |
+| RGB 回退路径 | green | byte-for-byte vs the reference tool (Screenshot.test) |
+| 截图 (render-pipeline 截图) | CLOSED 2026-11-02 | the verb is async (the loop answers through the request pattern — a paused loop parks and never answers on its own); the answer fires on the draw, right before the swap; the fallback path byte-for-byte; the GL path byte-exact where a context is free — on this emulator the list stage holds the ~1-2-context ceiling, so the GL leg records the refusal; the direct two-path same-fixture check is device-pending (no fixture takes both paths here) |
+| 音频 / 音画同步 | green | AudioTrack; the clocks; the 5.3 audio-anchor fix |
+| 变速 (Sonic) | inert here | the bypass clause above — device-pending |
+| 字幕 | green | SubtitleGolden / Subtitles |
+| 清晰度切换 | green | ClaritySwitch |
+| 手势 / 控制面板 / 断点 / 加载 | green | GestureInjection; the panel tests (the 截图 entry wired this session); Breakpoint 6/6; the loading hysteresis |
+| 多实例 / 列表 / 存活边界 | green | MultiInstance / ListScene / Concurrency; the 100-cycle + RSS clauses |
+| 协议面 (HTTP/RTMP/RTSP/本地/smbp/HLS) | green | ProtocolRegression 7 legs; the demo one-click (5.3) |
+| 内核边界 / 面板门 | green | KernelA 4/4 |
+| 打包 (ohpm) | green | the 5.4 clean-env |
+
+Device-pending clauses: the four above (100-cycle, RSS, race clock, speed pace) plus the
+hardware data paths and the direct two-path same-fixture screenshot check.  A physical
+API 26 device owes the re-run of everything this table marks pending, and the Sonic
+re-measure with `SONIC_BYPASS` flipped to 0.

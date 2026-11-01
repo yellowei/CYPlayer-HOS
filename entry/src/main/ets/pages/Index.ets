@@ -17,7 +17,8 @@ import { CYPLAYER_SCAFFOLD, avVersion, depsReport, smbProbe, DepsReport, SmbProb
   PlayerCore, PlayerState, PanelModel, ControlPanel, ControlPanelCallbacks,
   BreakpointTracker, BreakpointTier, LayoutPanel, layoutFor, attachBreakpoint,
   GestureModel, UiStyle, resolveUi, uiDefault, LoadingModel, LoadingIndicator,
-  SubtitleModel, SubtitleView, selectSubtitleTrack, playbackStatus } from '@cy/harmonyos-player';
+  SubtitleModel, SubtitleView, selectSubtitleTrack, playbackStatus,
+  screenshot, ScreenshotResult } from '@cy/harmonyos-player';
 
 const DOMAIN = 0xC123;
 const TAG = 'cyplayer-demo';
@@ -127,6 +128,24 @@ struct Index {
       this.core.play();
   }
 
+  private async panelScreenshot(): Promise<void> {
+    /* Task 5.5 (spec 截图): the panel's entry answers the current frame — the live render
+     * path's answer (GL readback or the fallback's last delivery).  The demo saves it under
+     * filesDir so the tester can eyeball it; the log line is the record. */
+    try {
+      const shot: ScreenshotResult = await screenshot(0);
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const path = ctx.filesDir + '/shot.png';
+      const file = fs.openSync(path, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+      fs.writeSync(file.fd, shot.buffer as ArrayBuffer);
+      fs.closeSync(file.fd);
+      hilog.info(DOMAIN, TAG, 'panel: screenshot %{public}dx%{public}d -> %{public}s',
+        shot.width, shot.height, path);
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'panel: screenshot failed: %{public}s', (e as Error).message);
+    }
+  }
+
   private syncTimer: number = -1;
   private startSyncSampler() {
     if (this.syncTimer >= 0)
@@ -178,7 +197,7 @@ struct Index {
        * demo logs the tap so the entry's reachability is verifiable today. */
       onBack: () => { hilog.info(DOMAIN, TAG, 'panel: back (lands with 3.x)'); },
       onMore: () => { hilog.info(DOMAIN, TAG, 'panel: more entry (the panel itself is 3.3)'); },
-      onScreenshot: () => { hilog.info(DOMAIN, TAG, 'panel: screenshot entry (lands with 3.5)'); },
+      onScreenshot: () => { this.panelScreenshot(); },
       onReplay: () => { this.panelReplay(); },
       /* onFullscreen left unset — the panel performs D11's window flip itself. */
     };

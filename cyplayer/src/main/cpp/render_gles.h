@@ -50,6 +50,26 @@ void renderer_set_mode(struct renderer *r, int mode);
 int  renderer_draw(struct renderer *r, const unsigned char *y, int ystride,
                    const unsigned char *u, int ustride, const unsigned char *v, int vstride,
                    int w, int h);
+/* Task 5.5 (spec render-pipeline 截图): read back the CURRENT frame — the back buffer right
+ * after the draw, before the swap, which is the frame about to be displayed.  Call on the gl
+ * thread with the context current (the loop thread — the one rule the spike paid for): the
+ * window surface's queue is bound to the thread that created it, and the JS thread cannot
+ * borrow the context while the loop is parked (measured 2026-11-02: the borrow's makeCurrent
+ * answers but the read answers nothing useful).  A paused instance therefore answers through
+ * playback.c's request pattern — the loop answers on its next draw after a wake.  *out is
+ * malloc'd RGBA (caller frees); GL entry points via eglGetProcAddress only (the header's rule
+ * — the dlsym'd libGLESv2 answers and rasterizes nothing).  Returns 0, or -1 with err written
+ * (no window / no context / not the gl thread / readback answered nothing). */
+int renderer_readback(struct renderer *r, unsigned char **out, unsigned int *w,
+                      unsigned int *h, char *err, size_t errlen);
+/* Task 5.5: the shot hook — renderer_draw calls it right before the swap, on the gl thread
+ * with the context current, so the back buffer holds the frame just drawn (the frame about to
+ * be displayed).  The hook decides whether a shot is pending (playback.c owns the request
+ * pattern and registers this at prepare); answering before the first draw cannot work — the
+ * loop can park paused before frame 0, with no context yet (measured 2026-11-02). */
+typedef void (*renderer_shot_hook)(struct renderer *r, void *arg);
+void renderer_set_shot_hook(struct renderer *r, renderer_shot_hook hook, void *arg);
+
 void renderer_destroy(struct renderer *r);
 /* Task 4.1: the EGL teardown, run by the thread that made the context current (the loop
  * thread, on its exit) before renderer_destroy's bookkeeping runs. */

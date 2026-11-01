@@ -84,6 +84,17 @@ struct playback {
                                      (the seek pattern; playback.h states the thread rules) */
   volatile int sub_req;           /* task 3.6: the subtitle switch — same pattern; -1 is the
                                      loop's 'no request' sentinel, so OFF is -2 */
+  /* Task 5.5 (spec 截图): the shot request — JS sets shot_req, the loop answers it on the gl
+   * thread (the readback before the draw — the back buffer then holds the displayed frame);
+   * the answer lands in shot_px under shot_m, and the JS side takes it.  0 = none pending. */
+  int fallback_took;              /* task 5.5: 1 = this session took the RGB fallback path (the
+                                     * first engagement log is the same edge) — the screenshot
+                                     * verb asks this to answer from the live path */
+  volatile int shot_req;
+  pthread_mutex_t shot_m;
+  unsigned char *shot_px;         /* malloc'd RGBA, as glReadPixels answered it (bottom-up) */
+  unsigned int shot_w, shot_h;
+  char shot_err[128];             /* the readback's failure, if any (the JS side throws it) */
   int sub_index;                  /* the live subtitle stream — loop-owned (this thread decodes it) */
   AVCodecContext *sub_avctx;      /* the subtitle decoder, opened on this thread */
 };
@@ -109,6 +120,9 @@ static void init_defaults(struct playback *p) {
   p->audio_index = -1;
   p->volume = 1.0;
   p->speed = 1.0;
+  p->shot_req = 0;               /* task 5.5: no shot pending (0 = none — no sentinel needed) */
+  pthread_mutex_init(&p->shot_m, NULL);   /* the struct's zero is not a valid mutex — init here
+                                           * (the 3.6 sentinel lesson reads the same way) */
 }
 
 static struct playback *resolve(int handle) {
@@ -150,6 +164,8 @@ void playback_destroy(int handle) {
   for (int i = 0; i < PLAYBACK_MAX_INSTANCES; i++)
     if (g_inst[i] == p)
       g_inst[i] = NULL;
+  pthread_mutex_destroy(&p->shot_m);   /* task 5.5: the shot answer's lock */
+  free(p->shot_px);                    /* and whatever the loop answered after the last take */
   free(p);
 }
 
@@ -240,6 +256,7 @@ static void rgb_fallback(struct playback *p, AVFrame *f) {
                  f->format);
     return;
   }
+  p->fallback_took = 1;   /* task 5.5: the screenshot verb answers from the live path */
   if (!p->fallback_logged) {
     p->fallback_logged = 1;
     OH_LOG_Print(LOG_APP, LOG_WARN, LOG_DOMAIN, LOG_TAG,
@@ -321,6 +338,31 @@ static int pace(struct playback *p, long long pts_us, int *have_t0, struct times
   return 1;
 }
 
+/* Task 5.5: the renderer calls this right before the swap (render_gles.h's hook) — the back
+ * buffer holds the frame just drawn, the frame about to be displayed.  Answer a pending shot
+ * here; the JS side's poll (playback_screenshot) takes it.  Runs on the gl thread with the
+ * context current — the readback's rule. */
+static void shot_answer(struct renderer *r, void *arg) {
+  struct playback *p = (struct playback *)arg;
+  unsigned char *px = NULL;
+  unsigned int sw = 0, sh = 0;
+  char err[128];
+
+  if (!p->shot_req)
+    return;
+  p->shot_req = 0;
+  if (renderer_readback(r, &px, &sw, &sh, err, sizeof err) == 0 && px) {
+    pthread_mutex_lock(&p->shot_m);
+    free(p->shot_px);
+    p->shot_px = px; p->shot_w = sw; p->shot_h = sh;   /* the JS side takes it */
+    pthread_mutex_unlock(&p->shot_m);
+  } else if (err[0]) {
+    pthread_mutex_lock(&p->shot_m);
+    snprintf(p->shot_err, sizeof p->shot_err, "%s", err);
+    pthread_mutex_unlock(&p->shot_m);
+  }
+}
+
 static void draw_frame(struct playback *p, struct renderer *r, int *have_t0,
                        struct timespec *t0) {
   AVFrame *f = p->frame;
@@ -347,6 +389,16 @@ static void draw_frame(struct playback *p, struct renderer *r, int *have_t0,
   if (!r)
     return;   /* headless (task 2.7's test shape: no XComponent in the test process) — the
                * pacing ran, the clock is honest, there is just no screen to pay */
+  /* Task 5.5 (spec 截图): the answer runs on the draw itself now — renderer_draw's shot hook
+   * (shot_answer) answers right before the swap, on the frame just drawn (the frame about to
+   * be displayed).  The readback is the
+   * frame the user sees; the RGB-fallback path answers the last frame its sink delivered —
+   * the spec's 结果一致 is checked by Screenshot.test.ets against the reference tool's own
+   * extracted frame (the golden note's rule: the reference tool is the judge). */
+  /* Task 5.5: the shot answer lives on the draw itself now — renderer_draw calls the hook
+   * (shot_answer, registered at prepare) right before the swap, so the answer is the frame
+   * just drawn.  Answering here, before the first draw, cannot work: the loop can park paused
+   * before frame 0, with no context yet (measured 2026-11-02). */
   renderer_draw(r, f->data[0], f->linesize[0], f->data[1], f->linesize[1],
                 f->data[2], f->linesize[2], f->width, f->height);
 }
@@ -629,6 +681,13 @@ static int prepare_core(struct playback *p, const char *url, int stream_index,
     break;
   }
 
+  /* Task 5.5: the shot hook rides the renderer this instance will draw through (the same
+   * resolve draw_frame uses; headless has none — the verb answers an error there). */
+  {
+    struct renderer *rr = p->r ? p->r : xcomp_renderer();
+    if (rr)
+      renderer_set_shot_hook(rr, shot_answer, p);
+  }
   p->prepared = 1;
   OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "playback: prepared %{public}s[%{public}d]",
                url, stream_index);
@@ -815,6 +874,12 @@ static void set_speed_core(struct playback *p, double speed) {
 void playback_set_speed(double speed) { set_speed_core(g_pb, speed); }
 void playback_set_speed_h(int handle, double speed) { set_speed_core(resolve(handle), speed); }
 
+/* Task 5.5: which path is displaying this instance's frames (playback.h). */
+int playback_fallback_active(int handle) {
+  struct playback *p = resolve(handle);
+  return p ? p->fallback_took : 0;
+}
+
 /* The two clocks, microseconds — the sync measurement reads these (audio.h: audio is the
  * hardware truth; video is the last frame handed to the screen). */
 void playback_clocks(long long *audio_us, long long *video_us) {
@@ -834,6 +899,71 @@ static void seek_core(struct playback *p, long long target_us) {
 }
 void playback_seek(long long target_us) { seek_core(g_pb, target_us); }
 void playback_seek_h(int handle, long long target_us) { seek_core(resolve(handle), target_us); }
+
+/* Task 5.5 (spec render-pipeline 截图) — see playback.h.  The JS side (cyplayer_napi.c)
+ * calls this; it sets the request and waits for the loop thread's answer (or its error).
+ * The wait is bounded: the loop answers within a frame's pace window; a stopped/headless
+ * instance answers an error, not a hang. */
+int playback_screenshot(int handle, unsigned char **out, unsigned int *w, unsigned int *h,
+                        char *err, size_t errlen) {
+  struct playback *p = resolve(handle);
+
+  err[0] = '\0';
+  if (!p) {
+    snprintf(err, errlen, "screenshot: no such instance");
+    return -1;
+  }
+  if (!p || p->stop) {
+    snprintf(err, errlen, "screenshot: no such instance (or stopped — the loop thread answers "
+                          "shots, and a stopped instance has no loop)");
+    return -1;
+  }
+  if (!p->th) {
+    /* The loop thread answers shots (the request pattern) — and the state machine's `prepared`
+     * means "prepared, not yet playing": play_core CLEARS it at pthread_create (line 162's
+     * idiom reads p->th as the loop-exists flag).  So the gate is the loop's existence, not
+     * prepared: the playing/paused instance answers; a prepared-but-never-played or fresh one
+     * has no loop to answer.  Measured 2026-11-02: the old !prepared gate rejected exactly the
+     * shape the test drives (play -> pause -> request -> resume -> answer). */
+    snprintf(err, errlen, "screenshot: the loop thread is not running (play first — the loop answers shots)");
+    return -1;
+  }
+  /* The verb is async (the .d.ts): the answer arrives on the JS event loop, so a paused
+   * instance can answer through the request pattern — the loop answers when it WAKES (the
+   * test resumes it; the context and the surface queue are bound to the loop thread, so the
+   * JS thread cannot borrow while parked — measured 2026-11-02).  The old synchronous
+   * wait-on-paused shape deadlocked the event loop and timed out. */
+  pthread_mutex_lock(&p->shot_m);
+  free(p->shot_px);
+  p->shot_px = NULL;
+  p->shot_err[0] = '\0';
+  pthread_mutex_unlock(&p->shot_m);
+  p->shot_req = 1;   /* the loop answers on the gl thread — the request pattern */
+
+  /* Bounded wait: the loop's frame window is the pace; 3 s covers the slowest honest pace
+   * (0.5x) plus scheduling.  Poll under the lock — the answer lands there. */
+  for (int waited = 0; waited < 3000; waited += 50) {
+    pthread_mutex_lock(&p->shot_m);
+    if (p->shot_px || p->shot_err[0]) {
+      if (p->shot_px) {
+        *out = p->shot_px; *w = p->shot_w; *h = p->shot_h;
+        p->shot_px = NULL;   /* taken */
+        pthread_mutex_unlock(&p->shot_m);
+        return 0;
+      }
+      snprintf(err, errlen, "%s", p->shot_err);
+      p->shot_err[0] = '\0';
+      pthread_mutex_unlock(&p->shot_m);
+      return -1;
+    }
+    pthread_mutex_unlock(&p->shot_m);
+    struct timespec ts = { 0, 50 * 1000 * 1000 };
+    nanosleep(&ts, NULL);
+  }
+  p->shot_req = 0;
+  snprintf(err, errlen, "screenshot: the loop did not answer within 3 s");
+  return -1;
+}
 
 static void set_volume_core(struct playback *p, double vol) {
   if (!p)

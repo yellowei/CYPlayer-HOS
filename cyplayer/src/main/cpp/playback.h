@@ -122,6 +122,23 @@ void playback_set_mode(int mode);
 typedef void (*playback_rgb_sink_fn)(const uint8_t *rgba, int w, int h, int stride, int instance);
 void playback_set_rgb_sink(playback_rgb_sink_fn fn);
 
+/* Task 5.5 (spec render-pipeline 截图): the current frame as image data, both render paths
+ * answering (the spec's 两种渲染路径下结果一致).  The GL path: the loop thread answers a
+ * shot_req with a glReadPixels of the back buffer right after the draw — the frame about to
+ * be displayed (the request pattern, this header's thread rules; the readback itself is
+ * render_gles.h's).  The RGB fallback path: the last frame the sink delivered — the NAPI
+ * layer keeps it (the sink's buffer is freed when the sink returns, so the NAPI side copied
+ * it; the last copy IS the displayed frame on that path).  The NAPI verb answers whichever
+ * path is live; on this emulator both are reachable (the golden is yuv420p — the GL path;
+ * a non-yuv420p source takes the fallback).  *out is malloc'd RGBA, caller frees. */
+int playback_screenshot(int handle, unsigned char **out, unsigned int *w, unsigned int *h,
+                        char *err, size_t errlen);
+/* Which path is displaying this instance's frames: 1 = the RGB fallback took a frame this
+ * session, 0 = the YUV/GL path (or nothing played yet).  The screenshot verb asks, so the
+ * live path answers (the spec's 一致 is the two paths answering the SAME frame — the test
+ * drives one path at a time). */
+int playback_fallback_active(int handle);
+
 /* Task 2.6: speed in [0.5, 2.0] — Sonic's speed/pitch pair on the audio path, pace division
  * on the video-only path (the spec's video-only rule).  Out-of-range values are ignored.
  * Safe to call during playback. */

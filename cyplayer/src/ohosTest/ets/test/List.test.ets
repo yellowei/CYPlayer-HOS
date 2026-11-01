@@ -22,6 +22,7 @@ import multiInstanceTest from './MultiInstance.test';
 import concurrencyTest from './Concurrency.test';
 import kernelATest from './KernelA.test';
 import protocolRegressionTest from './ProtocolRegression.test';
+import screenshotTest from './Screenshot.test';
 import settingsTest from './Settings.test';
 import abilityTest from './Ability.test';
 
@@ -95,5 +96,8 @@ export default function testsuite() {
   // Task 5.3: the protocol list, automated mirror of the demo's one-click regression (the
   // demo stays the tester's harness — the 1.2 rule).  Settings still gets to be last.
   protocolRegressionTest();
+  // Task 5.5: the spec render-pipeline 截图 requirement — both paths answer, the reference
+  // tool is the judge (the golden note's rule).
+  screenshotTest();
   settingsTest();
 }

@@ -83,6 +83,7 @@ struct Index {
   private testCtrlA: XComponentController = new XComponentController();
   private testCtrlB: XComponentController = new XComponentController();
   private testCtrlR: XComponentController = new XComponentController();
+  private testCtrlShot: XComponentController = new XComponentController();
   private fixturePath: string = '';
   private style: UiStyle = resolveUi(uiDefault);
 
@@ -215,6 +216,8 @@ struct Index {
       recorder.testSurfaces.a = ref;
     else if (which === 'b')
       recorder.testSurfaces.b = ref;
+    else if (which === 'shot')
+      recorder.testSurfaces.shot = ref;
     else
       recorder.testSurfaces.rebind = ref;
   }
@@ -335,6 +338,9 @@ struct Index {
             x: Math.round((Number(n.globalPosition.x) + Number(n.width) / 2) * d),
             y: Math.round((Number(n.globalPosition.y) + Number(n.height) / 2) * d)
           };
+          hilog.info(0xC123, 'cyplayer', 'bp stage: marker reports %{public}d,%{public}d',
+            recorder.bpMarker.x, recorder.bpMarker.y);   /* task 5.5 debug — the shot surface
+                                                          * made this stop firing (or fire at 0) */
         })
 
         /* The lifecycle spare — offscreen, live surface, never touched by the injections. */
@@ -357,6 +363,17 @@ struct Index {
           .width(2).height(2)
           .position({ x: -10, y: -40 })
           .onLoad(() => { this.reportTestSurface('rebind', this.testCtrlR); })
+        /* Task 5.5 (Screenshot.test): the frame's native size, so the GL readback answers at
+         * 1:1 and byte-compares against the reference tool's extracted frame.  On-screen —
+         * the screenshot test's picture is the test's own; the page just provides the glass. */
+        XComponent({ id: 'test_shot', type: XComponentType.SURFACE, controller: this.testCtrlShot })
+          .width(320).height(240)
+          .position({ x: 0, y: 0 })
+          /* The house's overlay rule (3.2's landing): the shot glass sits over the BP marker's
+           * click point and must not eat the injected click (measured 2026-11-02: the rotation
+           * test's click landed here and the tier never moved). */
+          .hitTestBehavior(HitTestMode.None)
+          .onLoad(() => { this.reportTestSurface('shot', this.testCtrlShot); })
       }
       .width('100%').height('55%')
 

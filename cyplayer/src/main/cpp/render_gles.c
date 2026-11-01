@@ -65,6 +65,8 @@ typedef void   (*fn_glViewport)(GLint, GLint, GLsizei, GLsizei);
 typedef const unsigned char *(*fn_glGetString)(GLenum);
 typedef void   (*fn_glGetShaderiv)(GLuint, GLenum, GLint *);
 typedef void   (*fn_glGetProgramiv)(GLuint, GLenum, GLint *);
+typedef void   (*fn_glReadPixels)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *);
+typedef GLenum (*fn_glGetError)(void);   /* task 5.5: the readback's error check */
 
 static fn_glGenTextures          p_glGenTextures;
 static fn_glActiveTexture        p_glActiveTexture;
@@ -92,6 +94,8 @@ static fn_glViewport             p_glViewport;
 static fn_glGetString            p_glGetString;
 static fn_glGetShaderiv          p_glGetShaderiv;
 static fn_glGetProgramiv         p_glGetProgramiv;
+static fn_glReadPixels           p_glReadPixels;   /* task 5.5's screenshot readback */
+static fn_glGetError             p_glGetError;     /* task 5.5: the readback's error check */
 
 #define FETCH(n) do { *(void **)&p_##n = eglGetProcAddress(#n); if (!p_##n) { \
     snprintf(err, errlen, "eglGetProcAddress(%s) answered NULL", #n); return -1; } } while (0)
@@ -148,6 +152,8 @@ struct renderer {
   int attached;                    /* window stored (ArkUI thread writes, gl thread reads) */
   int owns_window;                 /* 1 = we created it (the surfaceId path); detach destroys it */
   int gl_ready;                    /* shaders + textures built (gl thread only) */
+  void (*shot_hook)(struct renderer *r, void *arg);   /* task 5.5: called before the swap */
+  void *shot_hook_arg;
   int mode;
   GLuint prog;
   GLint a_pos, a_tex, u_scale, u_y, u_u, u_v;
@@ -184,7 +190,7 @@ int renderer_create(struct renderer **out, char *err, size_t errlen) {
   FETCH(glGetAttribLocation); FETCH(glGetUniformLocation); FETCH(glEnableVertexAttribArray);
   FETCH(glVertexAttribPointer); FETCH(glUniform1i); FETCH(glUniform2f); FETCH(glDrawArrays);
   FETCH(glClearColor); FETCH(glClear); FETCH(glViewport); FETCH(glGetString);
-  FETCH(glGetShaderiv); FETCH(glGetProgramiv);
+  FETCH(glGetShaderiv); FETCH(glGetProgramiv); FETCH(glReadPixels); FETCH(glGetError);
 
   r->ctx = eglCreateContext(r->dpy, r->cfg, EGL_NO_CONTEXT, CTX);
   if (r->ctx == EGL_NO_CONTEXT) { snprintf(err, errlen, "eglCreateContext"); free(r); return -1; }
@@ -228,6 +234,14 @@ void renderer_set_mode(struct renderer *r, int mode) {
   pthread_mutex_lock(&r->m);
   r->mode = mode;
   pthread_mutex_unlock(&r->m);
+}
+
+/* Task 5.5: the shot hook (render_gles.h).  Stored plain — the gl thread reads it at draw;
+ * the setter runs from the JS thread at prepare, before the loop's first draw, so the flows
+ * at hand need no lock (the hook lands on the renderer the draw will use). */
+void renderer_set_shot_hook(struct renderer *r, renderer_shot_hook hook, void *arg) {
+  r->shot_hook = hook;
+  r->shot_hook_arg = arg;
 }
 
 /* Build the EGL window surface + shaders + textures.  Runs on the gl thread (the playback
@@ -397,6 +411,13 @@ int renderer_draw(struct renderer *r, const unsigned char *y, int ystride,
     static unsigned long draw_n;
     int swapped;
     draw_n++;
+    /* Task 5.5: the shot hook — the back buffer now holds the frame just drawn (the frame
+     * about to be displayed); a pending shot answers HERE, before the swap rotates it.  The
+     * gl thread runs the hook with the context current — the readback's own rule.  Measured
+     * 2026-11-02: answering before the FIRST draw cannot work — the loop can park paused
+     * before frame 0, and there is no context yet; the answer must live on the draw itself. */
+    if (r->shot_hook)
+      r->shot_hook(r, r->shot_hook_arg);
     swapped = eglSwapBuffers(r->dpy, r->surf);
     if (draw_n <= 5 || draw_n % 50 == 0)
       OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
@@ -408,6 +429,54 @@ int renderer_draw(struct renderer *r, const unsigned char *y, int ystride,
       return -1;
     }
   }
+  return 0;
+}
+
+/* Task 5.5 (spec render-pipeline 截图).  Call on the gl thread with the context current —
+ * the loop thread answers this from the shot_req the NAPI side set (the request pattern,
+ * playback.h's thread rules).  The back buffer right after the draw IS the frame about to
+ * be displayed; reading it before the swap is the clean readback (renderprobe proved the
+ * proc-address path rasterizes for real on this emulator — the green pixel).  Rows come out
+ * bottom-up (GL convention); the caller gets them as-read, flip is the UI layer's. */
+int renderer_readback(struct renderer *r, unsigned char **out, unsigned int *w,
+                      unsigned int *h, char *err, size_t errlen) {
+  unsigned char *px;
+
+  err[0] = '\0';
+  if (!r || !r->gl_ready || r->surf == EGL_NO_SURFACE) {
+    snprintf(err, errlen, "readback: no window/context (the shot needs a live render path)");
+    return -1;
+  }
+  px = malloc((size_t)r->win_w * r->win_h * 4);
+  if (!px) {
+    snprintf(err, errlen, "readback: out of memory");
+    return -1;
+  }
+  /* The gl thread owns the context — the window surface's queue is bound to the thread that
+   * created it (the takeover note above: after the creating thread exits, swaps fail on any
+   * other), so the readback runs there, through the request pattern.  The JS thread cannot
+   * borrow while the loop is parked (measured 2026-11-02: the borrow's makeCurrent answers
+   * but the read answers nothing useful) — the verb is async and the loop answers when it
+   * wakes. */
+  int borrowed = 0;
+  if (pthread_equal(r->gl_thread, pthread_self()) == 0) {
+    free(px);
+    snprintf(err, errlen, "readback: not the gl thread (the request pattern answers)");
+    return -1;
+  }
+  p_glReadPixels(0, 0, (GLsizei)r->win_w, (GLsizei)r->win_h, GL_RGBA, GL_UNSIGNED_BYTE, px);
+  if (p_glGetError()) {
+    free(px);
+    if (borrowed)
+      eglMakeCurrent(r->dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    snprintf(err, errlen, "readback: glReadPixels answered an error");
+    return -1;
+  }
+  if (borrowed)
+    eglMakeCurrent(r->dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+  *out = px;
+  *w = r->win_w;
+  *h = r->win_h;
   return 0;
 }
 

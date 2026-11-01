@@ -323,6 +323,23 @@ export function setEventCallback(cb: (event: PlayerEvent) => void): void;
  * code cleanly.  See cyplayer/src/main/cpp/ffmain.h. */
 export function ffmpegCommand(args: string[]): Promise<number>;
 
+/* Task 5.5 (spec render-pipeline 截图): the current frame as image data — both render paths
+ * answer (the spec's 两种渲染路径下结果一致).  The live path answers: the GL path a
+ * glReadPixels of the displayed frame (the loop thread, the request pattern), the RGB
+ * fallback path the last frame its sink delivered.  Rows are as the path produced them (GL
+ * readback is bottom-up; the fallback is top-down) — the flip is the UI layer's.  handle
+ * omitted/0 = the default instance.  Rejects with the reason when nothing is playing.
+ * ASYNC (task 5.5, measured 2026-11-02): a paused instance answers through the loop's request
+ * pattern — the loop must WAKE to answer, so the poll lives on a worker thread and the JS
+ * thread stays free to drive the resume between the request and the answer. */
+export interface ScreenshotResult {
+  buffer: ArrayBuffer;   /* RGBA, stride bytes per row */
+  width: number;
+  height: number;
+  stride: number;
+}
+export function screenshot(handle?: number): Promise<ScreenshotResult>;
+
 /* Task 2.9: the subtitle decode + parse layer (specs/player-core-ffmpeg 字幕轨).  The thing
  * under test is subtitles.c; this marshals — the same arrangement as probeStreams/decodeStream.
  * startUs is optional: 0/omitted decodes from the top; a value seeks there first (the

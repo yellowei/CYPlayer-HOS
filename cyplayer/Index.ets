@@ -267,6 +267,19 @@ export function ffmpegCommand(args: string[]): Promise<number> {
   return native.ffmpegCommand(args);
 }
 
+/* Task 5.5 (spec render-pipeline 截图): the current frame as image data, both render paths
+ * answering (the .d.ts states the shape).  The panel's 截图 entry calls this; the demo's
+ * screenshot button wires it the same way. */
+export interface ScreenshotResult {
+  buffer: ArrayBuffer;
+  width: number;
+  height: number;
+  stride: number;
+}
+export function screenshot(handle?: number): Promise<ScreenshotResult> {
+  return native.screenshot(handle ?? 0);
+}
+
 /* Mirrors the .d.ts — see the note at the top of the file.  Task 2.9's subtitle decode +
  * parse; the measured facts the baseline records are in cyplayer/src/main/cpp/subtitles.h. */
 export interface SubtitleEvent {
