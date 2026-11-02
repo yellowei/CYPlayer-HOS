@@ -19,6 +19,14 @@
 /.clang-tidy
 **/.test
 /.appanalyzer
+# Session working artifacts (added 2026-11-02): the build/test/hilog logs the agent's runs
+# leave at the root, and the agent's scratch dir (commit-msg drafts, the 5.4 clean-env copy).
+# The durable records live in the commits, the code comments, and docs/integration.md — these
+# files are regenerable output, not inputs.
+/*.log
+/scratch/
+/build-ohostest
+
 # The template ignores the ROOT lock while the module locks (entry/, cyplayer/) are
 # tracked — which leaves the one dependency that lives only at the root unpinned. As of
 # 2.1 that is @ohos/hypium, so the root lock is un-ignored: the test dependency's resolved
