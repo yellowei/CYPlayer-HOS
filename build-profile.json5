@@ -1,9 +1,24 @@
 {
   "app": {
-    "signingConfigs": [],
+    "signingConfigs": [
+      {
+        "name": "default",
+        "type": "HarmonyOS",
+        "material": {
+          "certpath": "C:\\Users\\PC\\.ohos\\config\\default_CYPlayer-HOS_WnMDwDO7AHWax_VfK3j24ZpPRVX973wpfuhX5Cc7kv4=.cer",
+          "keyAlias": "debugKey",
+          "keyPassword": "0000001BD3EE68D1EEEB055791FF0AAC03B91AC4DC4F47A35CABC3524EB01A356BE14178FAF253C8C45E6C",
+          "profile": "C:\\Users\\PC\\.ohos\\config\\default_CYPlayer-HOS_WnMDwDO7AHWax_VfK3j24ZpPRVX973wpfuhX5Cc7kv4=.p7b",
+          "signAlg": "SHA256withECDSA",
+          "storeFile": "C:\\Users\\PC\\.ohos\\config\\default_CYPlayer-HOS_WnMDwDO7AHWax_VfK3j24ZpPRVX973wpfuhX5Cc7kv4=.p12",
+          "storePassword": "0000001BA79C11025E634BA003294CB097C65D03D7E5C7FC3E39195A7B0931082290CB3F520222E8A044A1"
+        }
+      }
+    ],
     "products": [
       {
         "name": "default",
+        "signingConfig": "default",
         "compatibleSdkVersion": "26.0.0",
         "targetSdkVersion": "26.0.0",
         "runtimeOS": "HarmonyOS",

@@ -159,8 +159,15 @@ static OH_AudioData_Callback_Result on_write(OH_AudioRenderer *renderer, void *u
  * reads correct end-to-end and its archive is byte-identical to the pin, so the binary is what
  * lies; the mechanism lives in the cross-compile chain and is unresolved.  Sonic's
  * create/destroy/flush calls measure clean and stay wired, so the speed feature's live test
- * re-enables this switch and re-measures (a real device may simply not have the bug). */
+ * re-enables this switch and re-measures (a real device may simply not have the bug).
+ * ARCH-CONDITIONAL (task 6.1, 2026-11-02): the corruption lives in the x86_64 cross-compile
+ * chain, so the bypass is x86_64-only from here on — arm64 (the real devices) runs the
+ * shipping path, which is what this switch was always meant to flip. */
+#if defined(__x86_64__)
 #define SONIC_BYPASS 1
+#else
+#define SONIC_BYPASS 0
+#endif
 
 /* feed n_samples (total, all channels) of interleaved S16 through Sonic into the ring.
  * Holds slock for the Sonic calls; the ring lock nests inside it (never the reverse). */
