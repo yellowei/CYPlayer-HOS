@@ -32,7 +32,7 @@ import { describe, it, expect } from '@ohos/hypium';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { rendererCount } from '../../../../Index';
-import { recorder } from '../shared/InjectionRecorder';
+import { recorder, onDevice } from '../shared/InjectionRecorder';
 
 function settle(ms: number): Promise<void> {
   return new Promise<void>((resolve) => setTimeout(() => resolve(), ms));
@@ -116,7 +116,11 @@ export default function listSceneTest() {
       if (!(r0 > 0)) bad.push('r0=' + r0);
       expect(bad.join(' ')).assertEqual('');
 
-      for (let i = 0; i < 10; i++) {
+      /* Task 6.2: the spec's 100 on a real device; 10 on this VM (the LMK watermark — the
+       * 10/20 discriminator's evidence stands).  The settle stays: the recycle path needs the
+       * same per-cycle time on both. */
+      const cycles = onDevice() ? 100 : 10;
+      for (let i = 0; i < cycles; i++) {
         recorder.scrollCmd?.('down');   /* one item out (recycled) ... */
         await settle(800);              /* ... the recycle + rebind settle ... */
         recorder.scrollCmd?.('up');     /* ... and back — the spec's recycle cycle */
@@ -137,15 +141,17 @@ export default function listSceneTest() {
        * integration doc gets every number); these tolerances are the emulator's honest floor. */
       expect(tf - t0 <= 6 ? '' : `threads grew ${tf - t0} (plateau + noise margin — measured +4/+4/+5)`).assertEqual('');
       expect(cf - c0 <= 2 ? '' : `contexts grew ${cf - c0} (plateau tolerance 2)`).assertEqual('');
-      expect(ff - f0 <= 72 ? '' : `FDs grew ${ff - f0} (framework ~6/cycle + margin 12)`).assertEqual('');
+      expect(ff - f0 <= 6 * cycles + 12 ? '' : `FDs grew ${ff - f0} (framework ~6/cycle + margin 12 — the form scales with the cycle count; the device run decides whether the spec's strict 回基线 wording needs a tolerance for framework retention)}`).assertEqual('');
       const growth = rf - r0;
-      /* The RSS clause is a RECORD on this emulator, asserted on a real device (4.4's
-       * integration doc gets both numbers).  Measured 2026-10-31: the VM's reclaim swings RSS
-       * by MBs during the run — the one-lifecycle ceiling's own reading is noise-dominated
-       * (-488/-984 across runs), so asserting it here would assert the instrument. */
+      /* The RSS clause: asserted on a real device (the readings are honest there), a RECORD on
+       * this emulator (the VM's reclaim swings RSS by MBs — the ceiling's own reading is
+       * noise-dominated: -488/-984 across runs, measured 2026-10-31).  Task 6.2 turns the
+       * assert on for the device. */
       hilog.info(0xC123, 'cyplayer',
-        'ListScene RSS record: growth=%{public}d kb, one-lifecycle ceiling=%{public}d kb (device-pending)',
-        growth, recorder.lifecycleRssKb);
+        'ListScene RSS: growth=%{public}d kb, one-lifecycle ceiling=%{public}d kb (%{public}s)',
+        growth, recorder.lifecycleRssKb, onDevice() ? 'asserted' : 'record — emulator noise floor');
+      if (onDevice())
+        expect(growth <= recorder.lifecycleRssKb ? '' : `RSS grew ${growth} kb over ${cycles} cycles, ceiling ${recorder.lifecycleRssKb} kb`).assertEqual('');
     })
   })
 }

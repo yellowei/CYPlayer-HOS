@@ -17,7 +17,7 @@ import { fileIo as fs } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import native from 'libcyplayer_native.so';
 import { PlayerCore } from '../../../../Index';
-import { recorder } from '../shared/InjectionRecorder';
+import { recorder, onDevice } from '../shared/InjectionRecorder';
 
 function settle(ms: number): Promise<void> {
   return new Promise<void>((resolve) => setTimeout(() => resolve(), ms));
@@ -145,9 +145,14 @@ export default function multiInstanceTest() {
       expect(p.prepareOn(path, 0)).assertTrue();
       expect(p.playOn()).assertTrue();
       await settle(3000);
+      /* Task 6.2: the clock half is asserted on the device (the emulator's audio clock is the
+       * VM's floor — 4.1's framework-retention records); %d per the hilog %lld lesson (4.4). */
+      const posU = native.statusH(p.handle).position_us;
       hilog.info(0xC123, 'cyplayer',
-        'MultiInstance race-unbind record: position after re-arm+play %{public}lld us (device-pending: the rebuilt mechanism plays on)',
-        native.statusH(p.handle).position_us);
+        'MultiInstance race-unbind: position after re-arm+play %{public}d us (%{public}s)',
+        posU, onDevice() ? 'asserted' : 'record — the VM clock floor');
+      if (onDevice())
+        expect(posU > 0 ? '' : 'the rebuilt mechanism did not play on').assertEqual('');
       p.stopOn(); p.destroy();
     })
 
@@ -178,9 +183,14 @@ export default function multiInstanceTest() {
        * position field carries it.  Read before play: the fresh mechanism tracks its own
        * clock from zero (the integrator's seek-to-survived-position is the policy — 4.3). */
       await settle(3000);
+      /* Task 6.2: the clock half asserted on the device (the structure half — the survived
+       * field unpolluted by the discarded seek — is asserted on both). */
+      const posU2 = native.statusH(p.handle).position_us;
       hilog.info(0xC123, 'cyplayer',
-        'MultiInstance race-seek record: position after re-arm+play %{public}lld us (device-pending: the rebuilt mechanism plays on)',
-        native.statusH(p.handle).position_us);
+        'MultiInstance race-seek: position after re-arm+play %{public}d us (%{public}s)',
+        posU2, onDevice() ? 'asserted' : 'record — the VM clock floor');
+      if (onDevice())
+        expect(posU2 > 0 ? '' : 'the rebuilt mechanism did not play on from the survived position').assertEqual('');
       p.stopOn(); p.destroy();
     })
   })

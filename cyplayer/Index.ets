@@ -280,6 +280,11 @@ export function screenshot(handle?: number): Promise<ScreenshotResult> {
   return native.screenshot(handle ?? 0);
 }
 
+/* Mirrors the .d.ts — task 6.2's test hook (test-only; the .d.ts note says why). */
+export function setForceFallback(handle: number, on: boolean): void {
+  native.setForceFallback(handle, on);
+}
+
 /* Mirrors the .d.ts — see the note at the top of the file.  Task 2.9's subtitle decode +
  * parse; the measured facts the baseline records are in cyplayer/src/main/cpp/subtitles.h. */
 export interface SubtitleEvent {

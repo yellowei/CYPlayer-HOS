@@ -90,6 +90,7 @@ struct playback {
   int fallback_took;              /* task 5.5: 1 = this session took the RGB fallback path (the
                                      * first engagement log is the same edge) — the screenshot
                                      * verb asks this to answer from the live path */
+  int force_fallback;            /* task 6.2 test hook: even yuv420p takes the RGB path (playback.h) */
   volatile int shot_req;
   pthread_mutex_t shot_m;
   unsigned char *shot_px;         /* malloc'd RGBA, as glReadPixels answered it (bottom-up) */
@@ -351,6 +352,7 @@ static void shot_answer(struct renderer *r, void *arg) {
   if (!p->shot_req)
     return;
   p->shot_req = 0;
+  OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "shot hook fired — answering");   /* task 6.2 diag */
   if (renderer_readback(r, &px, &sw, &sh, err, sizeof err) == 0 && px) {
     pthread_mutex_lock(&p->shot_m);
     free(p->shot_px);
@@ -382,7 +384,8 @@ static void draw_frame(struct playback *p, struct renderer *r, int *have_t0,
   p->frames_drawn++;   /* task 4.4: passed the budget — handed to the screen (the fallback and
                         * headless paths are the same decision, so they count too) */
   p->last_drawn_pts = pts_us;   /* the video clock: what the screen is showing */
-  if (f->format != AV_PIX_FMT_YUV420P) {
+  if (f->format != AV_PIX_FMT_YUV420P || p->force_fallback) {   /* task 6.2: the hook routes
+	                                                   * yuv420p here too (playback.h) */
     rgb_fallback(p, f);
     return;
   }
@@ -400,7 +403,8 @@ static void draw_frame(struct playback *p, struct renderer *r, int *have_t0,
    * just drawn.  Answering here, before the first draw, cannot work: the loop can park paused
    * before frame 0, with no context yet (measured 2026-11-02). */
   renderer_draw(r, f->data[0], f->linesize[0], f->data[1], f->linesize[1],
-                f->data[2], f->linesize[2], f->width, f->height);
+                f->data[2], f->linesize[2], f->width, f->height,
+                f->colorspace, f->color_range);   /* task 6.2: the matrix follows the frame's tags */
 }
 
 /* Drain whatever the decoder has ready and draw it, paced. */
@@ -880,6 +884,14 @@ int playback_fallback_active(int handle) {
   return p ? p->fallback_took : 0;
 }
 
+/* Task 6.2 test hook (playback.h).  Set from the JS thread before the run; the loop reads it
+ * per frame — a plain int is enough for the test's shape (set while idle, read while playing). */
+void playback_set_force_fallback(int handle, int on) {
+  struct playback *p = resolve(handle);
+  if (p)
+    p->force_fallback = on;
+}
+
 /* The two clocks, microseconds — the sync measurement reads these (audio.h: audio is the
  * hardware truth; video is the last frame handed to the screen). */
 void playback_clocks(long long *audio_us, long long *video_us) {
@@ -940,9 +952,12 @@ int playback_screenshot(int handle, unsigned char **out, unsigned int *w, unsign
   pthread_mutex_unlock(&p->shot_m);
   p->shot_req = 1;   /* the loop answers on the gl thread — the request pattern */
 
-  /* Bounded wait: the loop's frame window is the pace; 3 s covers the slowest honest pace
-   * (0.5x) plus scheduling.  Poll under the lock — the answer lands there. */
-  for (int waited = 0; waited < 3000; waited += 50) {
+  /* Bounded wait: the loop's frame window is the pace; 40 s covers the slowest honest pace
+   * (0.5x) plus scheduling — AND the first real-GPU gl_init (the DEL-AL20's cold driver took
+   * ~15.7 s then ~26 s for the first draw across two runs, task 6.2 — the emulator's
+   * passthrough never taught this; the window must cover the cold driver's worst run).
+   * Poll under the lock — the answer lands there. */
+  for (int waited = 0; waited < 40000; waited += 50) {
     pthread_mutex_lock(&p->shot_m);
     if (p->shot_px || p->shot_err[0]) {
       if (p->shot_px) {
@@ -961,7 +976,7 @@ int playback_screenshot(int handle, unsigned char **out, unsigned int *w, unsign
     nanosleep(&ts, NULL);
   }
   p->shot_req = 0;
-  snprintf(err, errlen, "screenshot: the loop did not answer within 3 s");
+  snprintf(err, errlen, "screenshot: the loop did not answer within 40 s");
   return -1;
 }
 

@@ -9,6 +9,8 @@
  * is uitest via the delegator's shell — the same one the unlock triple uses on this emulator.
  */
 
+import { deviceInfo } from '@kit.BasicServicesKit';
+
 export interface Injected {
   seek: number[];          /* the targets, in the order they fired */
   volume: number[];
@@ -65,4 +67,13 @@ export function resetRecorder(): void {
   recorder.bpTiers = [];
   /* bpMarker / listReady / lifecycleRssKb / scrollCmd / testSurfaces are NOT reset — the page
    * owns them and they are the stage's truth, not test state. */
+}
+
+/* Task 6.2: the device branch the ledger tests share.  The emulator reports productModel
+ * 'emulator' (measured 2026-11-02); a real device reports its model (the run's is DEL-AL20).
+ * The clauses this switches are the integration doc's device-pending ledger — the emulator's
+ * floors (the LMK watermark, the RSS reclaim noise, the audio clock, the GL context ceiling,
+ * the Sonic bypass) are instrument limits, and the assertions they gate are the device's. */
+export function onDevice(): boolean {
+  return deviceInfo.productModel !== 'emulator';
 }

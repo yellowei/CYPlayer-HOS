@@ -15,8 +15,11 @@
  * legal; rendering starts when it arrives.
  *
  * Modes are a uniform scale on a centered fullscreen quad — letterbox = min(W/w, H/h),
- * crop-fill = max, stretch = anisotropic.  The color path is BT.601 limited-range, which is
- * what the goldens' encoder produced (testsrc through swscale at 320x240).
+ * crop-fill = max, stretch = anisotropic.  The YUV→RGB matrix follows the FRAME's tags
+ * (task 6.2, the DEL-AL20: the hardcoded BT.601 matrix disagreed with the software path by
+ * ~78/255 mean when the frame was tagged BT.709 — the emulator's passthrough never byte-checked
+ * the GL picture, so this stayed invisible until the device run).  UNSPECIFIED falls back to
+ * swscale's rule: BT.601 limited for SD (<720), BT.709 limited above.
  */
 #ifndef CYPLAYER_RENDER_GLES_H
 #define CYPLAYER_RENDER_GLES_H
@@ -46,10 +49,12 @@ void renderer_detach(struct renderer *r);
 int  renderer_has_window(struct renderer *r);  /* 1 = a window is attached (poll from a thread) */
 void renderer_set_mode(struct renderer *r, int mode);
 /* Upload one yuv420p frame (planes + strides as the decoder reports them) and draw + swap.
+ * colorspace/range are the frame's tags (libavutil's AVColorSpace/AVColorRange values — this
+ * header stays libavutil-free); the YUV→RGB matrix follows them, the way swscale's does.
  * Returns 0, or -1 if no window is attached (the caller keeps waiting). */
 int  renderer_draw(struct renderer *r, const unsigned char *y, int ystride,
                    const unsigned char *u, int ustride, const unsigned char *v, int vstride,
-                   int w, int h);
+                   int w, int h, int colorspace, int range);
 /* Task 5.5 (spec render-pipeline 截图): read back the CURRENT frame — the back buffer right
  * after the draw, before the swap, which is the frame about to be displayed.  Call on the gl
  * thread with the context current (the loop thread — the one rule the spike paid for): the

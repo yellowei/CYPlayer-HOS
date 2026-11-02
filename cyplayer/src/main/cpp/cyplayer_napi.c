@@ -214,6 +214,18 @@ static void shot_complete(napi_env env, napi_status status, void *data) {
     OH_LOG_Print(LOG_APP, LOG_WARN, LOG_DOMAIN, LOG_TAG, "screenshot reject: %{public}s", j->err);
     napi_create_string_utf8(env, j->err, NAPI_AUTO_LENGTH, &msg);
     napi_reject_deferred(env, j->deferred, msg);
+  } else if (!j->px || !j->w || !j->h) {
+    /* task 6.2 (the DEL-AL20): the answer arrived with no pixels — the SIGSEGV this guard
+     * replaces was a NULL memcpy here (faultlogger cppcrash 20261102212555).  The code
+     * shouldn't reach here with px NULL (the poll only reports success with a buffer); the
+     * guard makes the failure name itself instead of killing the process. */
+    napi_value msg;
+    OH_LOG_Print(LOG_APP, LOG_WARN, LOG_DOMAIN, LOG_TAG,
+                 "screenshot complete: answered with no pixels (px=%{public}d w=%{public}u h=%{public}u)",
+                 j->px ? 1 : 0, j->w, j->h);
+    snprintf(j->err, sizeof j->err, "screenshot: answered with no pixels");
+    napi_create_string_utf8(env, j->err, NAPI_AUTO_LENGTH, &msg);
+    napi_reject_deferred(env, j->deferred, msg);
   } else {
     napi_value result, buf, w_v, h_v, s_v;
     void *dst = NULL;
@@ -221,8 +233,26 @@ static void shot_complete(napi_env env, napi_status status, void *data) {
     napi_create_int32(env, (int)j->w, &w_v);
     napi_create_int32(env, (int)j->h, &h_v);
     napi_create_int32(env, j->stride, &s_v);
-    napi_create_arraybuffer(env, bytes, NULL, &buf);
-    napi_get_arraybuffer_info(env, buf, &dst, NULL);
+    /* Task 6.2 (the DEL-AL20): the create's return was unchecked — when it failed, buf was
+     * garbage and the set_named_property below crashed in the ark runtime (faultlogger
+     * cppcrash 20261102213019).  And the OHOS impl answers a NULL data out-param with a
+     * failure (the resolve path had never run anywhere before the device — the emulator's
+     * GL leg never answered, the fallback tests use the callback) — hand it a real pointer
+     * and copy straight through it. */
+    napi_status st = napi_create_arraybuffer(env, bytes, &dst, &buf);
+    OH_LOG_Print(LOG_APP, LOG_WARN, LOG_DOMAIN, LOG_TAG,
+                 "screenshot complete: w=%{public}u h=%{public}u stride=%{public}d bytes=%{public}u create=%{public}d",
+                 j->w, j->h, j->stride, (unsigned)bytes, (int)st);
+    if (st != napi_ok || !dst) {
+      napi_value msg;
+      snprintf(j->err, sizeof j->err, "screenshot: arraybuffer alloc failed (%u B)", (unsigned)bytes);
+      napi_create_string_utf8(env, j->err, NAPI_AUTO_LENGTH, &msg);
+      napi_reject_deferred(env, j->deferred, msg);
+      free(j->px);
+      napi_delete_async_work(env, j->work);
+      free(j);
+      return;
+    }
     memcpy(dst, j->px, bytes);
     napi_create_object(env, &result);
     napi_set_named_property(env, result, "buffer", buf);
@@ -268,6 +298,26 @@ static napi_value screenshot(napi_env env, napi_callback_info info) {
   }
   napi_queue_async_work(env, j->work);
   return promise;
+}
+
+/* Task 6.2 test hook (playback.h): route even yuv420p through the RGB fallback, so ONE fixture
+ * can be answered by both render paths and the spec's 一致 is checked directly on one frame.
+ * Test-only — the .d.ts says so (the spec promises the fallback on format, not a public switch;
+ * the probe verbs renderProbe/hwProbe are the same test-surface precedent). */
+static napi_value setForceFallback(napi_env env, napi_callback_info info) {
+  napi_value argv[2];
+  size_t argc = 2;
+  int32_t handle = 0;
+  bool on = false;
+
+  if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) != napi_ok || argc < 2) {
+    napi_throw_error(env, NULL, "setForceFallback(handle, on)");
+    return NULL;
+  }
+  napi_get_value_int32(env, argv[0], &handle);
+  napi_get_value_bool(env, argv[1], &on);
+  playback_set_force_fallback(handle, on ? 1 : 0);
+  return NULL;
 }
 
 static napi_value setRgbFallbackCallback(napi_env env, napi_callback_info info) {
@@ -1523,6 +1573,7 @@ static napi_value Init(napi_env env, napi_value exports) {
     { "resume",    NULL, napi_resume,   NULL, NULL, NULL, napi_default, NULL },
     { "ffmpegCommand", NULL, ffmpegCommand, NULL, NULL, NULL, napi_default, NULL },
     { "screenshot",   NULL, screenshot,   NULL, NULL, NULL, napi_default, NULL },
+    { "setForceFallback", NULL, setForceFallback, NULL, NULL, NULL, napi_default, NULL },
     { "subtitleEvents", NULL, subtitleEvents, NULL, NULL, NULL, napi_default, NULL },
   };
   napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);

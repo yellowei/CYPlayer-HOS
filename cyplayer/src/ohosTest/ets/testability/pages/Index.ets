@@ -365,9 +365,12 @@ struct Index {
           .onLoad(() => { this.reportTestSurface('rebind', this.testCtrlR); })
         /* Task 5.5 (Screenshot.test): the frame's native size, so the GL readback answers at
          * 1:1 and byte-compares against the reference tool's extracted frame.  On-screen —
-         * the screenshot test's picture is the test's own; the page just provides the glass. */
+         * the screenshot test's picture is the test's own; the page just provides the glass.
+         * Sized in PHYSICAL px (px2vp) — vp would density-scale the buffer (~1000x750 on the
+         * DEL-AL20, task 6.2: the readback stopped being 1:1 AND the 3 MB arraybuffer alloc
+         * failed; 307 KB allocs pass on this device). */
         XComponent({ id: 'test_shot', type: XComponentType.SURFACE, controller: this.testCtrlShot })
-          .width(320).height(240)
+          .width(px2vp(320)).height(px2vp(240))
           .position({ x: 0, y: 0 })
           /* The house's overlay rule (3.2's landing): the shot glass sits over the BP marker's
            * click point and must not eat the injected click (measured 2026-11-02: the rotation

@@ -340,6 +340,12 @@ export interface ScreenshotResult {
 }
 export function screenshot(handle?: number): Promise<ScreenshotResult>;
 
+/* Task 6.2 TEST HOOK (not public API — the spec promises the fallback on frame FORMAT, not a
+ * force switch): route even yuv420p through the RGB fallback, so one fixture can be answered by
+ * BOTH render paths and the 一致 requirement is checked directly on one frame.  The Screenshot
+ * test's device branch uses it (renderProbe/hwProbe are the same test-surface precedent). */
+export function setForceFallback(handle: number, on: boolean): void;
+
 /* Task 2.9: the subtitle decode + parse layer (specs/player-core-ffmpeg 字幕轨).  The thing
  * under test is subtitles.c; this marshals — the same arrangement as probeStreams/decodeStream.
  * startUs is optional: 0/omitted decodes from the top; a value seeks there first (the

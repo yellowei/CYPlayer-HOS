@@ -138,6 +138,11 @@ int playback_screenshot(int handle, unsigned char **out, unsigned int *w, unsign
  * live path answers (the spec's 一致 is the two paths answering the SAME frame — the test
  * drives one path at a time). */
 int playback_fallback_active(int handle);
+/* Task 6.2 TEST HOOK (not a public API — the spec promises the fallback on frame FORMAT, not a
+ * force switch): route even yuv420p through the RGB fallback, so one fixture can be answered by
+ * BOTH render paths and the spec's 两种渲染路径下结果一致 is checked directly on one frame.
+ * The Screenshot test's device branch uses it; the JS bridge's setForceFallback mirrors it. */
+void playback_set_force_fallback(int handle, int on);
 
 /* Task 2.6: speed in [0.5, 2.0] — Sonic's speed/pitch pair on the audio path, pace division
  * on the video-only path (the spec's video-only rule).  Out-of-range values are ignored.
