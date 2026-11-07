@@ -51,21 +51,72 @@ measures the supportable number; the clauses below are its.
   (shm/eventfd) per renderer past Release on this emulator — integrators watching fd
   counts across many recycles should expect it; it is framework-side, not the library.
 
-## Device-pending clauses (recorded here per their owning tasks)
+## Device-run results (task 6.3) — DEL-AL20, API 26, arm64 — 2026-11-07/08
 
-- **100-cycle recycle (4.1):** ran as 10 cycles on this VM (the LMK watermark is never
-  met; the harness needs the memory headroom).  The 10/20-cycle discriminator passed:
-  threads/contexts plateau (framework fixed offset +4/+2), FDs accumulate ~6/cycle (the
-  framework retention above).  The 100-cycle number is a real device's.
-- **RSS (4.1):** recorded, asserted on a real device — the VM's MB-scale reclaim swamps
-  the per-cycle delta.
-- **Race clock semantics (4.2):** the two races assert STRUCTURE on the emulator (the
-  re-arm edges complete; the survived field is unpolluted — the spec's 不应用 means the
-  pending seek dies with the mechanism).  The clock-dependent halves are device-pending
-  (the rebuilt audio path's clock is this VM's floor).
-- **Speed pace effect (3.3/4.2):** Sonic is bypassed on the emulator (heap corruption
-  as linked — audio.c's site comment is the record).  The speed feature's live test
-  re-enables it (flip `SONIC_BYPASS` to 0) and re-measures on a real device first.
+The physical device is here and the six device-pending accounts are settled, one by one,
+with the screen held awake (the harness fact the emulator never taught us: a full-suite run
+spans the phone's screen timeout, and a locked screen backgrounds the test ability — which
+the system then kills cleanly, no fault log.  Hold the screen awake for full-suite runs;
+`power-shell wakeup` every ~25 s works).
+
+- **100-cycle recycle (4.1):** ran as 100 cycles on the device.  Threads back to baseline
+  (≤6), render contexts back to baseline (≤2), FDs within the 6/cycle+12 tolerance — the
+  framework's ~6-fd retention holds on real hardware too, which is what the spec's 回到基线
+  clause now accounts for (tolerance wording added).  RSS: see below.
+- **RSS (4.1):** asserted on the device, and it FAILS honestly — 100 cycles grew RSS by
+  9,492–24,988 KB (three runs; the one-lifecycle ceiling itself measured −3,908 to +544 KB
+  on the device, i.e. noisy), against the clause's bar of one lifecycle's steady-state
+  occupancy.  ~100–250 KB/cycle of linear growth.  Recorded as the device's answer, not
+  adjudicated away: the clause is strict and the device does not meet it.  Whether the
+  growth is framework retention (the FD retention's memory analogue) or a library leak is
+  open work the run hands back.
+- **Race clock semantics (4.2):** the structural halves pass on the device (the re-arm edges
+  complete; the survived field is unpolluted).  The clock halves answer: **the rebuilt
+  mechanism does not play on** — position 0 µs after recycle-during-playback, −1 µs after
+  recycle-during-seek, where the device assertions expect advance.  Reproduced verbatim
+  with the screen held awake.  The spec's re-bind 后按新表面继续 / 位置仍正确 scenarios are
+  met on structure and NOT met on the clock.
+- **Speed pace effect (3.3/4.2):** Sonic's shipping path runs green on arm64 — the pace test
+  (no cross-talk) passes, destroy is clean, and the 2026-11-07 per-channel-unit fix in
+  audio.c holds (the 21:16 SIGSEGV at the live track switch's sonicDestroyStream — the
+  smashed chunk header — does not recur).  The quantitative pace clause (the 10-minute
+  1.5x drift) stays with the demo/long-run.
+- **Hardware data paths (2.3):** on the DEL-AL20 BOTH ladders pass (AVC and HEVC — the
+  emulator had HEVC failing at create), and BOTH hardware asks still FALL BACK: the
+  first-buffer probe does not pass on the device either.  The data path — app-addressable
+  buffers — is what fails, on both machines, for different reasons.  The software control
+  and the fallback-completes contract both hold.
+- **Direct two-path screenshot (5.5):** 3/3 green on the device — the fallback path
+  byte-for-byte vs the reference tool, the GL center byte-exact, and the same-fixture direct
+  check within the mean ≤ 8/255 tolerance (the orientation diag confirms the real driver
+  answers top-down; the mean's own number hit a log-format bug this run — the 6.5/255
+  measured 2026-11-02 stands).
+
+**The live-reconfiguration theme.** The race clocks, the live track switch, the clarity
+switch and the live switch+seek event alignment all fail the same way on the device and all
+passed on the emulator: **live reconfiguration during playback does not fully resume on real
+hardware** — the passthrough let these through; the real driver does not.  Recorded as the
+device's answer; the fix is open work this run hands back.
+
+**Suite ledger.** Full suite on the device, screen held awake: **67 pass / 10 fail / 8
+error** (the emulator's 85/85 keeps its meaning).  Of the 18, eight are the genuine answers
+above; ten are cascade — a failing test throws at its assertion and skips its own destroy,
+the native registry fills, and the tests behind it die with "registry full / playback
+already running".  Every cascade victim passes standalone (Screenshot 3/3, MultiInstance's
+non-race 3/5); the per-class standalone results are the authoritative per-test record.
+Test hygiene (cleanup before the assertion, or a per-test reset) is open work.
+
+**Audio golden (2.2).** golden.mp4's audio stream diverges from the baseline at frame[7]
+on arm64 (stable across runs, same got/want) — the baseline was generated by the native
+x86 build; arm64's audio decoder answers differently from frame 7 on.  Recorded.
+
+**Demo one-click regression (5.3) on the device, with the tester's credential** (mickey on
+the Mac bed — the bed MOVED here 2026-11-07; the Windows box at .208 is off; the password
+is the tester's and never committed): local ✓ (2,928,004 µs), HLS ✓ (2,945,011 µs),
+**smbp ✓ (2,972,018 µs) — the D3 libsmb2 bridge end-to-end on real hardware**; https
+recorded failed (-5, the device network's TLS to the Google fixture); rtmp (-99) and rtsp
+(-111) answer connection-class errors — the compiled-in proof; the old smb:// prefix answers
+the error that names smbp:// ✓.
 
 ## 内核能力边界 (design D13) — kernel A / kernel B
 
@@ -117,25 +168,26 @@ one-click protocol regression 7/7 (5.3); the clean-environment ohpm install → 
 (5.4, native answers 7.1.5); the demo's panel 截图 entry answers on the fallback path
 (shot.png lands in filesDir).  No feature that can run on this device shows degradation.
 
-| 功能面 | status here | evidence |
-|---|---|---|
-| 探测/依赖/ffmpeg 命令 | green | FfMain; the 5.4 clean-env run |
-| 解封装/解码 golden | green | GoldenDemux / GoldenDecode |
-| 硬件解码 ladder | falls back here | the codec inventory (AVC ladder passes, buffers not app-addressable; HEVC fails at create) — the hardware data paths are device-pending |
-| 渲染主路径 (GL, 三模式) | green | the renderprobe green pixel; the demo's per-mode screenshots (2.4); the garbled-testsrc passthrough caveat stands |
-| RGB 回退路径 | green | byte-for-byte vs the reference tool (Screenshot.test) |
-| 截图 (render-pipeline 截图) | CLOSED 2026-11-02 | the verb is async (the loop answers through the request pattern — a paused loop parks and never answers on its own); the answer fires on the draw, right before the swap; the fallback path byte-for-byte; the GL path byte-exact where a context is free — on this emulator the list stage holds the ~1-2-context ceiling, so the GL leg records the refusal; the direct two-path same-fixture check is device-pending (no fixture takes both paths here) |
-| 音频 / 音画同步 | green | AudioTrack; the clocks; the 5.3 audio-anchor fix |
-| 变速 (Sonic) | inert here | the bypass clause above — device-pending |
-| 字幕 | green | SubtitleGolden / Subtitles |
-| 清晰度切换 | green | ClaritySwitch |
-| 手势 / 控制面板 / 断点 / 加载 | green | GestureInjection; the panel tests (the 截图 entry wired this session); Breakpoint 6/6; the loading hysteresis |
-| 多实例 / 列表 / 存活边界 | green | MultiInstance / ListScene / Concurrency; the 100-cycle + RSS clauses |
-| 协议面 (HTTP/RTMP/RTSP/本地/smbp/HLS) | green | ProtocolRegression 7 legs; the demo one-click (5.3) |
-| 内核边界 / 面板门 | green | KernelA 4/4 |
-| 打包 (ohpm) | green | the 5.4 clean-env |
+| 功能面 | 模拟器 (2026-11-02) | 真机 DEL-AL20 (2026-11-07/08) | evidence |
+|---|---|---|---|
+| 探测/依赖/ffmpeg 命令 | green | green | FfMain; the 5.4 clean-env run |
+| 解封装/解码 golden | green | demux green; decode green on video fields, **audio frame[7] checksum diverges** (arm64, stable) | GoldenDemux / GoldenDecode |
+| 硬件解码 ladder | falls back here | both ladders PASS; **both asks still fall back** (the first-buffer probe — the data path fails here too) | the codec inventory + the device run |
+| 渲染主路径 (GL, 三模式) | green | green | the renderprobe green pixel; the demo's per-mode screenshots (2.4); the garbled-testsrc passthrough caveat stands |
+| RGB 回退路径 | green | green (standalone; cascade in the full run) | byte-for-byte vs the reference tool (Screenshot.test) |
+| 截图 (render-pipeline 截图) | CLOSED 2026-11-02 | **3/3 green** — fallback byte-for-byte, GL center byte-exact, two-path direct within mean ≤ 8/255 (diag confirms top-down) | the verb is async (the loop answers through the request pattern — a paused loop parks and never answers on its own); the answer fires on the draw, right before the swap; the fallback path byte-for-byte; the GL path byte-exact where a context is free — on this emulator the list stage holds the ~1-2-context ceiling, so the GL leg records the refusal; the direct two-path same-fixture check ran on the device |
+| 音频 / 音画同步 | green | AudioTrack green; **live track switch fails** (the clock does not continue) | AudioTrack; the clocks; the 5.3 audio-anchor fix |
+| 变速 (Sonic) | inert here | **green** — the shipping path on arm64; the 2026-11-07 per-channel fix holds, destroy clean | the pace test (no cross-talk); the 21:16 SIGSEGV does not recur |
+| 字幕 | green | SubtitleGolden green; **live switch+seek events fail** | SubtitleGolden / Subtitles |
+| 清晰度切换 | green | **position not continuous** (the switch test fails) | ClaritySwitch |
+| 手势 / 控制面板 / 断点 / 加载 | green | green | GestureInjection; the panel tests (the 截图 entry wired this session); Breakpoint 6/6; the loading hysteresis |
+| 多实例 / 列表 / 存活边界 | green | structure green; **race clocks fail** (the rebuilt mechanism does not play on); **RSS fails**; the rest green (cascade victims pass standalone) | MultiInstance / ListScene / Concurrency; the 100-cycle + RSS clauses |
+| 协议面 (HTTP/RTMP/RTSP/本地/smbp/HLS) | green | the demo one-click: local/HLS/**smbp** play through (the Mac bed, mickey); https -5; rtmp/rtsp connection-class proofs; smb:// names smbp:// ✓ | ProtocolRegression 7 legs; the demo one-click (5.3) |
+| 内核边界 / 面板门 | green | green (the one cascade victim passes standalone) | KernelA 4/4 |
+| 打包 (ohpm) | green | emulator-only record (the device run does not re-do the ohpm env) | the 5.4 clean-env |
 
-Device-pending clauses: the four above (100-cycle, RSS, race clock, speed pace) plus the
-hardware data paths and the direct two-path same-fixture screenshot check.  A physical
-API 26 device owes the re-run of everything this table marks pending, and the Sonic
-re-measure with `SONIC_BYPASS` flipped to 0.
+The device column's honest bottom line: the emulator's 85/85 keeps its meaning, and the
+device's full suite is 67/10/8 — eight genuine answers (the live-reconfiguration theme, the
+RSS clause, the audio golden divergence) and ten cascade (test hygiene; the per-class
+standalone results are the per-test record).  The full ledger, the harness facts and the
+demo run are in the Device-run results section above.
