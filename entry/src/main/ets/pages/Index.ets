@@ -46,16 +46,21 @@ struct Index {
    * host's own 'net use' succeeding proves nothing there, it reuses the interactive token.
    * So the password below is the tester's to fill in, and it is the one value that must not
    * be committed; on 2026-10-21 it was set as the default for the run and reverted after. */
-  @State server: string = '192.168.50.208';
+  /* The bed MOVED to this Mac 2026-11-07 (the Windows box at .208 is off): GUI share point
+   * "share" → ~/cyplayer-smb-share, account mickey (the CLI-set accounts here carry no NTLM
+   * hash — only the GUI-configured one authenticates).  The rtmp/rtsp legs point at the Mac's
+   * closed ports — a connection-refused answer is the connection-class proof that the protocols
+   * are compiled in (an uncompiled one answers "Protocol not found"). */
+  @State server: string = '192.168.50.20';
   @State share: string = 'share';
   @State remotePath: string = 'test.mp4';
-  @State user: string = 'yellowei';
+  @State user: string = 'mickey';
   @State password: string = '';
   /* Task 5.3: the protocol one-click regression's editable legs (the 1.2 rule: the tester's
    * sources, not panel constants; the password above is the tester's to fill). */
   @State regHttps: string = 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4';
-  @State regRtmp: string = 'rtmp://192.168.50.208/live/test';
-  @State regRtsp: string = 'rtsp://192.168.50.208/live/test';
+  @State regRtmp: string = 'rtmp://192.168.50.20/live/test';
+  @State regRtsp: string = 'rtsp://192.168.50.20/live/test';
   @State regOut: string = '(idle)';
 
   /* Task 2.4's verification surface.  The path is inside the app sandbox (the golden pushed with

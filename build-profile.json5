@@ -5,13 +5,13 @@
         "name": "default",
         "type": "HarmonyOS",
         "material": {
-          "certpath": "C:\\Users\\PC\\.ohos\\config\\default_CYPlayer-HOS_WnMDwDO7AHWax_VfK3j24ZpPRVX973wpfuhX5Cc7kv4=.cer",
+          "certpath": "/Users/yellowei/.ohos/config/default_CYPlayer-HOS_qpyUwrABqAVweMZjC8msL0fKW3PnO7y3GuM4t9tEj54=.cer",
           "keyAlias": "debugKey",
-          "keyPassword": "0000001BD3EE68D1EEEB055791FF0AAC03B91AC4DC4F47A35CABC3524EB01A356BE14178FAF253C8C45E6C",
-          "profile": "C:\\Users\\PC\\.ohos\\config\\default_CYPlayer-HOS_WnMDwDO7AHWax_VfK3j24ZpPRVX973wpfuhX5Cc7kv4=.p7b",
+          "keyPassword": "0000001AD2155CDCF3D21117F96B090C2D4E60A613D8A8E644D14939DAC3B25A87851530087EF34F1DB8",
+          "profile": "/Users/yellowei/.ohos/config/default_CYPlayer-HOS_qpyUwrABqAVweMZjC8msL0fKW3PnO7y3GuM4t9tEj54=.p7b",
           "signAlg": "SHA256withECDSA",
-          "storeFile": "C:\\Users\\PC\\.ohos\\config\\default_CYPlayer-HOS_WnMDwDO7AHWax_VfK3j24ZpPRVX973wpfuhX5Cc7kv4=.p12",
-          "storePassword": "0000001BA79C11025E634BA003294CB097C65D03D7E5C7FC3E39195A7B0931082290CB3F520222E8A044A1"
+          "storeFile": "/Users/yellowei/.ohos/config/default_CYPlayer-HOS_qpyUwrABqAVweMZjC8msL0fKW3PnO7y3GuM4t9tEj54=.p12",
+          "storePassword": "0000001A3ADF2C0419DBC4B40D26D6E614E0B3F1424B0F663CF1F576D565CF53012529DB1AA4627D0120"
         }
       }
     ],

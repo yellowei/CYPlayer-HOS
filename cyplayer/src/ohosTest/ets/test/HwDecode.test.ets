@@ -35,6 +35,7 @@ import { util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { describe, beforeAll, it, expect } from '@ohos/hypium';
 import { decodeStream, DecodeResult, FrameInfo } from '../../../../Index';
+import { onDevice } from '../shared/InjectionRecorder';
 
 const CAP: number = 100;
 
@@ -183,15 +184,27 @@ export default function hwDecodeTest() {
       const want: ExpStream = baselineFor('golden-h264.mp4', 0);
       const got: DecodeResult = decodeStream(sandbox + '/golden-h264.mp4', 0, 0, 0, CAP, true);
       const diffs: string[] = [];
-      if (got.stats.fell_back !== 1) {
-        diffs.push('fell_back: got ' + got.stats.fell_back +
-          ', want 1 — the AVC ladder passes on this emulator, but its input buffers are not ' +
-          'app-addressable (GetAddr answers NULL inside the callback, measured 2026-10-23), ' +
-          'so the first-buffer probe falls back');
+      if (onDevice()) {
+        /* The header's promise, kept for this run: on real hardware the AVC ladder passes AND
+         * the buffers answer GetAddr, so the h264 ask IS the hardware data path — this is the
+         * account.  If the device fell back, the failure is the answer (HwProbe's ladder log
+         * names the step), and the subset walk is what the hardware contract allows. */
+        if (got.stats.fell_back !== 0) {
+          diffs.push('fell_back: got ' + got.stats.fell_back +
+            ', want 0 — on the device the hardware ask is the hardware path');
+        }
+        walkHw('golden-h264.mp4[0] hardware', want.frames, haveOf(got), diffs);
+      } else {
+        if (got.stats.fell_back !== 1) {
+          diffs.push('fell_back: got ' + got.stats.fell_back +
+            ', want 1 — the AVC ladder passes on this emulator, but its input buffers are not ' +
+            'app-addressable (GetAddr answers NULL inside the callback, measured 2026-10-23), ' +
+            'so the first-buffer probe falls back');
+        }
+        /* The full walk, not the subset: the fallback IS the software path, so every field the
+         * baseline has is comparable here — that is what 不中断播放 looks like in data. */
+        walkFull('golden-h264.mp4[0] software fallback', want.frames, haveOf(got), diffs);
       }
-      /* The full walk, not the subset: the fallback IS the software path, so every field the
-       * baseline has is comparable here — that is what 不中断播放 looks like in data. */
-      walkFull('golden-h264.mp4[0] software fallback', want.frames, haveOf(got), diffs);
       hilog.info(0xC123, 'cyplayer', 'h264 fallback run: %{public}d frames, fell_back %{public}d',
         got.frames.length, got.stats.fell_back);
       expect(diffs.join('\n')).assertEqual('');
@@ -201,13 +214,26 @@ export default function hwDecodeTest() {
       const want: ExpStream = baselineFor('golden-h265.mp4', 0);
       const got: DecodeResult = decodeStream(sandbox + '/golden-h265.mp4', 0, 0, 0, CAP, true);
       const diffs: string[] = [];
-      if (got.stats.fell_back !== 1) {
-        diffs.push('fell_back: got ' + got.stats.fell_back +
-          ', want 1 — the HEVC ladder fails at create on this emulator (measured 2026-10-23), so this run is the fallback case');
+      if (onDevice()) {
+        /* The header's hedge is a conditional, not a pin: the expectation flips only IF the
+         * device has HEVC hardware.  Hardware answer → the subset walk; fallback answer → the
+         * full walk stands (the fallback contract, 不中断播放, is comparable either way) and the
+         * log names which path ran. */
+        if (got.stats.fell_back === 0) {
+          walkHw('golden-h265.mp4[0] hardware', want.frames, haveOf(got), diffs);
+        } else {
+          hilog.info(0xC123, 'cyplayer', 'h265 on the device fell back — full walk vs the software baseline');
+          walkFull('golden-h265.mp4[0] software fallback', want.frames, haveOf(got), diffs);
+        }
+      } else {
+        if (got.stats.fell_back !== 1) {
+          diffs.push('fell_back: got ' + got.stats.fell_back +
+            ', want 1 — the HEVC ladder fails at create on this emulator (measured 2026-10-23), so this run is the fallback case');
+        }
+        /* The full walk, not the subset: the fallback IS the software path, so every field the
+         * baseline has is comparable here — that is what 不中断播放 looks like in data. */
+        walkFull('golden-h265.mp4[0] software fallback', want.frames, haveOf(got), diffs);
       }
-      /* The full walk, not the subset: the fallback IS the software path, so every field the
-       * baseline has is comparable here — that is what 不中断播放 looks like in data. */
-      walkFull('golden-h265.mp4[0] software fallback', want.frames, haveOf(got), diffs);
       hilog.info(0xC123, 'cyplayer', 'h265 fallback run: %{public}d frames, fell_back %{public}d',
         got.frames.length, got.stats.fell_back);
       expect(diffs.join('\n')).assertEqual('');
