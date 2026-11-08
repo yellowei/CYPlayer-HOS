@@ -33,3 +33,4 @@
 # version and integrity hash belong in the repo, or the next machine resolves them fresh.
 # (This repo pins things on purpose — see the sonic pin in third_party/build/.)
 .DS_Store
+**/.preview/**
