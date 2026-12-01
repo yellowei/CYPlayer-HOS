@@ -13,10 +13,15 @@
  *              list, 2026-11-01); this VM's outbound TCP 443 hangs (DNS/ICMP/LAN fine), so the
  *              leg is conditional: opens -> full pipeline asserted; network failure -> recorded
  *              device-pending
- *   smbp       the 1.2 share (192.168.50.208/share — alive 2026-11-01, test.mp4 byte-count
- *              intact).  The password is the TESTER'S (the 1.2 rule: must not be committed) —
+ *   smbp       the 1.2 share — the bed MOVED to this Mac 2026-11-07 (the Windows box at
+ *              192.168.50.208 is off; the Mac is 192.168.50.20).  Share point "share" →
+ *              ~/cyplayer-smb-share, fixture test.mp4 (151,666 bytes, staged 2026-11-07).
+ *              The password is the TESTER'S (the 1.2 rule: must not be committed) —
  *              it arrives as a pushed file (filesDir/smbp_pass.txt, hdc file send, not in the
- *              repo); without it the leg records and the run moves on
+ *              repo); the bed's account is mickey (GUI-configured 2026-11-07 — the CLI-created
+ *              share points were never published and the CLI-set accounts carry no NTLM hash;
+ *              mickey over the LAN answers auth and lists "share").  Without the pushed file
+ *              the leg runs GUEST (global SMB guest is on)
  *   smb://     the old prefix (the BREAKING change) — the demux check answers the
  *              distinguishable error that NAMES smbp:// (the spec's 提示改用) — asserted
  *   RTMP/RTSP  no live server on this box — what IS provable: the protocols are COMPILED IN
@@ -151,14 +156,17 @@ export default function protocolRegressionTest() {
       const d = abilityDelegatorRegistry.getAbilityDelegator();
       const ctx = d.getAppContext().getApplicationContext().createModuleContext('cyplayer_test');
       const pw = ctx.filesDir + '/smbp_pass.txt';
-      if (!fs.accessSync(pw)) {
-        hilog.info(0xC123, 'cyplayer',
-          '5.3 smbp leg: SKIPPED (no pushed credential file) — the tester runs it via the demo button');
-        expect(true).assertTrue();
+      if (fs.accessSync(pw) && fs.readTextSync(pw).trim()) {
+        /* The tester-credential path (the 1.2 rule): the pushed file carries the bed account's
+         * password — mickey on this bed (the GUI-configured account; the CLI-set accounts here
+         * carry no NTLM hash — SHA512-PBKDF2 + SRP only, measured 2026-11-07). */
+        expect(await leg('smbp://mickey:' + fs.readTextSync(pw).trim() + '@192.168.50.20/share/test.mp4', true)).assertEqual('');
         return;
       }
-      const pass = fs.readTextSync(pw).trim();
-      expect(await leg('smbp://yellowei:' + pass + '@192.168.50.208/share/test.mp4', true)).assertEqual('');
+      /* The Mac bed (the 2026-11-07 move): System Settings share point, global SMB guest on —
+       * no credentials.  The name's "or records" half stays for a dead bed; on a live one the
+       * leg runs the full pipeline like every other leg. */
+      expect(await leg('smbp://192.168.50.20/share/test.mp4', true)).assertEqual('');
     })
 
     it('old_smb_prefix_names_the_replacement', 0, async () => {
@@ -166,7 +174,7 @@ export default function protocolRegressionTest() {
        * that 提示改用 smbp:// — the demux check, before any round-trip. */
       let msg = '';
       try {
-        native.prepare('smb://192.168.50.208/share/test.mp4', 0);
+        native.prepare('smb://192.168.50.20/share/test.mp4', 0);
       } catch (e) {
         msg = (e as Error).message;
       }

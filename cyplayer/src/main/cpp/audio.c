@@ -162,7 +162,12 @@ static OH_AudioData_Callback_Result on_write(OH_AudioRenderer *renderer, void *u
  * re-enables this switch and re-measures (a real device may simply not have the bug).
  * ARCH-CONDITIONAL (task 6.1, 2026-11-02): the corruption lives in the x86_64 cross-compile
  * chain, so the bypass is x86_64-only from here on — arm64 (the real devices) runs the
- * shipping path, which is what this switch was always meant to flip. */
+ * shipping path, which is what this switch was always meant to flip.
+ * RESOLVED 2026-11-07: the chain is exonerated (the pinned source rebuilt on the Mac SDK clang
+ * gives byte-identical .text — see the boundary comment below; the unit mismatch at this
+ * function's Sonic calls was the corruption all along, so it was never arch-specific).  The
+ * bypass stays x86_64-only so the emulator's recorded baselines keep their meaning; the
+ * shipping path is now correct on both ABIs. */
 #if defined(__x86_64__)
 #define SONIC_BYPASS 1
 #else
@@ -181,27 +186,40 @@ static void sonic_feed(struct audio *a, const short *samples, int n_samples) {
   pthread_mutex_unlock(&a->rlock);
   return;
 #else
+  /* Sonic's numSamples args are PER CHANNEL (its memcpys multiply by numChannels);
+   * this function's contract is total.  Convert at the boundary.  Feeding the raw
+   * total made Sonic read 2x the caller's buffer on writes and write 2x the malloc
+   * below on reads for stereo streams — the heap smash.  MECHANISM RESOLVED
+   * 2026-11-07 (the 10/29 note above blamed the cross-compile chain; it was this):
+   * a byte-diff of the pinned source rebuilt with the Mac SDK clang vs the WSL-chain
+   * .a showed IDENTICAL .text — the binary never lied.  The x86_64 "mono AND stereo"
+   * both corrupting is consistent: the renderer format (and so swr's output and the
+   * Sonic stream) is built from the first track, stereo for the fixtures.  Mono
+   * streams are exact-fit and were never actually exercised at this boundary.
+   * arm64 confirmed the same bug at the first free-after-Sonic-playback: the live
+   * track switch's sonicDestroyStream, SIGSEGV on a smashed chunk header. */
+  int per_ch = n_samples / a->channels;
   pthread_mutex_lock(&a->slock);
-  sonicWriteShortToStream(a->sonic, samples, n_samples);
-  int avail = sonicSamplesAvailable(a->sonic);
+  sonicWriteShortToStream(a->sonic, samples, per_ch);
+  int avail = sonicSamplesAvailable(a->sonic);   /* per channel */
   pthread_mutex_unlock(&a->slock);
   if (avail <= 0)
     return;
-  short *out = malloc((size_t)avail * sizeof(short));
+  short *out = malloc((size_t)avail * a->channels * sizeof(short));
   if (!out)
     return;
   pthread_mutex_lock(&a->slock);
-  int got = sonicReadShortFromStream(a->sonic, out, avail);
+  int got = sonicReadShortFromStream(a->sonic, out, avail);   /* per channel */
   pthread_mutex_unlock(&a->slock);
   if (got <= 0) {
     free(out);
     return;
   }
   pthread_mutex_lock(&a->rlock);
-  while (ring_space(a) < (size_t)got * sizeof(short) && !a->stop)
+  while (ring_space(a) < (size_t)got * a->channels * sizeof(short) && !a->stop)
     pthread_cond_wait(&a->rcond_space, &a->rlock);   /* the producer may block; the callback may not */
-  if (ring_space(a) >= (size_t)got * sizeof(short))
-    ring_write(a, (const unsigned char *)out, (size_t)got * sizeof(short));
+  if (ring_space(a) >= (size_t)got * a->channels * sizeof(short))
+    ring_write(a, (const unsigned char *)out, (size_t)got * a->channels * sizeof(short));
   pthread_mutex_unlock(&a->rlock);
   free(out);
 #endif
