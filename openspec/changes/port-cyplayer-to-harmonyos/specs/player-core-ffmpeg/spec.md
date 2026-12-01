@@ -74,3 +74,18 @@ FFmpeg 内核 SHALL 支持字幕轨的枚举与切换，并 SHALL 提供 ASS/SSA
 #### Scenario: seek 后字幕对齐
 - **WHEN** seek 到新位置
 - **THEN** 显示的字幕与新位置对应，不残留旧字幕
+
+### Requirement: 编解码与容器覆盖
+默认交付 SHALL 包含 FFmpeg 全量解封装与解码能力，不按白名单裁剪（本次构建实测：**509 个解码器、355 个解封装器**）。H.264、H.265、AV1、VP9、VP8、MPEG-4、VC-1、ProRes、MPEG-2 视频与 AAC、FLAC、MP3、Opus、Vorbis、AC-3/E-AC-3、DTS、TrueHD、APE 音频 SHALL 可直接解码。实际清单 SHALL 以产物实测为准写入集成文档，已知缺口（DASH 解封装、SFTP 协议）SHALL 一并列明。x264/x265 属编码器，不在本库范围（引入即触发 GPL）。
+
+#### Scenario: AV1 片源播放
+- **WHEN** 播放 AV1 编码片源
+- **THEN** 正常起播并输出画面，调用方无需额外配置或换内核
+
+#### Scenario: 非主流编码
+- **WHEN** 播放 VC-1 或 APE 等非主流编码片源
+- **THEN** 正常解码播放；解码器缺失时报可区分的错误，不得静默黑屏
+
+#### Scenario: 4K 软解的实时性有数字
+- **WHEN** 播放 4K AV1 或 4K H.265 片源
+- **THEN** 实时性结论来自真机实测并记录在集成文档；达不到实时时由掉帧计数与硬解路径呈现，SHALL NOT 表现为无记录的卡顿

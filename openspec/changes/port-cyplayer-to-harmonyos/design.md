@@ -7,10 +7,11 @@ Greenfield 仓库，源项目 `E:\GitHub\CYPlayer`（iOS/ObjC，约 32,000 行�
 ## Goals / Non-Goals
 
 **Goals:**
-- 行为契约与 9 个能力的 specs 一致（逐条可验证）。
+- 行为契约与 10 个能力的 specs 一致（逐条可验证）。
 - 每帧热路径（解码→渲染）全程 native，不逐帧跨 NAPI。
 - 列表场景（主打）在 XComponent 回收语义下可靠工作。
 - 构建脚本化可复现。
+- 交付物是**能被第三方工程直接消费的 HAR**：`ohpm install` 后装上即用，不依赖本仓库的 demo 或测试模块（D19）。
 
 **Non-Goals:**
 - 不复刻 Metal 渲染路径（源项目已注释）、不复刻 OpenAL 音频路径（合并为单路径）。
@@ -159,6 +160,49 @@ OHOS sysroot 里**没有 OpenSSL**，只有鸿蒙自己的 `libohcrypto` / `libn
 
 **结论：`player-core-ffmpeg` 的"字幕轨的枚举与切换"在 HLS 上不能从 avformat 的流列表满足。** 轨道列表必须由播放列表构建（`EXT-X-MEDIA` / `EXT-X-STREAM-INF`），流列表只给单个变体内部的东西。落到实现：2.9（字幕解码与解析）、数据驱动的菜单树、以及任何"按语言选轨"的 UI 都要走这条路。原始测量记在 `tests/golden/expected.md` 的 HLS 一节。
 
+### D16: 能力面——全量构建，承诺以实测清单为准（"万能解码"的账）
+`ffmpeg.sh` 的 configure 从来不写 `--disable-everything`：这是一次**全量构建**，白名单只用于链接期的 whole-archive 收窄（CMakeLists 那三个注册表库），不影响编解码器存在与否。2026-12-01 用 `llvm-nm` 从 `third_party/prebuilt/arm64-v8a/lib` 数出来的实测：
+
+| 面 | 数量 | 关键项 |
+|---|---|---|
+| 解码器 | **509** | `ff_av1_decoder`（FFmpeg 原生 AV1）、`hevc`、`h264`、`vp9`、`vp8`、`mpeg4`、`vc1`、`wmv3`、`prores`、`dnxhd`、`dca`、`truehd`、`flac`、`ape`、`tta` 全在 |
+| 解封装器 | **355** | hls / mov / matroska / mpegts / flv / avi / asf / rm / rtsp / ogg / flac / mp3 / wav 全在；**`dash_demuxer` 不在** |
+| 协议 | **39** | `ftp` / `http` / `https` / `rtmp(±e/s/t/te/ts)` / `hls` / `srtp` / `tls` / `udp` / `tcp` / `file` 全在；**`sftp_protocol` 不在** |
+
+由此定三条：
+- **不为"万能"改构建**。AV1/H.265/VC-1/APE 已经在 18.5 MB 的 `.so` 里，缺的是承诺与验证，不是代码。
+- **两个真缺口按需补件**：DASH 解封装要 libxml2（MIT），SFTP 要 libssh（LGPL-2.1）。两者都不触发 GPL，与 D12 的 LGPL 配置相容。
+- **x264/x265 是编码器，不进包**（D12 已论）。播放只需要解码器——H.264/H.265 解码 FFmpeg 原生就有，这一点不因为文件名叫 x264 而改变。
+- **`dav1d` 暂不加**。FFmpeg 原生 AV1 解码器比 dav1d 慢一截（社区共识，未在本机实测），但加不加要由 4K 软解的实测数字决定，不凭印象先加一个 BSD 组件（见 D17 的性能账）。
+
+**"万能"的真实天花板是吞吐，不是格式**：能解开 ≠ 能实时播。4K AV1/H.265 在手机 SoC 上的软解实时性从未测过，所以它进了 6.3 的账（编解码阶梯），不是一句宣称。
+
+### D17: 协议边界与凭据模型
+**进**：HTTP(S)/HLS/DASH/RTMP/RTSP/FTP/SFTP/本地/`smbp`。**出**：WebDAV 的目录浏览、NFS。理由分别是——WebDAV 片源经 `http(s)` 免费可播，**浏览**要 PROPFIND，那是文件管理器自己 HTTP 层的事，不是播放器的；NFS 要再拖一个 libnfs，而当前消费方（文件管理器）的 NAS 命中面是 SMB/SFTP/FTP。
+
+**凭据不能只走 URL**。现状 `smbp://user:pass@host/share/file` 是实测可用形状（ProtocolRegression 就是这条腿），但口令进 URL 会进日志、进错误串、进界面标题。所以：URL 内嵌写法**保留**（不破坏既有调用与测试），另加注入式凭据（`setCredentials`，覆盖 smbp/sftp/ftp），错误与日志里口令一律打码。凭据模型是 `protocol-support` 的一条新 requirement，不是实现细节。
+
+### D18: 分发自包含——符号、运行时、页对齐
+2026-12-01 对交付 `.so`（arm64 stripped）的实测：
+
+| 项 | 实测 | 判断 |
+|---|---|---|
+| 动态依赖（NEEDED） | 全部系统库（napi/z/hilog/vdec/core/codecbase/EGL/native_window/ace_ndk/ohaudio/libc） | 干净，落进任何 app 不缺依赖 |
+| 导出全局符号 | **2808**：`mbedtls_*` 1002、`psa_*` 156、`smb2_*` 288、`ff_*` 1144；`av_*` 公共 API **0** | FFmpeg 自身的 hidden 生效了（`-fvisibility=hidden`，ffmpeg.sh 有记录），但静态库的其余符号全漏了出去 |
+| 包内 `libc++_shared.so` | 1.2 MB/abi，而 `.so` 的 NEEDED 里没有它 | 纯陪跑，且给宿主制造"两份 C++ 运行时只活一份" |
+| LOAD 段对齐 | `0x1000` | 16 KB 页机型是隐患，需按目标设备核实 |
+
+**这条为什么是 SDK 的硬要求**：消费方是文件管理器，它自己很可能也链 mbedtls（SFTP/WebDAV/加密）——两个 `.so` 都导出 `mbedtls_*` 时，先加载的那份赢，版本不同就是静默的 TLS 状态错乱。修法是一次链接器改动（`-Wl,--exclude-libs,ALL`，把静态库符号本地化）+ 打包时不再带 STL 陪跑，不是重构。
+
+### D19: 消费面——组件、单一动词、fixture
+现在的"库"是移植工程的产物：能力齐、验收按 demo 走，但**没有一样东西是"给别人用"的**。
+- **没有组装好的播放器**。demo 的 `Index.ets`（24 KB）里有一段就是 XComponent + 控制面板 + 手势 + 菜单 + loading + 字幕 + surface 生命周期的手工装配；`ListDemo.ets` 顺手记下了 `cachedCount(0)` 与 `onLoad/onDisappear` 的回收契约。这些是宿主必须抄的作业——收进库，才对得起"HAR 播放器"。
+- **两套动词**。`prepare/play/stop`（handle 0）在第二个实例上必失败，理由文案还停在 "native is single-instance until 2.8"——2.8 早做完了，这条文案在骗调试的人。消费方只用 `*On`，那就只留它。
+- **导出面是开发史**。`CYPLAYER_SCAFFOLD`、7 个 spike 探针、`setForceFallback`（测试钩子）都在 `Index.ets` 里；文件管理器要的不过六个入口。收窄不是洁癖：导出面就是承诺面，测钩子导出等于对外承诺它。
+- **验证要靠别人的工程**。demo 同时是演示、回归台和集成样板，三种角色搅在一起；第四个角色——消费方——要一个独立工程：`ohpm install` + 十几行代码 + 三条断言。这是"能用到别的项目"唯一可执行的证明。
+
+**内核 A 的定位（对消费方）**：文件管理器要的是"打开什么都能播"，这正是内核 B；内核 A 的能力是系统框架的子集，唯一不可替代处是 DRM 与系统级功耗控制。故 D13 的主从关系不变，但消费文档要把内核 A 写成**受限/可选**，不作为万能播放的默认档。
+
 ## Risks / Trade-offs
 
 - [XComponent 回收与渲染生命周期是主打场景的最大不确定点] → D10 的 bind/unbind 契约先做 spike 验证（滚动 100 次无泄漏），再铺 UI。
@@ -169,6 +213,9 @@ OHOS sysroot 里**没有 OpenSSL**，只有鸿蒙自己的 `libohcrypto` / `libn
 - [自研 AVIO 桥（D3 主路径）的 seek/语义在真机上不成立] → **Plan B：回到 libsmbclient**（账算在 D3）。触发时两条代价一起认：Samba 全家桶交叉编译，以及强制 `--enable-gpl --enable-version3` 改写 D12 的 LGPL 配置。触发之前不动 D12。
 - [~~Windows 本机无法交叉编译验证~~ → 已绕开：改用 WSL 里的 **Linux-host** OHOS clang 15.0.4，整条链不经过 Windows 进程，无 interop 依赖（配方见 D2）] → 原担心的"Git Bash 跑 Windows-host clang 属非主流组合"随之消失——`configure` 现在跑在真 bash + Linux-host 编译器上，这正是主流组合。残余风险回到版本组合本身：clang 15.0.4 配 FFmpeg 7.1.5 仍是最没人走过的组合 → 先只编 arm64-v8a 一个 abi 验通再扩第二个。
 
+- [4K 软解实时性是"万能"的真实上限，且从未测过] → 6.3 的编解码阶梯量 AV1/H.265/VP9 在 1080p 与 4K 的实时性；不达标就用硬解（7.7 探 av01/vp9）或如实写进集成文档的已知限制，不用"支持该格式"掩盖"播不动"。
+- [新增 libxml2/libssh 两个第三方件] → 两者都是纯 C/CMake、许可证干净（MIT / LGPL-2.1），但交叉编译多两条链，且 SSH 主机密钥校验语义要写对（错的是"连上了"而不是"拒绝了"）。7.4 的验证按"可区分错误"卡。
+
 ## Migration Plan
 
 Greenfield，无迁移与回滚负担。里程碑：
@@ -177,6 +224,8 @@ Greenfield，无迁移与回滚负担。里程碑：
 - **M3 UI 层**：控制面板/手势/面板/响应式断点。
 - **M4 列表场景**：bind/unbind 生命周期 + 回收压测。
 - **M5 内核 A + 打包**：系统内核封装、HAR/ohpm、demo 完善、基线版本（API 26）验证。
+- **M6 真机运行**：把设备待办账清零（六条账 + 编解码阶梯）。
+- **M7 HAR 消费化 + 能力面承诺**（D16–D19）：分发自包含、公共 API 收窄、`PlayerView`、协议补全（FTP/DASH/SFTP + 凭据注入）、消费方 fixture。方向调整落在这里——不是再开一个 change，因为本 change 的 specs 还没进 `openspec/specs/`，跨 change 改 `protocol-support`/`build-and-package` 没有基线可 MODIFIED。
 
 ## Open Questions
 
