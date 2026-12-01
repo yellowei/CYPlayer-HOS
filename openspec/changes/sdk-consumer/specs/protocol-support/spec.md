@@ -1,0 +1,39 @@
+# Spec Delta
+
+## MODIFIED Requirements
+
+### Requirement: 网络与本地协议
+FFmpeg 内核 SHALL 支持本地文件、HTTP(S)、HLS、DASH、RTMP、RTSP、FTP、SFTP 协议片源的播放。DASH 解封装 SHALL 经 libxml2 实现，SFTP SHALL 经 libssh 实现，二者与既有组件同为静态链入。WebDAV 的目录浏览与 NFS 不在本能力范围（WebDAV 片源经 `http(s)` 直接可播）。
+
+#### Scenario: HLS 直播回放片源
+- **WHEN** 播放 m3u8 片源
+- **THEN** 正常起播、seek、暂停，行为与本地片源一致
+
+#### Scenario: HTTPS 片源
+- **WHEN** 播放 https 片源
+- **THEN** TLS 建连成功正常播放，证书异常时报可区分错误
+
+#### Scenario: FTP 片源
+- **WHEN** 播放 `ftp://[user:pass@]host/path/file.mp4` 片源
+- **THEN** 正常起播；认证失败与网络不可达报出可区分的错误
+
+#### Scenario: SFTP 片源
+- **WHEN** 播放 `sftp://[user:pass@]host/path/file.mp4` 片源
+- **THEN** 正常起播；主机密钥校验失败与认证失败报出可区分的错误
+
+#### Scenario: DASH 片源
+- **WHEN** 播放 mpd 清单片源
+- **THEN** 按清单起播，播放位置与时长报告正确；自适应码率切换不在本能力范围
+
+## ADDED Requirements
+
+### Requirement: 协议凭据注入
+对 `smbp`、`sftp`、`ftp` 片源，系统 SHALL 支持在 URL 之外注入凭据（用户、口令、域）。URL 内嵌凭据的既有写法 SHALL 继续可用，但调用方 SHALL NOT 被迫把口令拼进 URL 字符串。
+
+#### Scenario: 凭据不进 URL
+- **WHEN** 以凭据注入方式建立 smbp、sftp 或 ftp 连接并播放片源
+- **THEN** 正常起播，且错误信息、日志与界面展示中不出现口令明文
+
+#### Scenario: URL 内嵌写法仍可用
+- **WHEN** 以 URL 内嵌凭据的旧写法播放 smbp 片源
+- **THEN** 行为与注入方式一致，正常起播
