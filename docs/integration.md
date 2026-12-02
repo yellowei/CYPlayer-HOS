@@ -358,3 +358,38 @@ baseline (it cancels in the deltas).
 - 渲染通路无需改动（第一批证据仍成立：参考帧与码流解码逐通道 0 差异）。
 - `golden.mp4` 现在是正确的彩条，可以直接做目视基准；`golden-h264.mp4` 仍可作第二参照。
 - 夹具、生成器、文档三者已对齐；再有人跑 `golden.sh` 不会把坏色度带回来。
+## 画面上下颠倒：模拟器的 GL 语义 vs 真机 (2026-12-02)
+
+色度修好之后，画面**上下是反的**——不是眼睛判断，是量出来的：把截图按 surface 实际 bounds
+（`[56,1221][1224,1921]`）裁出、去掉 letterbox 黑边、缩到 320x240，逐行数「这一行有多少个不同的
+R 值」——testsrc 的彩虹渐变带是唯一有上百个渐变的行：
+
+| 图 | 渐变带所在行（320x240 坐标系） |
+| --- | --- |
+| 参考帧（ffmpeg 解 `golden.mp4` frame 0） | 180..211（下方） |
+| 设备截图（修复前） | 28..60（上方） |
+
+带高都是 ~31 行；按 `y' = 239 - y` 镜像，28..60 正好落到 179..211，与参考的 180..211 重合。
+左右方向与色条顺序一致 → **纯垂直镜像**，不是缩放，也不是左右翻。
+
+**机制**：`render_gles.c` 的 `QUAD` 把纹理 `v=0`（图像第一行，画面顶部）映射到 `gl y=-1`。
+按教科书 GL 语义，`y=-1` 就是帧缓冲的**底部**，所以这套映射在任何"标准 GL"栈上都会把画面翻过来。
+
+**为什么真机没暴露**：DEL-AL20 的驱动 `glReadPixels` 是**top-down**（2026-11-02 的 diag 实测：
+GL 第 60 行对上 fallback 的第 60 行，镜像行对不上），也就是说那台机子的窗口栈把 Y 反过来了——
+同一份 QUAD 在它上面正好是正的。模拟器的 passthrough 是标准 GL 语义（`renderprobe` 量到的
+bottom-up 读回），于是同一份 QUAD 在那里是反的。**两边的 QUAD 都没错，错在只有一份 QUAD。**
+
+**修法**：渲染器加一个 V 翻转开关（默认 0 = 原样，真机的形状不动）：
+
+- `renderer_set_flip()` / `renderer_set_default_flip()`（render_gles）
+- `playback_set_render_flip(handle, on)`：记住在实例上，绑定后落到渲染器；`g_pending_flip`
+  让"先设后建"也生效（demo 在 `aboutToAppear` 里设，默认实例要到 `prepare` 才出生）
+- NAPI `setRenderFlip(handle, on)`（非公共 API，.d.ts 已注明是平台事实、不是功能）
+- demo：`setRenderFlip(0, deviceInfo.productModel === 'emulator')`
+
+**验证**：翻转后再量，渐变带落在 **179..212**，与参考的 180..211 对齐；GoldenDecode 4/4、
+Screenshot 3/3 仍绿（它们走默认值 0，不受 demo 的开关影响）。
+
+**未决**：真机没有复测（DEL-AL20 不在线）。如果哪天真机上看到的也是反的，把默认值改成 1、
+或把 demo 的判断反过来即可——开关已经在了，不需要再动渲染代码。

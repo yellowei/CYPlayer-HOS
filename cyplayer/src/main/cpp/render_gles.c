@@ -82,6 +82,7 @@ typedef GLint  (*fn_glGetUniformLocation)(GLuint, const char *);
 typedef void   (*fn_glEnableVertexAttribArray)(GLuint);
 typedef void   (*fn_glVertexAttribPointer)(GLuint, GLint, GLenum, GLboolean, GLsizei, const void *);
 typedef void   (*fn_glUniform1i)(GLint, GLint);
+typedef void   (*fn_glUniform1f)(GLint, GLfloat);
 typedef void   (*fn_glUniform2f)(GLint, GLfloat, GLfloat);
 typedef void   (*fn_glUniform4f)(GLint, GLfloat, GLfloat, GLfloat, GLfloat);  /* task 6.2: the matrix */
 typedef void   (*fn_glDrawArrays)(GLenum, GLint, GLsizei);
@@ -118,6 +119,7 @@ static fn_glGetUniformLocation   p_glGetUniformLocation;
 static fn_glEnableVertexAttribArray p_glEnableVertexAttribArray;
 static fn_glVertexAttribPointer  p_glVertexAttribPointer;
 static fn_glUniform1i            p_glUniform1i;
+static fn_glUniform1f            p_glUniform1f;   /* the V-flip switch */
 static fn_glUniform2f            p_glUniform2f;
 static fn_glUniform4f            p_glUniform4f;   /* task 6.2: the YUV→RGB matrix rows */
 static fn_glDrawArrays           p_glDrawArrays;
@@ -136,14 +138,21 @@ static fn_glBufferData           p_glBufferData;
 #define FETCH(n) do { *(void **)&p_##n = eglGetProcAddress(#n); if (!p_##n) { \
     snprintf(err, errlen, "eglGetProcAddress(%s) answered NULL", #n); return -1; } } while (0)
 
+/* u_vflip: 0 = the quad as authored (tex v=0 lands on gl y=-1, the GL bottom) — the shape the
+ * DEL-AL20 accepts as upright, because its stack answers readbacks top-down (Screenshot.test's
+ * 2026-11-02 diag); 1 = the same quad with V mirrored, for stacks with textbook GL semantics
+ * (the emulator's passthrough), where the authored mapping lands the picture upside down —
+ * measured 2026-12-02: the gradient strip sat at rows 28..60 of a 320x240 crop, the reference
+ * has it at 180..211.  See playback_set_render_flip (render_gles.h). */
 static const char *VS =
   "attribute vec2 a_pos;\n"
   "attribute vec2 a_tex;\n"
   "uniform vec2 u_scale;\n"
+  "uniform float u_vflip;\n"
   "varying vec2 v_tex;\n"
   "void main() {\n"
   "  gl_Position = vec4(a_pos * u_scale, 0.0, 1.0);\n"
-  "  v_tex = a_tex;\n"
+  "  v_tex = vec2(a_tex.x, mix(a_tex.y, 1.0 - a_tex.y, u_vflip));\n"
   "}\n";
 
 /* The YUV→RGB matrix rides in as three vec4 rows (kY, kCb, kCr, bias) on raw 0-255 inputs —
@@ -195,9 +204,10 @@ struct renderer {
   void (*shot_hook)(struct renderer *r, void *arg);   /* task 5.5: called before the swap */
   void *shot_hook_arg;
   int mode;
+  int flip_y;                      /* 1 = mirror V (render_gles.h: renderer_set_flip) */
   GLuint prog;
   GLuint vbo;                      /* task 6.2: the quad as a buffer object (ES3 has no client arrays) */
-  GLint a_pos, a_tex, u_scale, u_y, u_u, u_v;
+  GLint a_pos, a_tex, u_scale, u_y, u_u, u_v, u_vflip;
   GLint u_r, u_g, u_b;             /* task 6.2: the YUV→RGB matrix rows (kY, kCb, kCr, bias) */
   GLuint tex[3];
   pthread_t gl_thread;             /* the thread the context is current on (the playback thread) */
@@ -214,6 +224,13 @@ struct renderer {
 static int g_egl_clients;
 static pthread_mutex_t g_egl_clients_m = PTHREAD_MUTEX_INITIALIZER;
 
+/* The V-flip ask, remembered here because the demo asks in aboutToAppear — before the surface's
+ * OnSurfaceCreated, so the renderer that will draw does not exist yet.  renderer_set_flip
+ * overrides it per instance; renderer_set_default_flip makes later renderers inherit it. */
+static int g_default_flip;
+
+void renderer_set_default_flip(int on) { g_default_flip = on ? 1 : 0; }
+
 int renderer_create(struct renderer **out, char *err, size_t errlen) {
   struct renderer *r = calloc(1, sizeof *r);
   EGLint major = 0, minor = 0, n = 0;
@@ -223,6 +240,7 @@ int renderer_create(struct renderer **out, char *err, size_t errlen) {
 
   err[0] = '\0';
   if (!r) { snprintf(err, errlen, "out of memory"); return -1; }
+  r->flip_y = g_default_flip;
   pthread_mutex_init(&r->m, NULL);
 
   /* EGL linked normally — the runtime lib is real (the probe walked it).  Config chosen for
@@ -240,7 +258,7 @@ int renderer_create(struct renderer **out, char *err, size_t errlen) {
   FETCH(glPixelStorei); FETCH(glCreateShader); FETCH(glShaderSource); FETCH(glCompileShader);
   FETCH(glCreateProgram); FETCH(glAttachShader); FETCH(glLinkProgram); FETCH(glUseProgram);
   FETCH(glGetAttribLocation); FETCH(glGetUniformLocation); FETCH(glEnableVertexAttribArray);
-  FETCH(glVertexAttribPointer); FETCH(glUniform1i); FETCH(glUniform2f); FETCH(glUniform4f); FETCH(glDrawArrays);
+  FETCH(glVertexAttribPointer); FETCH(glUniform1i); FETCH(glUniform1f); FETCH(glUniform2f); FETCH(glUniform4f); FETCH(glDrawArrays);
   FETCH(glClearColor); FETCH(glClear); FETCH(glViewport); FETCH(glGetString);
   FETCH(glGetShaderiv); FETCH(glGetProgramiv); FETCH(glReadPixels); FETCH(glGetError);
   FETCH(glGenBuffers); FETCH(glBindBuffer); FETCH(glBufferData);   /* task 6.2: the quad's VBO */
@@ -290,6 +308,14 @@ int renderer_has_window(struct renderer *r) {
 void renderer_set_mode(struct renderer *r, int mode) {
   pthread_mutex_lock(&r->m);
   r->mode = mode;
+  pthread_mutex_unlock(&r->m);
+}
+
+/* The V-flip switch (render_gles.h).  Same shape as the mode: set from the JS thread before or
+ * between draws, read under the lock at draw time. */
+void renderer_set_flip(struct renderer *r, int on) {
+  pthread_mutex_lock(&r->m);
+  r->flip_y = on ? 1 : 0;
   pthread_mutex_unlock(&r->m);
 }
 
@@ -369,6 +395,7 @@ static int gl_init(struct renderer *r, char *err, size_t errlen) {
   r->a_pos = p_glGetAttribLocation(r->prog, "a_pos");
   r->a_tex = p_glGetAttribLocation(r->prog, "a_tex");
   r->u_scale = p_glGetUniformLocation(r->prog, "u_scale");
+  r->u_vflip = p_glGetUniformLocation(r->prog, "u_vflip");
   r->u_y = p_glGetUniformLocation(r->prog, "u_y");
   r->u_u = p_glGetUniformLocation(r->prog, "u_u");
   r->u_v = p_glGetUniformLocation(r->prog, "u_v");
@@ -411,10 +438,11 @@ int renderer_draw(struct renderer *r, const unsigned char *y, int ystride,
   double sx, sy;                   /* the mode's per-axis scale — hoisted for the draw log */
   unsigned int win_w, win_h;
   int mode;
+  int flip;
 
   pthread_mutex_lock(&r->m);
   if (!r->attached || !r->win) { pthread_mutex_unlock(&r->m); return -1; }
-  win_w = r->win_w; win_h = r->win_h; mode = r->mode;
+  win_w = r->win_w; win_h = r->win_h; mode = r->mode; flip = r->flip_y;
   pthread_mutex_unlock(&r->m);
 
   /* EGL contexts are thread-bound.  The first playback thread makes the context current in
@@ -503,6 +531,7 @@ int renderer_draw(struct renderer *r, const unsigned char *y, int ystride,
         break;
     }
     p_glUniform2f(r->u_scale, (float)sx, (float)sy);
+    p_glUniform1f(r->u_vflip, flip ? 1.0f : 0.0f);
   }
 
   /* Task 6.2 (the DEL-AL20): the matrix follows the frame's tags (libavutil's values — the

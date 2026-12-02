@@ -10,8 +10,9 @@ import { fileIo as fs } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
 import { image } from '@kit.ImageKit';
 import { router } from '@kit.ArkUI';
+import { deviceInfo } from '@kit.BasicServicesKit';
 import { CYPLAYER_SCAFFOLD, avVersion, depsReport, smbProbe, DepsReport, SmbProbeResult,
-  registerXComponent, playVideo, setMode, stopVideo, setRgbFallbackCallback,
+  registerXComponent, playVideo, setMode, stopVideo, setRgbFallbackCallback, setRenderFlip,
   audioSpike, AudioSpikeResult, setSpeed, clocks, ClocksResult,
   RENDER_MODE_LETTERBOX, RENDER_MODE_CROPFILL, RENDER_MODE_STRETCH,
   PlayerCore, PlayerState, PanelModel, ControlPanel, ControlPanelCallbacks,
@@ -170,6 +171,12 @@ struct Index {
   }
 
   aboutToAppear() {
+    /* The emulator's GL stack keeps textbook GL semantics while the DEL-AL20 inverts (measured
+     * 2026-12-02: the fixture's gradient strip landed at rows 28..60 of a 320x240 crop here,
+     * 180..211 on the reference — a pure vertical mirror).  The player's quad is authored for
+     * the device; the demo flips it here so the emulator's picture (and every screenshot taken
+     * off it) is upright.  Handle 0 — the demo is the default instance. */
+    setRenderFlip(0, deviceInfo.productModel === 'emulator');
     this.core.onStateChange((s: PlayerState) => { this.panelState = s as number; });
     this.core.onEvent((type: string, code: number, message: string,
                        startUs: number, endUs: number) => {

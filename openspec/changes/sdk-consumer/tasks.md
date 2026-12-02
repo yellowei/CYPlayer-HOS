@@ -8,6 +8,7 @@
 - [ ] 1.4 硬件数据通路结论落文档：DEL-AL20 上 AVC/HEVC 两条 ladder 都过但缓冲不可应用寻址、两机都回退——记为平台约束（spec 已条件化）；验证：集成文档的结论与设备日志逐条对得上
 - [ ] 1.5 编解码阶梯：AV1 / H.265 / VP9 在 1080p 与 4K 的软解实时性，掉帧计数可观察；验证：数字写进集成文档，用于决定要不要引 dav1d
 - [x] 1.6 夹具色度修复（2026-12-02 现场"花屏"的收口）：根因是生成机上 FFmpeg 7.1.5 的 `rgb24→yuv420p` SWScale SIMD 路径破坏色度；`golden.sh` 三处直出 mpeg4 加 `-cpuflags 0`，重生成 `golden.mp4`/`golden.mkv`/`golden-hls`，重出 `ref_golden_rgba.bin`，`expected_frames.json` 无需重算；验证：色度 51 dB、GoldenDecode 4/4 + Screenshot 3/3 + GoldenDemux 1/1 + SubtitleGolden 2/2 绿，demo 画面为正确彩条
+- [x] 1.7 画面上下颠倒（模拟器）：量得渐变带在 28..60 行、参考在 180..211 行，`QUAD` 把图像首行映射到 `gl y=-1`，标准 GL 栈上必然翻；真机驱动读回 top-down 所以没暴露。加 `setRenderFlip(handle,on)`（默认 0 = 真机形状）+ demo 按 `productModel === 'emulator'` 打开；验证：翻转后渐变带 179..212 行对齐参考，两套像素/解码用例仍绿；真机未复测（DEL-AL20 不在线），开关已留好
 
 ## 2. M1 分发自包含（D18）
 

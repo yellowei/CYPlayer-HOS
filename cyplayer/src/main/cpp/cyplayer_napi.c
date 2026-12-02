@@ -320,6 +320,22 @@ static napi_value setForceFallback(napi_env env, napi_callback_info info) {
   return NULL;
 }
 
+static napi_value setRenderFlip(napi_env env, napi_callback_info info) {
+  napi_value argv[2];
+  size_t argc = 2;
+  int32_t handle = 0;
+  bool on = false;
+
+  if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) != napi_ok || argc < 2) {
+    napi_throw_error(env, NULL, "setRenderFlip(handle, on)");
+    return NULL;
+  }
+  napi_get_value_int32(env, argv[0], &handle);
+  napi_get_value_bool(env, argv[1], &on);
+  playback_set_render_flip(handle, on ? 1 : 0);
+  return NULL;
+}
+
 static napi_value setRgbFallbackCallback(napi_env env, napi_callback_info info) {
   napi_value argv[1], resource_name;
   size_t argc = 1;
@@ -1574,6 +1590,7 @@ static napi_value Init(napi_env env, napi_value exports) {
     { "ffmpegCommand", NULL, ffmpegCommand, NULL, NULL, NULL, napi_default, NULL },
     { "screenshot",   NULL, screenshot,   NULL, NULL, NULL, napi_default, NULL },
     { "setForceFallback", NULL, setForceFallback, NULL, NULL, NULL, napi_default, NULL },
+    { "setRenderFlip", NULL, setRenderFlip, NULL, NULL, NULL, napi_default, NULL },
     { "subtitleEvents", NULL, subtitleEvents, NULL, NULL, NULL, napi_default, NULL },
   };
   napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);

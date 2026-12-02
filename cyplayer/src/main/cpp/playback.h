@@ -144,6 +144,13 @@ int playback_fallback_active(int handle);
  * The Screenshot test's device branch uses it; the JS bridge's setForceFallback mirrors it. */
 void playback_set_force_fallback(int handle, int on);
 
+/* The V-flip switch (render_gles.h has the measurements): 1 mirrors the quad's V axis, for GL
+ * stacks that keep textbook GL semantics — the emulator's passthrough draws the authored quad
+ * upside down there.  Remembered per instance, so a call before bind still lands on the
+ * renderer that bind creates.  Default 0.  The demo sets it from the platform predicate
+ * (productModel === 'emulator'); a real device keeps the authored shape until re-measured. */
+void playback_set_render_flip(int handle, int on);
+
 /* Task 2.6: speed in [0.5, 2.0] — Sonic's speed/pitch pair on the audio path, pace division
  * on the video-only path (the spec's video-only rule).  Out-of-range values are ignored.
  * Safe to call during playback. */

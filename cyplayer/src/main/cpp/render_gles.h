@@ -48,6 +48,15 @@ int  renderer_attach(struct renderer *r, struct OHNativeWindow *win, unsigned in
 void renderer_detach(struct renderer *r);
 int  renderer_has_window(struct renderer *r);  /* 1 = a window is attached (poll from a thread) */
 void renderer_set_mode(struct renderer *r, int mode);
+/* Mirror the quad's V axis — for GL stacks whose window keeps textbook GL semantics (y=-1 at
+ * the bottom), where the authored mapping shows the picture upside down.  Default 0 = as
+ * authored: the shape the DEL-AL20 presents upright.  Measured 2026-12-02 on the emulator: the
+ * gradient strip of golden.mp4's testsrc sat at rows 28..60 of a 320x240 crop, the reference
+ * has it at 180..211 — a pure vertical mirror, horizontal correct. */
+void renderer_set_flip(struct renderer *r, int on);
+/* The default for renderers created LATER — the demo asks before the XComponent's surface
+ * exists, so the renderer that ends up drawing may not be built yet. */
+void renderer_set_default_flip(int on);
 /* Upload one yuv420p frame (planes + strides as the decoder reports them) and draw + swap.
  * colorspace/range are the frame's tags (libavutil's AVColorSpace/AVColorRange values — this
  * header stays libavutil-free); the YUV→RGB matrix follows them, the way swscale's does.

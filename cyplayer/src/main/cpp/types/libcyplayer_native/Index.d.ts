@@ -346,6 +346,12 @@ export function screenshot(handle?: number): Promise<ScreenshotResult>;
  * test's device branch uses it (renderProbe/hwProbe are the same test-surface precedent). */
 export function setForceFallback(handle: number, on: boolean): void;
 
+/* The V-flip switch (not public API — a platform fact, not a feature): 1 mirrors the quad's V
+ * axis for GL stacks that keep textbook GL semantics, where the authored quad shows the picture
+ * upside down.  Measured 2026-12-02 on the emulator; the DEL-AL20 keeps the authored shape.
+ * Remembered per instance, so calling it before bind still lands.  Default 0. */
+export function setRenderFlip(handle: number, on: boolean): void;
+
 /* Task 2.9: the subtitle decode + parse layer (specs/player-core-ffmpeg 字幕轨).  The thing
  * under test is subtitles.c; this marshals — the same arrangement as probeStreams/decodeStream.
  * startUs is optional: 0/omitted decodes from the top; a value seeks there first (the

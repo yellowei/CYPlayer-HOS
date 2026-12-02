@@ -206,6 +206,13 @@ export function stopVideo(): void {
   native.stopVideo();
 }
 
+/* The V-flip switch (the .d.ts has the measurements).  Not a feature: a platform fact the demo
+ * asks for from productModel, because the emulator's GL stack draws the authored quad upside
+ * down while the DEL-AL20 does not. */
+export function setRenderFlip(handle: number, on: boolean): void {
+  native.setRenderFlip(handle, on);
+}
+
 /* Mirrors the .d.ts — see the note at the top of the file.  Task 4.1: the payload grew the
  * instance field (the ArkTS routing); the mirror follows the .d.ts. */
 export function setRgbFallbackCallback(cb: (buffer: ArrayBuffer, width: number, height: number,

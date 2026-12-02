@@ -91,6 +91,7 @@ struct playback {
                                      * first engagement log is the same edge) — the screenshot
                                      * verb asks this to answer from the live path */
   int force_fallback;            /* task 6.2 test hook: even yuv420p takes the RGB path (playback.h) */
+  int render_flip;               /* 1 = mirror V in the renderer (playback_set_render_flip) */
   volatile int shot_req;
   pthread_mutex_t shot_m;
   unsigned char *shot_px;         /* malloc'd RGBA, as glReadPixels answered it (bottom-up) */
@@ -106,6 +107,10 @@ static struct playback *g_pb;     /* the DEFAULT instance (handle 0) — the leg
 /* ---- task 4.1: the instance registry (D10) ---- */
 
 static struct playback *g_inst[PLAYBACK_MAX_INSTANCES];
+
+/* The V-flip ask, held at file scope because the demo calls it in aboutToAppear — before the
+ * default instance exists (that one is born in playback_prepare).  New instances inherit it. */
+static int g_pending_flip;
 
 /* The loop's sentinels — the struct's zero is 0, and 0 is a real stream index (3.6 measured
  * the cost of forgetting this) — plus the survival-boundary defaults (volume/speed: the spec's
@@ -145,6 +150,7 @@ int playback_create(void) {
         return 0;
       p->handle = i + 1;
       init_defaults(p);
+      p->render_flip = g_pending_flip;   /* platform-level fact, inherited by new instances */
       g_inst[i] = p;
       return p->handle;
     }
@@ -185,6 +191,10 @@ int playback_bind(int handle, const char *surface_id, int w, int h, char *err, s
   if (xcomp_bind(handle, surface_id, w, h, &r, err, errlen) != 0)
     return -1;
   p->r = r;
+  /* A flip asked for before the bind (the demo sets it at startup, prepare comes later) lands
+   * here — the renderer did not exist when the setter ran. */
+  if (r && p->render_flip)
+    renderer_set_flip(r, 1);
   return 0;
 }
 
@@ -720,6 +730,7 @@ int playback_prepare(const char *url, int stream_index, char *err, size_t errlen
     return -1;
   }
   init_defaults(p);
+  p->render_flip = g_pending_flip;   /* asked for before the default instance existed */
   ret = prepare_core(p, url, stream_index, err, errlen);
   if (ret != 0) {
     free(p);
@@ -890,6 +901,20 @@ void playback_set_force_fallback(int handle, int on) {
   struct playback *p = resolve(handle);
   if (p)
     p->force_fallback = on;
+}
+
+/* The V-flip switch (playback.h).  Remembered on the instance — the demo asks before the bind —
+ * and pushed onto whichever renderer is (or becomes) the drawer. */
+void playback_set_render_flip(int handle, int on) {
+  struct playback *p = resolve(handle);
+  struct renderer *r = p && p->r ? p->r : xcomp_renderer();
+
+  g_pending_flip = on ? 1 : 0;              /* instances born later inherit it */
+  renderer_set_default_flip(g_pending_flip); /* renderers born later inherit it too */
+  if (r)
+    renderer_set_flip(r, g_pending_flip);
+  if (p)
+    p->render_flip = g_pending_flip;
 }
 
 /* The two clocks, microseconds — the sync measurement reads these (audio.h: audio is the
