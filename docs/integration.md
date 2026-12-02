@@ -75,7 +75,9 @@ the system then kills cleanly, no fault log.  Hold the screen awake for full-sui
   mechanism does not play on** — position 0 µs after recycle-during-playback, −1 µs after
   recycle-during-seek, where the device assertions expect advance.  Reproduced verbatim
   with the screen held awake.  The spec's re-bind 后按新表面继续 / 位置仍正确 scenarios are
-  met on structure and NOT met on the clock.
+  met on structure and NOT met on the clock.  *(Fixed by task 1.3 on 2026-12-02 — the clock is
+  now rebuilt at the survived position; see the 回收续播 section at the end.  Device retest
+  pending DEL-AL20.)*
 - **Speed pace effect (3.3/4.2):** Sonic's shipping path runs green on arm64 — the pace test
   (no cross-talk) passes, destroy is clean, and the 2026-11-07 per-channel-unit fix in
   audio.c holds (the 21:16 SIGSEGV at the live track switch's sonicDestroyStream — the
@@ -438,4 +440,45 @@ GoldenDecode 4/4、GoldenDemux 1/1、SubtitleGolden 2/2、Screenshot 3/3 全绿�
 passthrough 的 `glReadPixels` 是垃圾：读回的 320x240 buffer 转储成"上半黑 + 扫描线栅格"，
 字节和 19.1M vs 参考 48.7M。所以该用例的逐字节断言改为**真机才严格**，模拟器只记录 diffs
 （1024/1024）——这正是该文件头部早就写下的规则（"整帧不匹配在真机前只作记录"）。
+
+## 回收续播：解码时钟按存活位置重建 (2026-12-02, 任务 1.3)
+
+设备账（2026-11-07，D20）说的是"回收后位置 **0 µs**，不续播"。拆开看是四件事叠在一起：
+
+| 缺陷 | 机制 | 修法 |
+| --- | --- | --- |
+| 存活位置被覆盖成 0 | 循环每轮 `survived = audio ? audio_clock : last_drawn_pts`，而 `last_drawn_pts` 由 calloc 得 0，首轮就把 `survived` 抹掉 | `last_drawn_pts` 初值 −1；循环里时钟未开口（−1）时不覆盖（音频优先、视频兜底） |
+| 重播不从存活位置起播 | `prepare/play` 都不 seek，重播从 0 开始 | `unbind` 置 `resume_on_play`；`play` 时把 `seek_us` 与视频时钟预置为存活位置，循环首轮执行 seek。换 URL 时清零（位置属于片源，不属于实例）；显式 stop 后的 play 仍从 0 起 |
+| 续播后冻结数秒 | `pace` 的单调时钟锚点取 `now`，而 `due` 用绝对 pts——续播到 4 s 就先睡 4 s（普通 seek 同样潜伏） | 锚点回退 `pts/speed`（`t0 = now − pts/speed`，含纳秒借位） |
+| 回收后压根没播 | `stop` 标志从不清除：`stop_core`/`unbind` 置 1 后无人复位，re-bind 后的新线程**出生即退出**；`paused` 同理 | `play_core` 在 `pthread_create` 前复位 `stop`/`paused` |
+
+第四条是这次才暴露的：旧的存活边界用例只看 `position_us`，而它读的是**状态字段**（存活位置），
+所以"新线程一帧没画"也能断言 >1 s 通过。定向用例 `recycle_resumes_at_the_survived_position`
+（`MultiInstance.test.ets`）因此把 `reset/prepare/play` 的返回值全部断言，并测两段：
+**resumed ≈ survived**（两端严格）＋**2 s 内前进 ≥1 s**（真机严格、模拟器记录）。
+
+模拟器实测（`golden.mp4`，8 s）：
+
+| 量 | 值 |
+| --- | --- |
+| 回收前位置 | 2,534,013 µs |
+| 回收后存活字段 | 2,520,000 µs（不再是 0） |
+| re-bind + play 后 | 2,808,888 µs（落在关键帧，≥ survived − 1.5 s 的容差内） |
+| 再等 2 s | 4,128,888 µs（+1.32 s，模拟器上也真的在走） |
+
+回归（模拟器，逐套跑）：MultiInstance **6/6**（含新定向用例）、Concurrency 2/2、Visibility 5/5、
+StateMachine 5/5、GoldenDecode 4/4、GoldenDemux 1/1、SubtitleGolden 2/2、Screenshot 3/3 全绿；
+ProtocolRegression 仍是已知三败（resume lagged 1 s / clock advanced 0 / SMB 不可达），与改动前同类。
+
+两处模拟器红**不是本笔引入**，已用基线构建（stash 掉本笔改动后重建）逐条对照：
+
+| 套件 | 基线 | 本笔 | 结论 |
+| --- | --- | --- | --- |
+| ListScene `recycle_cycles_come_back_to_baseline` | FDs 增长 ~102（框架保留） | FDs 增长 98/106（两次） | 既有环境账，失败项相同 |
+| Subtitles `the_live_switch_and_seek_align_the_events` | PISTA-CUE 断言失败 | 同 | 既有（真机列也记这一条） |
+
+另：本机整套连跑不稳定——基线构建的整套在第 22 项 "App died"；本笔构建的整套跑完后段的
+"surface registry is full / playback already running" 是前置套件失败留下的级联（逐套单跑都过）。
+所以 4.1/4.2 的判据用逐套结果，不用整套的一行汇总。真机复测随 DEL-AL20 上线补。
+
 

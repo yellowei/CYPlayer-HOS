@@ -4,7 +4,7 @@
 
 - [x] 1.1 签名配置参数化：`build-profile.json5` 里的签名材料目前是 `/Users/yellowei/.ohos/config/...` 绝对路径（Mac 的 debug 证书），本机不存在；改为仓库内不含绝对路径（本地覆盖或环境变量注入）；验证：本机 `assembleHap` 成功，仓库内无绝对证书路径
 - [x] 1.2 RSS 量法升级（先量后改）：加三档对照采样（空实例 / 纯框架 / 全链路），每轮前后各采一次，把框架保留从库泄漏里剥出来；验证：真机跑出三档斜率，归因结论写进 `docs/integration.md`
-- [ ] 1.3 回收续播时钟修复：位置是存活项、解码时钟要跟着存活位置重建（碰 D10 的机制/状态分离）；先补"回收→re-bind→时钟前进"的定向用例，再动实现；验证：定向用例绿 + 4.1/4.2 全套回归不红
+- [x] 1.3 回收续播时钟修复：位置是存活项、解码时钟要跟着存活位置重建（碰 D10 的机制/状态分离）；先补"回收→re-bind→时钟前进"的定向用例，再动实现；验证：定向用例绿 + 4.1/4.2 全套回归不红。**落地 2026-12-02**：四处叠加的缺陷——① `last_drawn_pts` 初值 0 把存活位置抹掉（改 −1，时钟未开口不覆盖）；② 重播不 seek（`unbind` 置 `resume_on_play`，play 时预置 seek 与视频时钟，换 URL 清零、显式 stop 后的 play 仍从 0 起）；③ `pace` 锚点用 `now` 而 `due` 用绝对 pts（续播/seek 到 4 s 先睡 4 s；改为 `t0 = now − pts/speed`）；④ `stop`/`paused` 标志从不清除，re-bind 后的线程**出生即退出**（旧用例只看状态字段，掩盖成"通过"）。定向用例 `recycle_resumes_at_the_survived_position`（断言 reset/prepare/play 返回值 + resumed≈survived 两端严格 + 前进量真机严格/模拟器记录）：模拟器 before 2.534 s → survived 2.520 s → resumed 2.809 s → +2 s 后 4.129 s。回归：MultiInstance 6/6、Concurrency 2/2、Visibility 5/5、StateMachine 5/5、GoldenDecode 4/4、GoldenDemux 1/1、SubtitleGolden 2/2、Screenshot 3/3 绿；ListScene 与 Subtitles 的模拟器红在基线构建上同样红（FDs ~+100、live switch+seek），非本笔引入；真机列待 DEL-AL20
 - [ ] 1.4 硬件数据通路结论落文档：DEL-AL20 上 AVC/HEVC 两条 ladder 都过但缓冲不可应用寻址、两机都回退——记为平台约束（spec 已条件化）；验证：集成文档的结论与设备日志逐条对得上
 - [ ] 1.5 编解码阶梯：AV1 / H.265 / VP9 在 1080p 与 4K 的软解实时性，掉帧计数可观察；验证：数字写进集成文档，用于决定要不要引 dav1d
 - [x] 1.6 夹具色度修复（2026-12-02 现场"花屏"的收口）：根因是生成机上 FFmpeg 7.1.5 的 `rgb24→yuv420p` SWScale SIMD 路径破坏色度；`golden.sh` 三处直出 mpeg4 加 `-cpuflags 0`，重生成 `golden.mp4`/`golden.mkv`/`golden-hls`，重出 `ref_golden_rgba.bin`，`expected_frames.json` 无需重算；验证：色度 51 dB、GoldenDecode 4/4 + Screenshot 3/3 + GoldenDemux 1/1 + SubtitleGolden 2/2 绿，demo 画面为正确彩条

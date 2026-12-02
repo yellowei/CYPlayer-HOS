@@ -112,15 +112,60 @@ export default function multiInstanceTest() {
       p.bind(s2.id, s2.w, s2.h);
       p.prepareOn(path, 0);
       /* The spec's wording: the position IS the pre-recycle value — the SURVIVED field, read
-       * before play (the buffers genuinely don't survive, so the fresh mechanism starts from
-       * zero; resuming AT the survived position is the integrator's seek-on-enter policy —
-       * 4.3's demo list page does it).  The settings are per-instance struct fields — the
-       * code is the proof; the pace is Sonic-bypassed on the emulator. */
+       * before play (the buffers genuinely don't survive, but task 1.3 makes the rebuilt
+       * mechanism RESUME there — the decode clock is reconstructed at the survived position,
+       * so this case's play-on reads ≥ this value, never 0).  The settings are per-instance
+       * struct fields — the code is the proof; the pace is Sonic-bypassed on the emulator. */
       const survived = native.statusH(p.handle).position_us;
       expect(survived > before - 2000000 ? '' : `survived field ${survived}, was ${before}`).assertEqual('');
       p.playOn();
       await settle(3000);
       expect(native.statusH(p.handle).position_us > 1000000 ? '' : 'the re-bound mechanism plays on').assertEqual('');
+      p.stopOn(); p.destroy();
+    })
+
+    it('recycle_resumes_at_the_survived_position', 0, async () => {
+      /* Task 1.3's directed case: the device account (2026-11-07, D20) read 0 µs after a
+       * recycle and did not continue.  The clock must be REBUILT at the survived position —
+       * a fresh mechanism that silently starts from zero fails here on both hosts. */
+      const path = await stage('golden.mp4');   /* 8 s, audio+video — the resume plans a seek */
+      const p = new PlayerCore();
+      const s = recorder.testSurfaces.a;
+      p.bind(s.id, s.w, s.h);
+      p.prepareOn(path, 0);
+      p.playOn();
+      await settle(4000);
+      const before = native.statusH(p.handle).position_us;
+      p.stopOn();          /* the list's policy: stop, then unbind (the machine's own edges) */
+      p.unbind();          /* the recycle boundary — the mechanism dies, the position survives */
+      await settle(800);
+      const s2 = recorder.testSurfaces.rebind;
+      p.bind(s2.id, s2.w, s2.h);
+      expect(p.reset()).assertTrue();          /* Stopped -> Idle: the machine's re-arm edge */
+      expect(p.prepareOn(path, 0)).assertTrue();   /* asserted — a reject here would make the
+                                                    * play below vacuous (the survival case's
+                                                    * own lesson: its position read was the field) */
+      const survived = native.statusH(p.handle).position_us;
+      expect(survived > before - 1000000 ? '' : `survived field ${survived}, was ${before}`).assertEqual('');
+      expect(p.playOn()).assertTrue();
+      await settle(700);   /* the seek lands on its keyframe (≤0.5 s step in this fixture) */
+      const resumed = native.statusH(p.handle).position_us;
+      /* The directed half, asserted on BOTH hosts: the rebuilt clock starts AT the survived
+       * position (1.5 s of keyframe slack), not at 0. */
+      expect(resumed > survived - 1500000
+        ? '' : `the rebuilt clock resumed at ${resumed} us, survived ${survived} — the 0 µs account`).assertEqual('');
+      await settle(2000);
+      const later = native.statusH(p.handle).position_us;
+      hilog.info(0xC123, 'cyplayer',
+        'MultiInstance recycle-resume: before %{public}d, survived %{public}d, resumed %{public}d, later %{public}d (%{public}s)',
+        before, survived, resumed, later, onDevice() ? 'asserted' : 'record — the VM clock floor');
+      /* The advancing half: strict on the device; on the VM the audio clock's floor makes the
+       * RATE meaningless, but a clock that does not move at all is still a failure. */
+      if (onDevice())
+        expect(later - resumed > 1000000
+          ? '' : `the rebuilt clock only advanced ${later - resumed} us in 2000 ms`).assertEqual('');
+      else
+        expect(later > resumed ? '' : 'the rebuilt clock did not advance at all').assertEqual('');
       p.stopOn(); p.destroy();
     })
 
@@ -180,8 +225,8 @@ export default function multiInstanceTest() {
       expect(p.prepareOn(path, 0)).assertTrue();
       expect(p.playOn()).assertTrue();
       /* The spec: the seek result is not applied to the destroyed surface — the SURVIVED
-       * position field carries it.  Read before play: the fresh mechanism tracks its own
-       * clock from zero (the integrator's seek-to-survived-position is the policy — 4.3). */
+       * position field carries it, and task 1.3 rebuilds the decode clock there on play.  The
+       * discarded 10 s seek stayed below 3 s, so the resumed clock's first read is small. */
       await settle(3000);
       /* Task 6.2: the clock half asserted on the device (the structure half — the survived
        * field unpolluted by the discarded seek — is asserted on both). */

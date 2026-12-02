@@ -72,6 +72,12 @@ struct playback {
                                    * unbind); this field is state, it survives.  status_core
                                    * reports THIS, so the position reads the same live and after
                                    * a recycle. */
+  int resume_on_play;             /* task 1.3: set by unbind — the next play rebuilds the decode
+                                   * clock AT survived_position_us instead of zero.  Explicit
+                                   * stop does not set it (stop-then-play stays a fresh start);
+                                   * a prepare with a different source clears it. */
+  char *url;                      /* the prepared source — a new URL resets the survival state
+                                   * (the position belongs to a stream, not to the instance) */
   volatile long long frames_drawn, frames_dropped;  /* task 4.4 (spec 无静默丢帧): the sync
                                    * budget's two outcomes, counted per instance — the loop
                                    * writes, JS reads (the house cross-thread pattern).  A drop
@@ -118,6 +124,10 @@ static int g_pending_flip;
  * call this. */
 static void init_defaults(struct playback *p) {
   p->survived_position_us = 0;   /* task 4.2: the state that outlives the mechanism (D10) */
+  p->last_drawn_pts = -1;        /* no frame drawn yet — 0 would claim a frame at t=0 (task 1.3:
+                                  * the loop copies this into the survived field, so the copy
+                                  * must not go backwards before the first draw) */
+  p->resume_on_play = 0;         /* set by unbind only (the recycle boundary) */
   p->frames_drawn = p->frames_dropped = 0;   /* task 4.4: the counters the spec's criterion reads */
   p->seek_us = -1;
   p->track_req = -1;
@@ -173,6 +183,7 @@ void playback_destroy(int handle) {
       g_inst[i] = NULL;
   pthread_mutex_destroy(&p->shot_m);   /* task 5.5: the shot answer's lock */
   free(p->shot_px);                    /* and whatever the loop answered after the last take */
+  free(p->url);                        /* task 1.3: the prepared source's copy */
   free(p);
 }
 
@@ -214,6 +225,19 @@ void playback_unbind(int handle) {
     p->stop = 1;
     pthread_join(p->th, NULL);
     p->th = 0;
+  }
+  /* Task 1.3: freeze the master position BEFORE the clocks die (the loop's last copy may be
+   * one pause-wait stale).  audio first (the hardware truth), then the video clock; a clock
+   * that never answered (-1) leaves the field alone.  And mark the recycle: the next play
+   * rebuilds the decode clock at this position — the device account (2026-11-07) read 0 µs
+   * here and did not continue. */
+  {
+    long long live = p->audio ? audio_clock_us(p->audio) : -1;
+    if (live < 0)
+      live = p->last_drawn_pts;
+    if (live >= 0)
+      p->survived_position_us = live;
+    p->resume_on_play = 1;
   }
   if (p->audio) {
     audio_close(p->audio);
@@ -331,7 +355,19 @@ static int pace(struct playback *p, long long pts_us, int *have_t0, struct times
     }
   }
   if (!*have_t0) {
+    /* Anchor so the FIRST frame is due NOW and the pts remain absolute: t0 = now − pts/speed.
+     * Anchoring at plain now would charge the whole pts as a sleep budget — invisible for a
+     * play-from-zero whose first pts is ~0, but a resume/seek to 4 s would freeze for 4 s
+     * (task 1.3 measured the resume case; the seek case had the same latent stall). */
     clock_gettime(CLOCK_MONOTONIC, t0);
+    long long back_ns = (long long)(pts_us / (p->speed > 0.0 ? p->speed : 1.0)) * 1000;
+    t0->tv_sec -= (time_t)(back_ns / 1000000000LL);
+    back_ns %= 1000000000LL;
+    t0->tv_nsec -= (long)back_ns;
+    if (t0->tv_nsec < 0) {
+      t0->tv_nsec += 1000000000L;
+      t0->tv_sec -= 1;
+    }
     *have_t0 = 1;
     return 1;
   }
@@ -462,7 +498,17 @@ static void *playback_thread(void *opaque) {
       usleep(50000);
     if (p->stop)
       break;
-    p->survived_position_us = p->audio ? audio_clock_us(p->audio) : p->last_drawn_pts;
+    {
+      /* Task 1.3: audio is the hardware truth; the video clock is the fallback.  A clock that
+       * has not spoken yet (-1 — the emulator's audio clock floor, or a video-only source
+       * before the first draw) must not drag the state backwards: the survived position is the
+       * anchor the recycle resume reads. */
+      long long live = p->audio ? audio_clock_us(p->audio) : -1;
+      if (live < 0)
+        live = p->last_drawn_pts;
+      if (live >= 0)
+        p->survived_position_us = live;
+    }
     if (p->seek_us >= 0) {
       /* Task 3.2's seek, performed HERE — the demuxer belongs to this thread (playback.h).
        * Container-level (stream_index -1): the timestamp is AV_TIME_BASE µs directly.
@@ -708,6 +754,17 @@ static int prepare_core(struct playback *p, const char *url, int stream_index,
     if (rr)
       renderer_set_shot_hook(rr, shot_answer, p);
   }
+  /* Task 1.3: the survival state belongs to a SOURCE, not to the instance — preparing a
+   * different URL starts over (position 0, no recycle resume).  Same URL keeps both: the
+   * instance outlives its surface, not its stream. */
+  if (!p->url || strcmp(p->url, url) != 0) {
+    p->survived_position_us = 0;
+    p->resume_on_play = 0;
+    free(p->url);
+    p->url = strdup(url);
+  }
+  p->last_drawn_pts = -1;   /* no frame of THIS session drawn yet — play_core re-seeds it on a
+                             * recycle resume (task 1.3); status keeps reading the field */
   p->prepared = 1;
   OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "playback: prepared %{public}s[%{public}d]",
                url, stream_index);
@@ -770,7 +827,30 @@ static int play_core(struct playback *p, char *err, size_t errlen) {
                  "playback: audio start failed — video-only this session");
     p->audio = NULL;   /* the same best-effort rule as prepare: sound is lost, not picture */
   }
+  /* Task 1.3: after a recycle the decode clock is rebuilt AT the survived position — the loop
+   * performs the seek on its first iteration (the demuxer belongs to that thread), and the
+   * video clock is pre-seeded so status answers the survived position from the first moment,
+   * not 0.  The seek also re-anchors pacing (have_t0=0), and pace() rebases its t0 onto the
+   * first frame's pts — without that, a resume at 4 s would sleep a 4 s budget. */
+  if (p->resume_on_play && p->survived_position_us > 0) {
+    p->seek_us = p->survived_position_us;
+    p->last_drawn_pts = p->survived_position_us;
+    OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
+                 "playback: resuming at the survived position %{public}lld us (inst %{public}d)",
+                 p->survived_position_us, p->handle);
+  } else {
+    p->survived_position_us = 0;   /* a fresh start: the position is zero until a clock speaks
+                                    * (a prior stop left its own last value there) */
+  }
+  p->resume_on_play = 0;
   p->prepared = 0;
+  /* Task 1.3: a NEW loop starts here — and it must not inherit the previous session's stop or
+   * pause flags.  stop_core and unbind set stop=1 and NOTHING cleared it, so a re-bound
+   * instance's thread was born with stop=1 and exited before its first frame: the played-nothing
+   * shape the old survival case masked (its position read was the state field, not a clock).
+   * paused is the same class: play after a pause-then-stop must not start parked. */
+  p->stop = 0;
+  p->paused = 0;
   if (pthread_create(&p->th, NULL, playback_thread, p) != 0) {
     p->prepared = 1;
     if (p->audio)
@@ -851,6 +931,15 @@ static void stop_core(struct playback *p) {
                                   * that leak (threads 14 -> 2).  The old condition (!prepared)
                                   * was inverted — it joined only when there was no thread. */
   p->th = 0;
+  /* Task 1.3: the stop path freezes the position the same way unbind does — but it is NOT a
+   * recycle, so resume_on_play stays clear: stop-then-play is a fresh start from zero. */
+  {
+    long long live = p->audio ? audio_clock_us(p->audio) : -1;
+    if (live < 0)
+      live = p->last_drawn_pts;
+    if (live >= 0)
+      p->survived_position_us = live;
+  }
   audio_close(p->audio);   /* joins the audio thread, stops the renderer, frees the path */
   p->audio = NULL;
   if (p->sub_avctx)
@@ -871,6 +960,8 @@ void playback_stop(void) {
     return;
   g_pb = NULL;
   stop_core(p);
+  free(p->url);   /* task 1.3: the prepared source's copy */
+  free(p->shot_px);
   free(p);   /* the legacy default's lifecycle always ended here */
 }
 
