@@ -173,7 +173,7 @@ one-click protocol regression 7/7 (5.3); the clean-environment ohpm install → 
 | 探测/依赖/ffmpeg 命令 | green | green | FfMain; the 5.4 clean-env run |
 | 解封装/解码 golden | green | demux green; decode green on video fields, **audio frame[7] checksum diverges** (arm64, stable) | GoldenDemux / GoldenDecode |
 | 硬件解码 ladder | falls back here | both ladders PASS; **both asks still fall back** (the first-buffer probe — the data path fails here too) | the codec inventory + the device run |
-| 渲染主路径 (GL, 三模式) | green | green | the renderprobe green pixel; the demo's per-mode screenshots (2.4); **the garbled-testsrc caveat resolved 2026-12-02 — the fixture's own mpeg4 is chroma-corrupt, the GL path is faithful (see the 花屏 attribution section below)** |
+| 渲染主路径 (GL, 三模式) | green | green | the renderprobe green pixel; the demo's per-mode screenshots (2.4); **the garbled-testsrc caveat CLOSED 2026-12-02 — root cause was the generator's `rgb24→yuv420p` SIMD conversion corrupting the fixture's chroma, not the GL path; fixtures regenerated, picture now a correct colour bar (see the 花屏 attribution section below)** |
 | RGB 回退路径 | green | green (standalone; cascade in the full run) | byte-for-byte vs the reference tool (Screenshot.test) |
 | 截图 (render-pipeline 截图) | CLOSED 2026-11-02 | **3/3 green** — fallback byte-for-byte, GL center byte-exact, two-path direct within mean ≤ 8/255 (diag confirms top-down) | the verb is async (the loop answers through the request pattern — a paused loop parks and never answers on its own); the answer fires on the draw, right before the swap; the fallback path byte-for-byte; the GL path byte-exact where a context is free — on this emulator the list stage holds the ~1-2-context ceiling, so the GL leg records the refusal; the direct two-path same-fixture check ran on the device |
 | 音频 / 音画同步 | green | AudioTrack green; **live track switch fails** (the clock does not continue) | AudioTrack; the clocks; the 5.3 audio-anchor fix |
@@ -321,9 +321,40 @@ baseline (it cancels in the deltas).
 画面仍是同一形态的花屏（两版截图同构，差异只来自播放位置不同）。改动已回滚，
 那段 ABI 条件化维持原样——问题不在上传通路。
 
-**结论与用法**
+**第三轮：把"mpeg4 编码坏了"再往下拆一层**
 
-- 渲染通路无需改动；"花屏"是 `golden.mp4` 自带的。
-- **目视验收不要拿 `golden.mp4` 当基准**：要看正常画面，用 `golden-h264.mp4`（或 `rgbmov.mov` 的回退路径）。
-- 换夹具是另一件事：重生成 `golden.mp4` 会牵动 `expected_frames.json`、`ref_golden_rgba.bin`
-  与 Screenshot / GoldenDecode 的基线，值得单独一个变更来做，而不是顺手换文件。
+先在 YUV 空间量（全程 raw yuv420p，不做任何 RGB 转换，测量自身不引入色度误差）：
+`golden.mp4` 解出的平面与作者源比，**Y 52.6 dB，U 7.46 / V 7.52 dB**——亮度对、色度全错。
+
+| 实验 | 结果 | 说明 |
+| --- | --- | --- |
+| 默认 cpuflags 与 `-cpuflags 0` 的 raw 解码逐字节比对 | **完全相同** | 解码确定，与 SIMD 无关 |
+| 已转好的 raw yuv420p → mpeg4 编码（无 swscale） | SIMD、C 都 **49.7 dB** | 编码器无辜 |
+| `testsrc(rgb24) → yuv420p` 转换，SIMD vs C | **逐字节不同** | 差异就出在这一步 |
+| 上一步 C 路径产物渲回 RGB | 干净彩条 | 转换的 C 路径是对的 |
+
+根因：**这条 WSL 上的 FFmpeg 7.1.5，rgb24→yuv420p 的 SWScale SIMD 路径破坏色度**。
+夹具在生成期被它污染；播放器一直只是照实解码。顺带解释了两个"为什么 h264 没事"的
+对照——`golden-h264.mp4` / `golden-h265.mp4` 实测 46.8/42.5/39.4 dB 与 51.5/51.8/51.3 dB，
+健康，未动。
+
+**修复（2026-12-02，随本变更一起做）**
+
+- `third_party/build/golden.sh` 里三处从 lavfi 直出 mpeg4 的命令加 `-cpuflags 0`（转换走 C 路径），
+  就地写了注释与实测数字，防止以后有人顺手删掉。
+- 重生成 `golden.mp4` / `golden.mkv` / `golden-hls/*`：色度回到 **51 dB**（high 变体）；
+  low 变体 27–30 dB 是因为 160x120 放大到 320x240 再比，属正常。
+- 5 条流的布局、语言标签、每帧 `key_frame/pict_type` 序列与旧文件**逐项一致**，
+  所以 `expected_frames.json` 不用重算（GoldenDecode 4/4 通过即为证据）；
+  `ref_golden_rgba.bin` 按新文件重出，同样带 `-cpuflags 0`。
+- HLS master playlist 的 `BANDWIDTH/AVERAGE-BANDWIDTH` 随码率变化，`expected.md` 已同步为实测值。
+
+**换夹具时的一个坑**：demo 的 `ensureSample()` 只在沙箱里**没有**副本时才从 rawfile 拷
+（`entry/src/main/ets/pages/Index.ets`）。重装 app 不会清 `filesDir`，所以换完夹具第一次验证
+看到的仍是旧文件——必须先删 `filesDir/golden.mp4`，否则"修好了"也会看起来没修好。
+
+**结论**
+
+- 渲染通路无需改动（第一批证据仍成立：参考帧与码流解码逐通道 0 差异）。
+- `golden.mp4` 现在是正确的彩条，可以直接做目视基准；`golden-h264.mp4` 仍可作第二参照。
+- 夹具、生成器、文档三者已对齐；再有人跑 `golden.sh` 不会把坏色度带回来。

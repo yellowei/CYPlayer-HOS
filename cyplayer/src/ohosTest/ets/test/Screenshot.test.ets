@@ -80,10 +80,15 @@ async function stage(name: string): Promise<string> {
  * fine from host hdc, which is how these files were made).  The tool's own pixels, never our
  * conversion.
  *
- *   wsl -e sh -c "~/cybuild/native-build/ffmpeg -v error -i tests/golden/golden.mp4 -frames:v 1
- *                 -pix_fmt rgba -y /mnt/e/GitHub/CYPlayer-HOS/tests/golden/ref_frame0_rgba.bin"
- *   wsl -e sh -c "~/cybuild/native-build/ffmpeg -v error -i tests/golden/rgbmov.mov -frames:v 1
- *                 -pix_fmt rgba -y /mnt/e/GitHub/CYPlayer-HOS/tests/golden/ref_frame0_rgba.bin"
+ * -cpuflags 0 is not optional: this build's SIMD rgb24->yuv420p corrupts chroma (measured
+ * 2026-12-02, see third_party/build/golden.sh), so a default-flag extraction of a *clean*
+ * source would itself be wrong.  The fixtures were regenerated through the C path at the same
+ * time; both sides of the comparison now come from trusted conversions.
+ *
+ *   wsl -e sh -c "~/cybuild/native-build/ffmpeg -cpuflags 0 -v error -i tests/golden/golden.mp4
+ *                 -frames:v 1 -pix_fmt rgba -y /mnt/e/GitHub/CYPlayer-HOS/tests/golden/ref_frame0_rgba.bin"
+ *   wsl -e sh -c "~/cybuild/native-build/ffmpeg -cpuflags 0 -v error -i tests/golden/rgbmov.mov
+ *                 -frames:v 1 -pix_fmt rgba -y /mnt/e/GitHub/CYPlayer-HOS/tests/golden/ref_frame0_rgba.bin"
  *   (rgbmov's copy: .../ref_rgbmov_rgba.bin)
  * then:
  *   hdc file send tests/golden/ref_frame0_rgba.bin /data/local/tmp/ref_golden_rgba.bin

@@ -42,8 +42,17 @@ mkdir -p "$OUT"
 # --- sources: two distinct videos, two distinct audio tracks --------------------------
 # testsrc vs testsrc2 so the two video streams differ in content, not just in metadata.
 # 440 Hz vs 880 Hz so the two audio tracks differ in a way a listener can verify.
-$FF -y -f lavfi -i "testsrc=s=320x240:r=25:d=8" -c:v mpeg4 "$WORK/v0.mp4" >/dev/null
-$FF -y -f lavfi -i "testsrc2=s=320x240:r=25:d=8" -c:v mpeg4 "$WORK/v1.mp4" >/dev/null
+#
+# -cpuflags 0 IS LOAD-BEARING HERE, measured 2026-12-02.  With the SIMD paths on, this
+# build's rgb24 -> yuv420p conversion corrupts CHROMA: the committed goldens carried luma
+# at 52 dB and chroma at 6-7 dB against the authored pattern, which is the magenta/green
+# banding the demo showed (YUV-space measurement, no RGB conversion in the loop).  The
+# encoder is innocent — fed pre-converted planes it round-trips at 49.7 dB, and the raw
+# decode is bit-identical either way — so the corruption happens on the way IN, and the
+# C path converts correctly (rendered and compared: clean bars).  Anything that regenerates
+# these files must keep this flag, or the fixtures silently go back to corrupt chroma.
+$FF -y -cpuflags 0 -f lavfi -i "testsrc=s=320x240:r=25:d=8" -c:v mpeg4 "$WORK/v0.mp4" >/dev/null
+$FF -y -cpuflags 0 -f lavfi -i "testsrc2=s=320x240:r=25:d=8" -c:v mpeg4 "$WORK/v1.mp4" >/dev/null
 $FF -y -f lavfi -i "sine=frequency=440:duration=8" -c:a aac "$WORK/a0.m4a" >/dev/null
 $FF -y -f lavfi -i "sine=frequency=880:duration=8" -c:a aac "$WORK/a1.m4a" >/dev/null
 
@@ -155,7 +164,10 @@ $FF -y \
 # Every output stream must be accounted for in the map, or ffmpeg muxes it straight into
 # the top-level output and fails.
 mkdir -p "$WORK/hls"
-$FF -y -f lavfi -i "testsrc=s=320x240:r=25:d=8" -f lavfi -i "sine=frequency=440:duration=8" \
+# -cpuflags 0 for the same reason as the two mp4 sources above: this build's SIMD rgb24 ->
+# yuv420p corrupts chroma, and both scale filters in the graph land in yuv420p.  Measured on
+# the pre-fix files: luma 53 dB, chroma 4.9 dB.
+$FF -y -cpuflags 0 -f lavfi -i "testsrc=s=320x240:r=25:d=8" -f lavfi -i "sine=frequency=440:duration=8" \
   -f lavfi -i "sine=frequency=880:duration=8" -i "$WORK/sub.vtt" \
   -filter_complex "[0:v]scale=160:120,setsar=1[vlow];[0:v]scale=320:240,setsar=1[vhigh]" \
   -map "[vlow]" -map "[vhigh]" -map 1:a -map 2:a -map 3 \

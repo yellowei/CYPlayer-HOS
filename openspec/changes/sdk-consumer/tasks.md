@@ -7,6 +7,7 @@
 - [ ] 1.3 回收续播时钟修复：位置是存活项、解码时钟要跟着存活位置重建（碰 D10 的机制/状态分离）；先补"回收→re-bind→时钟前进"的定向用例，再动实现；验证：定向用例绿 + 4.1/4.2 全套回归不红
 - [ ] 1.4 硬件数据通路结论落文档：DEL-AL20 上 AVC/HEVC 两条 ladder 都过但缓冲不可应用寻址、两机都回退——记为平台约束（spec 已条件化）；验证：集成文档的结论与设备日志逐条对得上
 - [ ] 1.5 编解码阶梯：AV1 / H.265 / VP9 在 1080p 与 4K 的软解实时性，掉帧计数可观察；验证：数字写进集成文档，用于决定要不要引 dav1d
+- [x] 1.6 夹具色度修复（2026-12-02 现场"花屏"的收口）：根因是生成机上 FFmpeg 7.1.5 的 `rgb24→yuv420p` SWScale SIMD 路径破坏色度；`golden.sh` 三处直出 mpeg4 加 `-cpuflags 0`，重生成 `golden.mp4`/`golden.mkv`/`golden-hls`，重出 `ref_golden_rgba.bin`，`expected_frames.json` 无需重算；验证：色度 51 dB、GoldenDecode 4/4 + Screenshot 3/3 + GoldenDemux 1/1 + SubtitleGolden 2/2 绿，demo 画面为正确彩条
 
 ## 2. M1 分发自包含（D18）
 
