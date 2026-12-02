@@ -13,6 +13,16 @@
 #      least once before the HAR dependency resolves (the script does it).
 #
 # On a machine without DevEco at this path, set DEVECO_HOME to its install dir.
+#
+# SIGNING (task 1.1) — build-profile.json5 carries no certificate paths on purpose.
+# To get a SIGNED HAP, either export
+#   CYP_SIGN_STORE_FILE / CYP_SIGN_STORE_PASSWORD / CYP_SIGN_KEY_ALIAS /
+#   CYP_SIGN_KEY_PASSWORD / CYP_SIGN_PROFILE / CYP_SIGN_CERT_PATH
+#   (optional: CYP_SIGN_SIGN_ALG, default SHA256withECDSA; CYP_SIGN_NAME, default "default")
+# or drop a signing.local.json at the repo root (see signing.local.example.json) —
+# this script loads it into the environment, and the project hvigorfile hands the
+# whole set to hvigor as overrides.signingConfig.  Neither present = unsigned build,
+# which is what a HAR wants and what any keyless machine gets.
 
 # NOT 'Stop': hvigor/ohpm write WARNINGS to stderr, and PowerShell's EAP wraps
 # native stderr into an ErrorRecord under Stop (the pitfall design.md records for
@@ -27,6 +37,31 @@ $node    = Join-Path $deveco 'tools\node\node.exe'
 $hvigorw = Join-Path $deveco 'tools\hvigor\bin\hvigorw.js'
 $ohpm    = Join-Path $deveco 'tools\ohpm\bin\ohpm.bat'   # PowerShell needs the .bat form
 $root    = Split-Path -Parent $PSScriptRoot
+
+# Machine-local signing material -> CYP_SIGN_* (variables already in the
+# environment win, so CI can override the file).  Absent file: build unsigned.
+$signingFile = Join-Path $root 'signing.local.json'
+if (Test-Path -LiteralPath $signingFile) {
+    $local = Get-Content -LiteralPath $signingFile -Raw | ConvertFrom-Json
+    $fields = [ordered]@{
+        storeFile     = 'CYP_SIGN_STORE_FILE'
+        storePassword = 'CYP_SIGN_STORE_PASSWORD'
+        keyAlias      = 'CYP_SIGN_KEY_ALIAS'
+        keyPassword   = 'CYP_SIGN_KEY_PASSWORD'
+        certpath      = 'CYP_SIGN_CERT_PATH'
+        profile       = 'CYP_SIGN_PROFILE'
+    }
+    foreach ($k in $fields.Keys) {
+        $v = $local.$k
+        if ($v -and -not [Environment]::GetEnvironmentVariable($fields[$k])) {
+            [Environment]::SetEnvironmentVariable($fields[$k], [string]$v)
+        }
+    }
+    $state = if ($env:CYP_SIGN_STORE_FILE) { 'material loaded' } else { 'INCOMPLETE (missing storeFile)' }
+    Write-Host "signing: signing.local.json — $state"
+} else {
+    Write-Host 'signing: none configured (artifacts will be unsigned)'
+}
 
 Push-Location $root
 try {

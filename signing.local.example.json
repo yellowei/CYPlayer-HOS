@@ -1,0 +1,9 @@
+{
+  "//": "Copy to signing.local.json at the repo root (git-ignored) and fill in. Use absolute paths (that is what DevEco emits); any field left out falls back to the CYP_SIGN_* environment variable. All six of storeFile/storePassword/keyAlias/keyPassword/certpath/profile are required together — leaving every one empty simply builds unsigned. signAlg is not settable (the hvigorfile schema pins SHA256withECDSA) and there is no name (the override carries none). Never commit this file.",
+  "storeFile": "<home>/.ohos/config/default_CYPlayer-HOS_<hash>.p12",
+  "storePassword": "<DevEco-sealed blob, machine-local>",
+  "keyAlias": "debugKey",
+  "keyPassword": "<DevEco-sealed blob, machine-local>",
+  "certpath": "<home>/.ohos/config/default_CYPlayer-HOS_<hash>.cer",
+  "profile": "<home>/.ohos/config/default_CYPlayer-HOS_<hash>.p7b"
+}

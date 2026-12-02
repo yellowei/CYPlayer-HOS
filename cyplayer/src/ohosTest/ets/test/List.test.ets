@@ -17,6 +17,7 @@ import breakpointTest from './Breakpoint.test';
 import uiSettingsTest from './UiSettings.test';
 import subtitlesTest from './Subtitles.test';
 import listSceneTest from './ListScene.test';
+import rssTiersTest from './RssTiers.test';
 import visibilityTest from './Visibility.test';
 import multiInstanceTest from './MultiInstance.test';
 import concurrencyTest from './Concurrency.test';
@@ -78,6 +79,10 @@ export default function testsuite() {
   subtitlesTest();
   // Task 4.1's list stage: the page hosts the LazyForEach, the test scrolls 100 cycles and
   // checks the counters.  It runs last-but-one (the long one), before Settings gets to be last.
+  // Task 1.2's tier instrument runs just before it: same stage, same fixture, but it needs the
+  // stage QUIET (its per-cycle deltas are smaller than the scroll churn), and it must not run
+  // after the list test has warmed the allocator.
+  rssTiersTest();
   listSceneTest();
   // Task 4.2's visibility model is pure (VisibilityModel.ets imports nothing) — the spec's
   // enter / edge-no-repeat / nested-intersection scenarios run here; Settings still gets to

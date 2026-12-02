@@ -1,24 +1,20 @@
 {
+  // No `signingConfigs` here on purpose (task 1.1).  DevEco's auto-signing writes
+  // machine-absolute certificate paths plus password blobs sealed with that
+  // machine's key: checked in, they are useless on every other machine and only
+  // leak one developer's home directory.  Signing is machine-local instead —
+  //
+  //   * nothing configured -> the build succeeds, artifacts are UNSIGNED (fine for
+  //     a HAR; an unsigned HAP will not install).
+  //   * this machine signs  -> material in signing.local.json (git-ignored) or
+  //     CYP_SIGN_* in the environment; the project hvigorfile injects it through
+  //     hvigor's `overrides.signingConfig`, so no tracked file is ever rewritten.
+  //
+  // See docs/integration.md «签名配置» and the header of scripts/build.ps1.
   "app": {
-    "signingConfigs": [
-      {
-        "name": "default",
-        "type": "HarmonyOS",
-        "material": {
-          "certpath": "/Users/yellowei/.ohos/config/default_CYPlayer-HOS_qpyUwrABqAVweMZjC8msL0fKW3PnO7y3GuM4t9tEj54=.cer",
-          "keyAlias": "debugKey",
-          "keyPassword": "0000001AD2155CDCF3D21117F96B090C2D4E60A613D8A8E644D14939DAC3B25A87851530087EF34F1DB8",
-          "profile": "/Users/yellowei/.ohos/config/default_CYPlayer-HOS_qpyUwrABqAVweMZjC8msL0fKW3PnO7y3GuM4t9tEj54=.p7b",
-          "signAlg": "SHA256withECDSA",
-          "storeFile": "/Users/yellowei/.ohos/config/default_CYPlayer-HOS_qpyUwrABqAVweMZjC8msL0fKW3PnO7y3GuM4t9tEj54=.p12",
-          "storePassword": "0000001A3ADF2C0419DBC4B40D26D6E614E0B3F1424B0F663CF1F576D565CF53012529DB1AA4627D0120"
-        }
-      }
-    ],
     "products": [
       {
         "name": "default",
-        "signingConfig": "default",
         "compatibleSdkVersion": "26.0.0",
         "targetSdkVersion": "26.0.0",
         "runtimeOS": "HarmonyOS",

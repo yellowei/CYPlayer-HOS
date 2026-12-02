@@ -173,7 +173,7 @@ one-click protocol regression 7/7 (5.3); the clean-environment ohpm install → 
 | 探测/依赖/ffmpeg 命令 | green | green | FfMain; the 5.4 clean-env run |
 | 解封装/解码 golden | green | demux green; decode green on video fields, **audio frame[7] checksum diverges** (arm64, stable) | GoldenDemux / GoldenDecode |
 | 硬件解码 ladder | falls back here | both ladders PASS; **both asks still fall back** (the first-buffer probe — the data path fails here too) | the codec inventory + the device run |
-| 渲染主路径 (GL, 三模式) | green | green | the renderprobe green pixel; the demo's per-mode screenshots (2.4); the garbled-testsrc passthrough caveat stands |
+| 渲染主路径 (GL, 三模式) | green | green | the renderprobe green pixel; the demo's per-mode screenshots (2.4); **the garbled-testsrc caveat resolved 2026-12-02 — the fixture's own mpeg4 is chroma-corrupt, the GL path is faithful (see the 花屏 attribution section below)** |
 | RGB 回退路径 | green | green (standalone; cascade in the full run) | byte-for-byte vs the reference tool (Screenshot.test) |
 | 截图 (render-pipeline 截图) | CLOSED 2026-11-02 | **3/3 green** — fallback byte-for-byte, GL center byte-exact, two-path direct within mean ≤ 8/255 (diag confirms top-down) | the verb is async (the loop answers through the request pattern — a paused loop parks and never answers on its own); the answer fires on the draw, right before the swap; the fallback path byte-for-byte; the GL path byte-exact where a context is free — on this emulator the list stage holds the ~1-2-context ceiling, so the GL leg records the refusal; the direct two-path same-fixture check ran on the device |
 | 音频 / 音画同步 | green | AudioTrack green; **live track switch fails** (the clock does not continue) | AudioTrack; the clocks; the 5.3 audio-anchor fix |
@@ -191,3 +191,139 @@ device's full suite is 67/10/8 — eight genuine answers (the live-reconfigurati
 RSS clause, the audio golden divergence) and ten cascade (test hygiene; the per-class
 standalone results are the per-test record).  The full ledger, the harness facts and the
 demo run are in the Device-run results section above.
+
+## 签名配置 (task 1.1) — machine-local, 2026-12-01
+
+**What was wrong.** `build-profile.json5` carried DevEco's auto-signing output verbatim:
+`/Users/yellowei/.ohos/config/default_CYPlayer-HOS_<hash>.{cer,p7b,p12}` plus two password
+blobs.  The paths exist on no other machine, so `assembleHap` there cannot sign — and the
+blobs are sealed with the key of the machine that produced them, so copying them across
+would not help either.  A repository that looks buildable and is not is worse than one
+that is visibly unsigned.
+
+**What replaced it.** Nothing tracked; the material lives in the environment.
+
+- `signing.local.json` at the repo root — git-ignored, shape in the tracked
+  `signing.local.example.json`.  `scripts/build.ps1` loads it into `CYP_SIGN_*` before
+  hvigor runs; variables already in the environment win, so CI can override the file.
+- or export all six yourself: `CYP_SIGN_STORE_FILE`, `CYP_SIGN_STORE_PASSWORD`,
+  `CYP_SIGN_KEY_ALIAS`, `CYP_SIGN_KEY_PASSWORD`, `CYP_SIGN_PROFILE`, `CYP_SIGN_CERT_PATH`
+  (all six or none — five is an error, not a silent unsigned build).
+- the project `hvigorfile.ts` hands the set to hvigor as `ohos.overrides.signingConfig`,
+  which `hvigor-ohos-plugin` merges over the profile and uses wholesale when a product
+  names no `signingConfig`.  So the tracked profile stays clean, and signing never
+  rewrites a tracked file.
+
+**The override's shape is not free-form** (learned the hard way, 2026-12-01): `config.ohos`
+is validated against `hvigor-ohos-plugin/res/schemas/hvigorfile-configuration/project-schema.json`,
+which inside `signingConfig` allows exactly `material` + `type` — **no `name`** (the
+profile's name is merged over the override, and with no profile entry there is none), and
+`signAlg` is an enum with one value, `SHA256withECDSA`.  A `name` field fails the build
+with `Schema validate failed ... instancePath: '/overrides/signingConfig'`, which does not
+name the offending key.
+
+**Verified 2026-12-01, this Windows box.** Unconfigured: `scripts/build.ps1` → `BUILD OK`
+(`No signingConfig found for product default` twice — HAR and HAP — and unsigned artifacts,
+which is what a HAR ships as).  Configured: with the six variables pointed at fake
+material, `SignHap` read them from `hvigorfile.ts` and refused with `Invalid storeFile
+value ... 'C:\fake\probe.p12'` — the override reaches the signer.  Configured partially:
+with only `CYP_SIGN_STORE_FILE` set, the hvigorfile refuses to load and names the five
+missing variables.  What is still unexercised: a real keystore producing a signed,
+installable HAP.  Two facts from the same session: this machine *does* hold DevEco
+material (`%USERPROFILE%\.ohos\config\default_CYPlayer-HOS_<hash>.{cer,p12,p7b}`), but its
+two passwords live only as IDE-sealed blobs in `material/` (16-48 bytes each, machine
+key) — unreadable from the CLI; and the API 26 emulator **installs an unsigned HAP**
+(`hdc install` → `install bundle successfully`), so the device run does not need a
+signature at all.  Signing stays a real-device concern.
+
+**The trap to remember:** DevEco Studio's *Automatically generate signature* writes the
+block straight back into `build-profile.json5`.  Use it if convenient, then move the
+block into `signing.local.json` before committing.  `*.p12` (private key) and `*.p7b`
+(provisioning profile) are git-ignored so a careless `git add -A` cannot ship them; the
+`.cer` is a public certificate and the two passwords are sealed blobs — those rely on
+review.
+
+## RSS 三档归因 (task 1.2) — emulator, 2026-12-02
+
+**Why this exists.** The device run left "100 cycles, +9,492..24,988 KB" next to a
+one-lifecycle ceiling that itself reads -488/-984 KB between runs. Two endpoint readings
+cannot separate a leak from reclaim, so nothing was fixable. The instrument
+(`RssTiers.test.ets`) samples RSS **before and after every cycle** and runs the same
+recycle cycle at three depths, one variable apart, in one process, then repeats the idle
+tier as a drift control:
+
+| tier | per cycle | isolates |
+|---|---|---|
+| A idle | wait only (1.9 s) | drift, ArkTS, harness |
+| B framework | create → bind surface → unbind → destroy | registry + surface plumbing, no source, no audio renderer |
+| C full | create → bind → prepare → play → stop → unbind → destroy | demux, decode, GL, audio — the list page's own per-item lifecycle |
+| A2 control | idle again, after C | if A2 drifts like C, time is the cause, not the library |
+
+**Measured** (x86_64 emulator, API 26, 10 cycles per tier, 5 for A2, listfixture.mkv,
+`aa test … -s class RssTiers`, 73 s total):
+
+| tier | total KB | mean KB/cyc | **median KB/cyc** | min | max | FD total |
+|---|---|---|---|---|---|---|
+| A idle | 7,252 | 725 | **72** | -340 | 6,640 | +20 |
+| B framework | 1,412 | 141 | **92** | 8 | 356 | +6 |
+| C full | 4,092 | 409 | **270** | 232 | 1,472 | +12 |
+| A2 control | 76 | 15 | **16** | -16 | 40 | 0 |
+
+**Attribution — read from the medians, not the endpoints:**
+
+- **The warm floor is ~16 KB/cycle (A2), not megabytes.** A's mean is one first-cycle
+  artifact (6,640 KB in cycle 1 — first decode-context creation, or the VM's first
+  reclaim). That single number is why every earlier run looked noise-dominated: the old
+  reading was an endpoint delta, which carries exactly this kind of one-off. Per-cycle
+  sampling plus a median makes the floor visible and small.
+- **The media tier carries most of the growth.** C − B ≈ **178 KB/cycle** (270 − 92); the
+  framework tier B − A2 ≈ 76 KB/cycle. So the 100-cycle account is mostly decoder buffers
+  / GL surfaces / the audio renderer, and only secondarily the registry.
+- **It reproduces the device's order of magnitude, which retires the "emulator can't
+  measure this" assumption.** 270 KB/cycle over 100 cycles = 27 MB; the device measured
+  9.5–25 MB (95–250 KB/cycle). Same slope family, on a different CPU and allocator.
+- **FD slope is NOT the same story as RSS**: C retained 1.2 fds/cycle here, while the
+  4.1 100-cycle run recorded ~6/cycle. The two numbers are different runs on different
+  lengths, but it means the FD clause and the RSS clause should not be explained by one
+  cause without measuring.
+
+**What M0 can now act on.** The candidate set narrowed from "the library" to the media
+path: per-cycle buffer allocation that outlives destroy (decoder frame pools, GL
+contexts/textures, the audio renderer's shm). The next measurement is whether C's slope
+falls when audio is disabled and when the surface is reused instead of re-bound — two
+one-line variants of the same tier.
+
+**Honest limits.** One run; the VM reclaims in MBs, so the mean is not the reading, the
+median is; and the device column (20 cycles/tier, same class) is still owed — the
+instrument is deterministic, so that is a re-run, not a rewrite. Also: the page's own
+spare player is live during the whole test, so its steady footprint sits in every tier's
+baseline (it cancels in the deltas).
+## 模拟器"花屏"的归因 (2026-12-02) — 夹具的锅，不是渲染通路
+
+现场：模拟器 demo 播 `golden.mp4`，画面是品红/绿横向条带 + 错位撕裂，状态 `playing stream 0 mode 0`。
+三条证据把它从"渲染 bug"推到"夹具内容"：
+
+1. **文件里就是这个画面。** 仓库内的参考帧 `tests/golden/ref_golden_rgba.bin` 与 WSL 的 native
+   FFmpeg 7.1.5（`--disable-x86asm`，也就是 golden 的生成器）现场解出的 frame 0 逐通道比对：
+   **230,400 个样本 0 差异，max delta 0**。参考帧不是"应该有彩条"的期望值，它就是这个码流解出来的样子。
+2. **同一个 build 现场重做一步就复现。** `testsrc=s=320x240:r=25 → -c:v mpeg4` 再解 frame 0，
+   同类色度错乱（结构——圆、色条分界——在，颜色全错）；而 `testsrc → libx264`
+   （`golden-h264.mp4`）的 frame 0 是干净的彩条 + 圆 + 时码。错在 mpeg4 这一环，
+   即生成 golden 的那台机器上的 mpeg4 编码/解码，不在播放器，也不在容器。
+3. **播放器侧的旁证。** 模拟器上 `Screenshot` 3/3 通过；其中 GL 回读那条走的是
+   "no context"（该模拟器列表舞台占着 ~1-2 上下文的天花板）的记录分支，不构成像素证据——
+   但配合 1、2 已足够定案。
+
+**顺带证伪一条猜想**：`render_gles.c` 的 x86_64 分支请求 ES2 上下文却用 ES3 枚举
+（`GL_R8`/`GL_RED`/`UNPACK_ROW_LENGTH`），一度怀疑是这一条导致花屏。实测日志
+`render gl_init: gl 'OpenGL ES 3.2 (4.6.0 NVIDIA 617.42)'`——模拟器的 passthrough 直接给 ES 3.2，
+不按请求的版本校验；把上传改成 ES2 拼写（`GL_LUMINANCE` + 紧密打包）后重装重跑，
+画面仍是同一形态的花屏（两版截图同构，差异只来自播放位置不同）。改动已回滚，
+那段 ABI 条件化维持原样——问题不在上传通路。
+
+**结论与用法**
+
+- 渲染通路无需改动；"花屏"是 `golden.mp4` 自带的。
+- **目视验收不要拿 `golden.mp4` 当基准**：要看正常画面，用 `golden-h264.mp4`（或 `rgbmov.mov` 的回退路径）。
+- 换夹具是另一件事：重生成 `golden.mp4` 会牵动 `expected_frames.json`、`ref_golden_rgba.bin`
+  与 Screenshot / GoldenDecode 的基线，值得单独一个变更来做，而不是顺手换文件。
