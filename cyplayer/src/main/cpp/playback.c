@@ -432,7 +432,7 @@ static void *playback_thread(void *opaque) {
   struct playback *p = (struct playback *)opaque;
   struct renderer *r = p->r ? p->r : xcomp_renderer();   /* task 4.1: the instance's own; the
                                                            * legacy default falls back to slot 0 */
-  AVPacket *pkt;
+  AVPacket *pkt = NULL;
   int have_t0 = 0;
   struct timespec t0;
 
@@ -446,12 +446,12 @@ static void *playback_thread(void *opaque) {
     while (!p->stop && !renderer_has_window(r))
       usleep(100000);
     if (p->stop)
-      return NULL;
+      goto out;
   }
 
   pkt = av_packet_alloc();
   if (!pkt)
-    return NULL;
+    goto out;
 
   while (!p->stop) {
     int ret;
@@ -615,9 +615,15 @@ static void *playback_thread(void *opaque) {
   while (!p->stop)
     usleep(100000);
 
-  if (p->r && r)
-    renderer_release_egl(r);   /* task 4.1: the instance's own EGL dies with this thread (the
-                                  legacy slot-0 fallback belongs to the demo and stays) */
+out:
+  if (r)
+    renderer_release_egl(r);   /* Every playback owns its EGL session, the demo's slot-0
+                                * fallback included: the window surface's buffer queue belongs to
+                                * the thread that created it, and a surface rebuilt on a later
+                                * thread swaps "successfully" but never reaches the compositor —
+                                * the second play was black (measured 2026-12-02).  Released here,
+                                * on the thread that made the context current, the next play's
+                                * gl_init builds a fresh session on its own thread. */
   av_packet_free(&pkt);
   return NULL;
 }

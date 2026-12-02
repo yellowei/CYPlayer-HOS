@@ -393,3 +393,49 @@ Screenshot 3/3 仍绿（它们走默认值 0，不受 demo 的开关影响）。
 
 **未决**：真机没有复测（DEL-AL20 不在线）。如果哪天真机上看到的也是反的，把默认值改成 1、
 或把 demo 的判断反过来即可——开关已经在了，不需要再动渲染代码。
+
+## 第二次播放黑屏：surface 的 buffer 队列属于创建它的线程 (2026-12-02)
+
+现场：第一次播放正常，Stop 后第二次 Play，**画面全黑**（右上角少量彩色碎点），状态栏仍是
+`playing stream 0 mode 0`。
+
+hilog 的三条事实把范围压死：
+
+| 事实 | 含义 |
+| --- | --- |
+| 第二次播放 `render draw #N ... swap 1` 以 25 fps 持续输出 | 绘制循环在跑，`eglSwapBuffers` 自称成功 |
+| 新线程接管（第一次 31860 → 第二次 31948），**没有**第二次 `gl_init` | 走了 `renderer_draw` 的 takeover 分支 |
+| takeover 没有失败日志 | 表面看"重建成功" |
+
+机制：`stop_core` 只在 `p->r` 非空时释放 EGL——demo 走全局 `xcomp_renderer()`（`p->r == NULL`），
+于是 EGL 会话跨播放存活，`gl_ready` 仍是 1。第二次播放的新线程进 takeover：销毁旧 surface、
+在同一个 `OHNativeWindow` 上新建一个、makeCurrent、继续画——swap 返回 1，但新 surface 的
+buffer 队列与合成器脱节，**永远不上屏**。
+
+两个候选修法都实测过：
+
+| 实验 | 结果 |
+| --- | --- |
+| A：takeover 只 `eglMakeCurrent`、不重建 surface | **swap 全部返回 0**（与 2026-10-23 的记录一致），不可行 |
+| B：每次播放拥有独立 EGL 会话 | 第二次播放画面正确，连续 4 轮循环均正常 |
+
+落地的是 B：
+
+- `renderer_release_egl` 把渲染器恢复成"创建前"形状：`gl_ready=0`、`prog/vbo/tex[]` 清零、
+  `cfg=0`、`gl_thread` 清零、`dpy=EGL_NO_DISPLAY`（GL 对象已随 context 销毁，名字不能复用）
+- `gl_init` 入口补 EGL bring-up：`dpy == EGL_NO_DISPLAY` 时重跑 `eglGetDisplay`/`eglInitialize`/
+  `eglChooseConfig`/`eglCreateContext` 并重新计数 `g_egl_clients`（bring-up 从 `renderer_create`
+  抽成 `egl_bringup()`，两个入口共用）
+- `playback_thread` 退出时对**所有**渲染器释放（含 demo 的全局槽），仍在"创建 context 的线程"上做，
+  遵守 EGL 的线程约束；早退路径（等 surface 时被 stop、`av_packet_alloc` 失败）统一 `goto out`
+- takeover 分支保留为兜底（没走 `stop_core` 生命周期的渲染器），注释改为实测结论
+
+**验证**：4 轮 Play/Stop 循环，每轮新的 `gl_init` + 新的播放线程，截图与参考帧一致；
+GoldenDecode 4/4、GoldenDemux 1/1、SubtitleGolden 2/2、Screenshot 3/3 全绿。
+
+**副作用（重要）**：EGL 会话被真正回收后，模拟器上 Screenshot 套件的 GL 腿**第一次拿到上下文**
+（此前一直在 ~1-2 个上下文的ceiling 上超时，走"记录不判定"分支）。拿到上下文之后暴露出模拟器
+passthrough 的 `glReadPixels` 是垃圾：读回的 320x240 buffer 转储成"上半黑 + 扫描线栅格"，
+字节和 19.1M vs 参考 48.7M。所以该用例的逐字节断言改为**真机才严格**，模拟器只记录 diffs
+（1024/1024）——这正是该文件头部早就写下的规则（"整帧不匹配在真机前只作记录"）。
+

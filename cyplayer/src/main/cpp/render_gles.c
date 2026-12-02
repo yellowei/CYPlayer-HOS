@@ -231,12 +231,39 @@ static int g_default_flip;
 
 void renderer_set_default_flip(int on) { g_default_flip = on ? 1 : 0; }
 
+static const EGLint CY_CFG[] = { EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
+                                 EGL_RENDERABLE_TYPE, CY_RT_BIT, EGL_NONE };
+static const EGLint CY_CTX[] = { EGL_CONTEXT_CLIENT_VERSION, CY_CTX_VERSION, EGL_NONE };
+
+/* Display + config + context, the part of renderer_create that has to happen again after a
+ * release: renderer_release_egl returns the renderer to its pre-create shape (no display,
+ * gl_ready 0), and the next draw's gl_init calls this on its own thread.  Split out for that
+ * round trip, not for symmetry. */
+static int egl_bringup(struct renderer *r, char *err, size_t errlen) {
+  EGLint major = 0, minor = 0, n = 0;
+
+  r->dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+  if (r->dpy == EGL_NO_DISPLAY) { snprintf(err, errlen, "eglGetDisplay"); return -1; }
+  if (!eglInitialize(r->dpy, &major, &minor)) {
+    snprintf(err, errlen, "eglInitialize"); r->dpy = EGL_NO_DISPLAY; return -1;
+  }
+  if (!eglChooseConfig(r->dpy, CY_CFG, &r->cfg, 1, &n) || n < 1) {
+    snprintf(err, errlen, "eglChooseConfig (window-capable)");
+    eglTerminate(r->dpy); r->dpy = EGL_NO_DISPLAY; return -1;
+  }
+  r->ctx = eglCreateContext(r->dpy, r->cfg, EGL_NO_CONTEXT, CY_CTX);
+  if (r->ctx == EGL_NO_CONTEXT) {
+    snprintf(err, errlen, "eglCreateContext");
+    eglTerminate(r->dpy); r->dpy = EGL_NO_DISPLAY; return -1;
+  }
+  pthread_mutex_lock(&g_egl_clients_m);
+  g_egl_clients++;                 /* this renderer owns an initialize on the shared display */
+  pthread_mutex_unlock(&g_egl_clients_m);
+  return 0;
+}
+
 int renderer_create(struct renderer **out, char *err, size_t errlen) {
   struct renderer *r = calloc(1, sizeof *r);
-  EGLint major = 0, minor = 0, n = 0;
-  static const EGLint CFG[] = { EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
-                                EGL_RENDERABLE_TYPE, CY_RT_BIT, EGL_NONE };
-  static const EGLint CTX[] = { EGL_CONTEXT_CLIENT_VERSION, CY_CTX_VERSION, EGL_NONE };
 
   err[0] = '\0';
   if (!r) { snprintf(err, errlen, "out of memory"); return -1; }
@@ -246,12 +273,8 @@ int renderer_create(struct renderer **out, char *err, size_t errlen) {
   /* EGL linked normally — the runtime lib is real (the probe walked it).  Config chosen for
    * WINDOW_BIT because this layer draws to a window; the probe's pbuffer path proved the stack
    * rasterizes, the window path is what the demo runs. */
-  r->dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-  if (r->dpy == EGL_NO_DISPLAY) { snprintf(err, errlen, "eglGetDisplay"); free(r); return -1; }
-  if (!eglInitialize(r->dpy, &major, &minor)) { snprintf(err, errlen, "eglInitialize"); free(r); return -1; }
-  if (!eglChooseConfig(r->dpy, CFG, &r->cfg, 1, &n) || n < 1) {
-    snprintf(err, errlen, "eglChooseConfig (window-capable)"); free(r); return -1;
-  }
+  r->dpy = EGL_NO_DISPLAY;
+  if (egl_bringup(r, err, errlen) != 0) { pthread_mutex_destroy(&r->m); free(r); return -1; }
 
   /* The GL entry points — the measured rule, fetched once while no context is needed yet. */
   FETCH(glGenTextures); FETCH(glActiveTexture); FETCH(glBindTexture); FETCH(glTexImage2D); FETCH(glTexParameteri);
@@ -262,13 +285,6 @@ int renderer_create(struct renderer **out, char *err, size_t errlen) {
   FETCH(glClearColor); FETCH(glClear); FETCH(glViewport); FETCH(glGetString);
   FETCH(glGetShaderiv); FETCH(glGetProgramiv); FETCH(glReadPixels); FETCH(glGetError);
   FETCH(glGenBuffers); FETCH(glBindBuffer); FETCH(glBufferData);   /* task 6.2: the quad's VBO */
-
-  r->ctx = eglCreateContext(r->dpy, r->cfg, EGL_NO_CONTEXT, CTX);
-  if (r->ctx == EGL_NO_CONTEXT) { snprintf(err, errlen, "eglCreateContext"); free(r); return -1; }
-
-  pthread_mutex_lock(&g_egl_clients_m);
-  g_egl_clients++;                 /* this renderer owns an initialize on the shared display */
-  pthread_mutex_unlock(&g_egl_clients_m);
 
   *out = r;
   return 0;
@@ -334,6 +350,14 @@ static int gl_init(struct renderer *r, char *err, size_t errlen) {
   GLint ok = 0;
 
   err[0] = '\0';
+  /* A renderer that went through renderer_release_egl has no display (stop owns the teardown —
+   * every playback gets its own EGL session, see the release comment).  Bring it back here, on
+   * the thread that will draw, so the surface is created by its owner and its buffers reach
+   * the compositor (the second-play black screen was a surface rebuilt on a stranger thread). */
+  if (r->dpy == EGL_NO_DISPLAY) {
+    if (egl_bringup(r, err, errlen) != 0)
+      return -1;
+  }
   /* Real drivers match the window's buffer format to the config's native visual — the
    * emulator's passthrough never checked (EGL_BAD_MATCH 0x3009 on the DEL-AL20, task 6.2,
    * 2026-11-02).  The OHOS recipe: read the window's format, choose a config whose
@@ -457,13 +481,14 @@ int renderer_draw(struct renderer *r, const unsigned char *y, int ystride,
     }
     r->gl_thread = pthread_self();   /* gl_init made the context current on this thread */
   } else if (pthread_equal(r->gl_thread, pthread_self()) == 0) {
-    /* A new playback thread took the renderer over (the previous one was joined — playback is
-     * single-instance).  The context is thread-bound, AND the window surface's buffer queue is
-     * bound to the thread that created it: measured 2026-10-23, after the first playback thread
-     * exits, makeCurrent on the new thread succeeds but every swap fails (queueBuffer lands on
-     * the dead thread's async binding).  So the surface is rebuilt HERE, on this thread, before
-     * the context is re-bound to it.  Textures and the program are context objects — they
-     * survive; only the surface is thread-tied. */
+    /* A new playback thread took the renderer over.  Measured 2026-10-23: after the creating
+     * thread exits, makeCurrent on another thread succeeds but every swap fails.  Measured
+     * 2026-12-02 (second play = black screen): rebuilding the surface on the new thread makes
+     * swap answer 1 again, but the new surface's buffers never reach the compositor — the
+     * picture stays black.  So takeover-without-teardown cannot be made to work on this stack;
+     * stop releases the EGL session instead (playback.c) and the next play's gl_init runs the
+     * full bring-up on its own thread.  This branch stays as the last-ditch path for renderers
+     * whose lifetime did not go through stop_core. */
     EGLSurface old = r->surf;
     eglMakeCurrent(r->dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, r->ctx);
     if (old != EGL_NO_SURFACE)
@@ -685,4 +710,14 @@ void renderer_release_egl(struct renderer *r) {
     eglTerminate(r->dpy);   /* the last client — only now is the shared display ours to kill */
   pthread_mutex_unlock(&g_egl_clients_m);
   r->dpy = EGL_NO_DISPLAY;
+  /* Back to the pre-create shape: the GL objects died with the context, so their names must not
+   * be reused, and the next draw's gl_init rebuilds surface + program + textures on its own
+   * thread.  Without this, the next play took the takeover branch above — swaps answered 1 and
+   * the screen stayed black (measured 2026-12-02). */
+  r->gl_ready = 0;
+  r->prog = 0;
+  r->vbo = 0;
+  r->tex[0] = r->tex[1] = r->tex[2] = 0;
+  r->cfg = (EGLConfig)0;
+  memset(&r->gl_thread, 0, sizeof r->gl_thread);
 }
