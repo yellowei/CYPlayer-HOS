@@ -93,7 +93,7 @@ export default function multiInstanceTest() {
     })
 
     it('survival_boundary_position_survives_unbind', 0, async () => {
-      const path = await stage('golden-audio2.mkv');   /* two audio tracks — the track leg */
+      const path = await stage('golden-audio2.mkv');   /* two audio tracks — the track case */
       const p = new PlayerCore();
       const s = recorder.testSurfaces.a;
       p.bind(s.id, s.w, s.h);

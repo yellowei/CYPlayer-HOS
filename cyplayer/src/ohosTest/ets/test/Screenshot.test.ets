@@ -276,7 +276,7 @@ export default function screenshotTest() {
     it('the_two_paths_answer_the_same_frame', 0, async () => {
       /* The spec's sentence, end to end: ONE fixture answered by BOTH paths, the same frame,
        * compared directly.  The emulator couldn't run it (no fixture takes both paths there —
-       * golden is yuv420p/GL-only, rgbmov is argb/fallback-only — and the GL leg can't get a
+       * golden is yuv420p/GL-only, rgbmov is argb/fallback-only — and the GL path can't get a
        * context past the list stage's ceiling), so the emulator keeps the transitive record.
        * The device runs it for real via the test hook (setForceFallback — playback.h): golden.mp4
        * through the GL readback (the pause-before-first-draw trick answers frame 0), then the
@@ -317,7 +317,7 @@ export default function screenshotTest() {
 
       /* Run 2 — the same fixture forced through the fallback; the first delivery is frame 0.
        * The fallback answers through the SINK, and test 1 released the callback at its end
-       * (the last setter wins) — so this leg registers its own capture. */
+       * (the last setter wins) — so this run registers its own capture. */
       let fbFrame: Uint8Array | null = null;
       const p2 = new PlayerCore();
       p2.bind(s.id, s.w, s.h);

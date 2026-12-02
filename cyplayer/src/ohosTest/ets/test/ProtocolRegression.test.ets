@@ -8,10 +8,10 @@
  * device-pending ledger):
  *   local      golden.mp4 staged — full pipeline asserted
  *   HLS        golden.m3u8 + the staged family — full pipeline, same shape as local (the
- *              spec's 行为与本地片源一致 — the test literally runs the same leg function)
+ *              spec's 行为与本地片源一致 — the test literally runs the same case function)
  *   HTTPS      TLS is ours (mbedtls, D14) and https+tls are compiled in (the CLI's protocol
  *              list, 2026-11-01); this VM's outbound TCP 443 hangs (DNS/ICMP/LAN fine), so the
- *              leg is conditional: opens -> full pipeline asserted; network failure -> recorded
+ *              case is conditional: opens -> full pipeline asserted; network failure -> recorded
  *              device-pending
  *   smbp       the 1.2 share — the bed MOVED to this Mac 2026-11-07 (the Windows box at
  *              192.168.50.208 is off; the Mac is 192.168.50.20).  Share point "share" →
@@ -21,12 +21,12 @@
  *              repo); the bed's account is mickey (GUI-configured 2026-11-07 — the CLI-created
  *              share points were never published and the CLI-set accounts carry no NTLM hash;
  *              mickey over the LAN answers auth and lists "share").  Without the pushed file
- *              the leg runs GUEST (global SMB guest is on)
+ *              the case runs GUEST (global SMB guest is on)
  *   smb://     the old prefix (the BREAKING change) — the demux check answers the
  *              distinguishable error that NAMES smbp:// (the spec's 提示改用) — asserted
  *   RTMP/RTSP  no live server on this box — what IS provable: the protocols are COMPILED IN
  *              (a connect to a closed port answers a connection-class error; an uncompiled
- *              protocol answers "Protocol not found").  The full-play legs are the doc's.
+ *              protocol answers "Protocol not found").  The full-play cases are the doc's.
  */
 import { describe, it, expect } from '@ohos/hypium';
 import { abilityDelegatorRegistry } from '@kit.TestKit';
@@ -54,10 +54,10 @@ async function stage(name: string): Promise<string> {
 /* The full pipeline: open, play, 3 s, pause (freeze), resume, seek, stop — returns the
  * failures (empty string = clean).  Thresholds sit BELOW the window they live in (measured
  * 2026-11-01: a >1.5 s bar in a 1.5 s window is unreachable at 100% pace — 1.48 s is 99%).
- * The stop is in a FINALLY: the default instance is single, and a leg that leaves it running
- * poisons every leg after it (measured the same day — one abort cascaded through four tests).
- * net=true loosens the thresholds for network legs (jitter is not a sync failure). */
-async function leg(url: string, net: boolean): Promise<string> {
+ * The stop is in a FINALLY: the default instance is single, and a case that leaves it running
+ * poisons every case after it (measured the same day — one abort cascaded through four tests).
+ * net=true loosens the thresholds for network cases (jitter is not a sync failure). */
+async function runCase(url: string, net: boolean): Promise<string> {
   const fails: string[] = [];
   native.prepare(url, 0);
   native.play();
@@ -105,22 +105,22 @@ export default function protocolRegressionTest() {
     it('local_full_pipeline', 0, async () => {
       const d = abilityDelegatorRegistry.getAbilityDelegator();
       const ctx = d.getAppContext().getApplicationContext().createModuleContext('cyplayer_test');
-      expect(await leg(ctx.filesDir + '/golden.mp4', false)).assertEqual('');
+      expect(await runCase(ctx.filesDir + '/golden.mp4', false)).assertEqual('');
     })
 
     it('hls_full_pipeline_like_local', 0, async () => {
-      /* The spec's HLS scenario: 正常起播、seek、暂停,行为与本地片源一致 — same leg function,
+      /* The spec's HLS scenario: 正常起播、seek、暂停,行为与本地片源一致 — same case function,
        * same thresholds (the family is local, so net=false). */
       const d = abilityDelegatorRegistry.getAbilityDelegator();
       const ctx = d.getAppContext().getApplicationContext().createModuleContext('cyplayer_test');
-      expect(await leg(ctx.filesDir + '/golden.m3u8', false)).assertEqual('');
+      expect(await runCase(ctx.filesDir + '/golden.m3u8', false)).assertEqual('');
     })
 
     it('https_tls_conditional_on_network', 0, async () => {
       /* TLS is ours (mbedtls — D14) and the protocols are compiled in (the CLI's protocol list
        * shows https+tls — measured 2026-11-01).  This VM's OUTBOUND TCP 443 hangs (DNS/ICMP
        * fine, LAN fine, the CLI connect to googleapis/aliyun/baidu times out), so the
-       * end-to-end leg is conditional: if the source opens, the full pipeline is asserted; a
+       * end-to-end case is conditional: if the source opens, the full pipeline is asserted; a
        * network-class open failure is recorded as device-pending (the tester's network or a
        * real device).  The spec's HTTPS scenario is the TLS stack's — the stack is proven at
        * the protocol level here; the round-trip is the network's. */
@@ -129,7 +129,7 @@ export default function protocolRegressionTest() {
         native.prepare(url, 0);
       } catch (e) {
         hilog.warn(0xC123, 'cyplayer',
-          '5.3 https leg: open failed (%{public}s) — device-pending (outbound 443 from this VM)',
+          '5.3 https case: open failed (%{public}s) — device-pending (outbound 443 from this VM)',
           (e as Error).message);
         expect(true).assertTrue();
         return;
@@ -146,7 +146,7 @@ export default function protocolRegressionTest() {
       await settle(1500);
       expect(native.playbackStatus().position_us - p2 > 400000 ? '' : 'resume lagged').assertEqual('');
       native.seekTo(2000000);
-      await settle(2000);   /* re-anchor wake-up — see the leg function's note */
+      await settle(2000);   /* re-anchor wake-up — see the runCase note */
       const p4 = native.playbackStatus().position_us;
       expect(p4 > 1000000 && p4 < 5000000 ? '' : `seek landed at ${p4} us`).assertEqual('');
       native.stopVideo();
@@ -160,13 +160,13 @@ export default function protocolRegressionTest() {
         /* The tester-credential path (the 1.2 rule): the pushed file carries the bed account's
          * password — mickey on this bed (the GUI-configured account; the CLI-set accounts here
          * carry no NTLM hash — SHA512-PBKDF2 + SRP only, measured 2026-11-07). */
-        expect(await leg('smbp://mickey:' + fs.readTextSync(pw).trim() + '@192.168.50.20/share/test.mp4', true)).assertEqual('');
+        expect(await runCase('smbp://mickey:' + fs.readTextSync(pw).trim() + '@192.168.50.20/share/test.mp4', true)).assertEqual('');
         return;
       }
       /* The Mac bed (the 2026-11-07 move): System Settings share point, global SMB guest on —
        * no credentials.  The name's "or records" half stays for a dead bed; on a live one the
-       * leg runs the full pipeline like every other leg. */
-      expect(await leg('smbp://192.168.50.20/share/test.mp4', true)).assertEqual('');
+       * case runs the full pipeline like every other case. */
+      expect(await runCase('smbp://192.168.50.20/share/test.mp4', true)).assertEqual('');
     })
 
     it('old_smb_prefix_names_the_replacement', 0, async () => {
@@ -183,7 +183,7 @@ export default function protocolRegressionTest() {
     })
 
     it('rtmp_rtsp_compiled_in_error_class_proves_it', 0, async () => {
-      /* No live server on this box (the full-play legs are the doc's device-pending clause).
+      /* No live server on this box (the full-play cases are the doc's device-pending clause).
        * A connect to a closed port answers a CONNECTION-class error; an uncompiled protocol
        * answers "Protocol not found".  The class is the proof. */
       for (const url of ['rtsp://127.0.0.1:1/x', 'rtmp://127.0.0.1:1/live']) {

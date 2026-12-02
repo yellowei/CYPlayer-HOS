@@ -237,7 +237,7 @@ static void shot_complete(napi_env env, napi_status status, void *data) {
      * garbage and the set_named_property below crashed in the ark runtime (faultlogger
      * cppcrash 20261102213019).  And the OHOS impl answers a NULL data out-param with a
      * failure (the resolve path had never run anywhere before the device — the emulator's
-     * GL leg never answered, the fallback tests use the callback) — hand it a real pointer
+     * GL path never answered, the fallback tests use the callback) — hand it a real pointer
      * and copy straight through it. */
     napi_status st = napi_create_arraybuffer(env, bytes, &dst, &buf);
     OH_LOG_Print(LOG_APP, LOG_WARN, LOG_DOMAIN, LOG_TAG,

@@ -155,7 +155,7 @@ the surface/prepare steps wait for the 'initialized' callback.
 opens carry a 5 s socket timeout.  The reason is measured, not decorative — the demo's
 one-click regression got appfreeze'd on this VM: a hung RTSP connect blocked the main thread
 ~9 s and the system's main-thread freeze threshold (~6 s) killed the process mid-run.  Local
-paths and the smbp bridge (its own 10 s) are untouched.  The honest limit: the demo's legs
+paths and the smbp bridge (its own 10 s) are untouched.  The honest limit: the demo's cases
 open on the UI thread, so a network open that SUCCEEDS slower than the freeze threshold
 would still trip it — on a real network opens are fast and the timeout covers the hang.
 
@@ -175,14 +175,14 @@ one-click protocol regression 7/7 (5.3); the clean-environment ohpm install → 
 | 硬件解码 ladder | falls back here | both ladders PASS; **both asks still fall back** (the first-buffer probe — the data path fails here too) | the codec inventory + the device run |
 | 渲染主路径 (GL, 三模式) | green | green | the renderprobe green pixel; the demo's per-mode screenshots (2.4); **the garbled-testsrc caveat CLOSED 2026-12-02 — root cause was the generator's `rgb24→yuv420p` SIMD conversion corrupting the fixture's chroma, not the GL path; fixtures regenerated, picture now a correct colour bar (see the 花屏 attribution section below)** |
 | RGB 回退路径 | green | green (standalone; cascade in the full run) | byte-for-byte vs the reference tool (Screenshot.test) |
-| 截图 (render-pipeline 截图) | CLOSED 2026-11-02 | **3/3 green** — fallback byte-for-byte, GL center byte-exact, two-path direct within mean ≤ 8/255 (diag confirms top-down) | the verb is async (the loop answers through the request pattern — a paused loop parks and never answers on its own); the answer fires on the draw, right before the swap; the fallback path byte-for-byte; the GL path byte-exact where a context is free — on this emulator the list stage holds the ~1-2-context ceiling, so the GL leg records the refusal; the direct two-path same-fixture check ran on the device |
+| 截图 (render-pipeline 截图) | CLOSED 2026-11-02 | **3/3 green** — fallback byte-for-byte, GL center byte-exact, two-path direct within mean ≤ 8/255 (diag confirms top-down) | the verb is async (the loop answers through the request pattern — a paused loop parks and never answers on its own); the answer fires on the draw, right before the swap; the fallback path byte-for-byte; the GL path byte-exact where a context is free — on this emulator the list stage holds the ~1-2-context ceiling, so the GL path recorded the refusal; the direct two-path same-fixture check ran on the device |
 | 音频 / 音画同步 | green | AudioTrack green; **live track switch fails** (the clock does not continue) | AudioTrack; the clocks; the 5.3 audio-anchor fix |
 | 变速 (Sonic) | inert here | **green** — the shipping path on arm64; the 2026-11-07 per-channel fix holds, destroy clean | the pace test (no cross-talk); the 21:16 SIGSEGV does not recur |
 | 字幕 | green | SubtitleGolden green; **live switch+seek events fail** | SubtitleGolden / Subtitles |
 | 清晰度切换 | green | **position not continuous** (the switch test fails) | ClaritySwitch |
 | 手势 / 控制面板 / 断点 / 加载 | green | green | GestureInjection; the panel tests (the 截图 entry wired this session); Breakpoint 6/6; the loading hysteresis |
 | 多实例 / 列表 / 存活边界 | green | structure green; **race clocks fail** (the rebuilt mechanism does not play on); **RSS fails**; the rest green (cascade victims pass standalone) | MultiInstance / ListScene / Concurrency; the 100-cycle + RSS clauses |
-| 协议面 (HTTP/RTMP/RTSP/本地/smbp/HLS) | green | the demo one-click: local/HLS/**smbp** play through (the Mac bed, mickey); https -5; rtmp/rtsp connection-class proofs; smb:// names smbp:// ✓ | ProtocolRegression 7 legs; the demo one-click (5.3) |
+| 协议面 (HTTP/RTMP/RTSP/本地/smbp/HLS) | green | the demo one-click: local/HLS/**smbp** play through (the Mac bed, mickey); https -5; rtmp/rtsp connection-class proofs; smb:// names smbp:// ✓ | ProtocolRegression 7 cases; the demo one-click (5.3) |
 | 内核边界 / 面板门 | green | green (the one cascade victim passes standalone) | KernelA 4/4 |
 | 打包 (ohpm) | green | emulator-only record (the device run does not re-do the ohpm env) | the 5.4 clean-env |
 
@@ -433,7 +433,7 @@ buffer 队列与合成器脱节，**永远不上屏**。
 **验证**：4 轮 Play/Stop 循环，每轮新的 `gl_init` + 新的播放线程，截图与参考帧一致；
 GoldenDecode 4/4、GoldenDemux 1/1、SubtitleGolden 2/2、Screenshot 3/3 全绿。
 
-**副作用（重要）**：EGL 会话被真正回收后，模拟器上 Screenshot 套件的 GL 腿**第一次拿到上下文**
+**副作用（重要）**：EGL 会话被真正回收后，模拟器上 Screenshot 套件的 GL 分支**第一次拿到上下文**
 （此前一直在 ~1-2 个上下文的ceiling 上超时，走"记录不判定"分支）。拿到上下文之后暴露出模拟器
 passthrough 的 `glReadPixels` 是垃圾：读回的 320x240 buffer 转储成"上半黑 + 扫描线栅格"，
 字节和 19.1M vs 参考 48.7M。所以该用例的逐字节断言改为**真机才严格**，模拟器只记录 diffs

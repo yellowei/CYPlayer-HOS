@@ -49,7 +49,7 @@ struct Index {
    * be committed; on 2026-10-21 it was set as the default for the run and reverted after. */
   /* The bed MOVED to this Mac 2026-11-07 (the Windows box at .208 is off): GUI share point
    * "share" → ~/cyplayer-smb-share, account mickey (the CLI-set accounts here carry no NTLM
-   * hash — only the GUI-configured one authenticates).  The rtmp/rtsp legs point at the Mac's
+   * hash — only the GUI-configured one authenticates).  The rtmp/rtsp cases point at the Mac's
    * closed ports — a connection-refused answer is the connection-class proof that the protocols
    * are compiled in (an uncompiled one answers "Protocol not found"). */
   @State server: string = '192.168.50.20';
@@ -57,7 +57,7 @@ struct Index {
   @State remotePath: string = 'test.mp4';
   @State user: string = 'mickey';
   @State password: string = '';
-  /* Task 5.3: the protocol one-click regression's editable legs (the 1.2 rule: the tester's
+  /* Task 5.3: the protocol one-click regression's editable cases (the 1.2 rule: the tester's
    * sources, not panel constants; the password above is the tester's to fill). */
   @State regHttps: string = 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4';
   @State regRtmp: string = 'rtmp://192.168.50.20/live/test';
@@ -270,9 +270,9 @@ struct Index {
   }
 
   /* Task 5.3: the protocol one-click regression (the spec's 全清单在 demo 一键回归).  The demo
-   * IS the harness — the tester fills the fields and taps.  Each leg: open, play, 3 s, report
+   * IS the harness — the tester fills the fields and taps.  Each case: open, play, 3 s, report
    * the clock, stop; failures report and the run moves on.  The automated mirror is
-   * ProtocolRegression.test.ets (there the smbp leg needs the pushed credential file; here the
+   * ProtocolRegression.test.ets (there the smbp case needs the pushed credential file; here the
    * password field is the tester's). */
   private sleep(ms: number): Promise<void> {
     return new Promise<void>((resolve) => setTimeout(() => resolve(), ms));

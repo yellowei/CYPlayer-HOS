@@ -44,7 +44,7 @@
 ### D17: 协议边界与凭据模型
 **进**：HTTP(S)/HLS/DASH/RTMP/RTSP/FTP/SFTP/本地/`smbp`。**出**：WebDAV 目录浏览、NFS。理由：WebDAV 片源经 `http(s)` 免费可播，**浏览**要 PROPFIND，那是文件管理器自己 HTTP 层的事；NFS 要再拖 libnfs，而消费方的 NAS 命中面是 SMB/SFTP/FTP。
 
-**凭据不能只走 URL。** 现状 `smbp://user:pass@host/share/file` 是实测可用的形状（ProtocolRegression 就靠这条腿），但口令进 URL 会进日志、进错误串、进界面标题。做法：URL 内嵌写法保留（不破坏既有调用与测试），另加注入式凭据，覆盖 `smbp`/`sftp`/`ftp`；错误与日志中口令一律打码。桥的入口是 `avio_smbp.c` 的 URL 解析，注入的凭据在 `demux.c` 路由前填进会话结构，两条路径最终走同一个 `smb2_set_user/password/domain`（D3 记的凭据 setter 那组）。
+**凭据不能只走 URL。** 现状 `smbp://user:pass@host/share/file` 是实测可用的形状（ProtocolRegression 就靠这条路径），但口令进 URL 会进日志、进错误串、进界面标题。做法：URL 内嵌写法保留（不破坏既有调用与测试），另加注入式凭据，覆盖 `smbp`/`sftp`/`ftp`；错误与日志中口令一律打码。桥的入口是 `avio_smbp.c` 的 URL 解析，注入的凭据在 `demux.c` 路由前填进会话结构，两条路径最终走同一个 `smb2_set_user/password/domain`（D3 记的凭据 setter 那组）。
 
 ### D18: 分发自包含——符号、运行时、页对齐
 交付 `.so`（arm64 stripped）2026-12-01 实测：

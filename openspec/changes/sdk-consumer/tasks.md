@@ -9,7 +9,7 @@
 - [ ] 1.5 编解码阶梯：AV1 / H.265 / VP9 在 1080p 与 4K 的软解实时性，掉帧计数可观察；验证：数字写进集成文档，用于决定要不要引 dav1d
 - [x] 1.6 夹具色度修复（2026-12-02 现场"花屏"的收口）：根因是生成机上 FFmpeg 7.1.5 的 `rgb24→yuv420p` SWScale SIMD 路径破坏色度；`golden.sh` 三处直出 mpeg4 加 `-cpuflags 0`，重生成 `golden.mp4`/`golden.mkv`/`golden-hls`，重出 `ref_golden_rgba.bin`，`expected_frames.json` 无需重算；验证：色度 51 dB、GoldenDecode 4/4 + Screenshot 3/3 + GoldenDemux 1/1 + SubtitleGolden 2/2 绿，demo 画面为正确彩条
 - [x] 1.7 画面上下颠倒（模拟器）：量得渐变带在 28..60 行、参考在 180..211 行，`QUAD` 把图像首行映射到 `gl y=-1`，标准 GL 栈上必然翻；真机驱动读回 top-down 所以没暴露。加 `setRenderFlip(handle,on)`（默认 0 = 真机形状）+ demo 按 `productModel === 'emulator'` 打开；验证：翻转后渐变带 179..212 行对齐参考，两套像素/解码用例仍绿；真机未复测（DEL-AL20 不在线），开关已留好
-- [x] 1.8 第二次播放黑屏（2026-12-02 现场）：takeover 在旧线程死后重建 surface，swap 声称成功但 buffer 队列与合成器脱节；实验 A（只重新 makeCurrent）实测 swap 全 0，落地 B——每次播放独立 EGL 会话：release 复位到"创建前"形状、`gl_init` 入口补 bring-up、stop 时对含全局槽在内的所有渲染器释放；验证：4 轮 Play/Stop 画面均正确，GoldenDecode 4/4 + Screenshot 3/3 + GoldenDemux 1/1 + SubtitleGolden 2/2 绿。副作用：模拟器 GL 腿首次真正拿到上下文，暴露 passthrough 读回为垃圾，逐字节断言改为真机严格、模拟器记录（1024/1024）
+- [x] 1.8 第二次播放黑屏（2026-12-02 现场）：takeover 在旧线程死后重建 surface，swap 声称成功但 buffer 队列与合成器脱节；实验 A（只重新 makeCurrent）实测 swap 全 0，落地 B——每次播放独立 EGL 会话：release 复位到"创建前"形状、`gl_init` 入口补 bring-up、stop 时对含全局槽在内的所有渲染器释放；验证：4 轮 Play/Stop 画面均正确，GoldenDecode 4/4 + Screenshot 3/3 + GoldenDemux 1/1 + SubtitleGolden 2/2 绿。副作用：模拟器上的 GL 分支首次真正拿到上下文，暴露 passthrough 读回为垃圾，逐字节断言改为真机严格、模拟器记录（1024/1024）
 
 ## 2. M1 分发自包含（D18）
 
@@ -30,7 +30,7 @@
 ## 5. M4 协议与能力面（D16/D17）
 
 - [ ] 5.1 libxml2 与 libssh 交叉编译链：补进 `third_party/build/` 与 `.pc` 生成，静态链入；验证：干净环境一键构建产出两件归档与 `.pc`
-- [ ] 5.2 三协议回归腿：`ftp://`、`sftp://`、mpd 各一条真实片源进协议回归；验证：三条腿绿，且 SFTP 的主机密钥失败与认证失败可在错误里区分
+- [ ] 5.2 三协议回归：`ftp://`、`sftp://`、mpd 各一条真实片源进协议回归；验证：三条链路全绿，且 SFTP 的主机密钥失败与认证失败可在错误里区分
 - [ ] 5.3 凭据注入与打码：`smbp`/`sftp`/`ftp` 支持 URL 外注入，URL 内嵌旧写法保留；验证：口令不出现在日志、错误串与界面标题的断言通过，旧写法回归仍绿
 - [ ] 5.4 能力清单成文：509 解码器 / 355 解封装器 / 39 协议的清单由 `llvm-nm` 输出生成并进集成文档，补齐后的 DASH/SFTP 状态与已知不支持项一并写明；验证：清单与产物逐项对得上
 

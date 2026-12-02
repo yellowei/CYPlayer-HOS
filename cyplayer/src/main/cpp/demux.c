@@ -249,7 +249,7 @@ int demux_open(const char *url, struct demux_source *src, char *err, size_t errl
   /* Task 5.3 (measured 2026-11-01): the demo's one-click regression got appfreeze'd on this
    * VM — a hung RTSP connect blocked the main thread ~9 s and the system's main-thread
    * freeze threshold (~6 s) killed the process mid-run.  Network opens get a bounded socket
-   * timeout (µs — the tcp/tls/rtsp layers all honour "timeout") so every leg reports inside
+   * timeout (µs — the tcp/tls/rtsp layers all honour "timeout") so every case reports inside
    * the window.  Local paths and the smbp bridge (its own 10 s) are untouched. */
   if (!is_smbp && (strncmp(url, "http", 4) == 0 || strncmp(url, "rtmp", 4) == 0 ||
                    strncmp(url, "rtsp", 4) == 0))
