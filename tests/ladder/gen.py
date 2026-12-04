@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""The 1.5 codec-ladder fixtures: 4 s / 24 fps at 1080p and 4K, H.265 / VP9 / AV1.
+
+These are the inputs of ohosTest's CodecLadder suite (the decode-rate record).  The
+clips are synthetic on purpose — a drifting gradient plus two moving bars, so no
+frame is static and no encoder can cheat — and small enough to ride in the test HAP
+(the six files together are ~1.7 MB).
+
+Redo a fixture only when the measurement's inputs must change: the numbers in
+docs/integration.md are tied to THIS content, so a regeneration means re-running the
+suite and updating the table.
+
+    python3 -m venv .venv && .venv/bin/pip install av numpy
+    .venv/bin/python tests/ladder/gen.py
+
+Encoders come from the PyAV wheel (FFmpeg 8 build: libx265 / libvpx-vp9 / libsvtav1);
+no system FFmpeg on this machine carries VP9 or AV1 encoders.
+"""
+import os
+
+import av
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+OUT = os.path.join(HERE, "..", "..", "cyplayer", "src", "ohosTest", "resources", "rawfile")
+
+FPS, SECONDS = 24, 4
+CASES = [
+    ("h265", "libx265", {"crf": "30", "preset": "ultrafast"}),
+    ("vp9", "libvpx-vp9", {"crf": "36", "b": "0", "deadline": "realtime", "cpu-used": "8"}),
+    ("av1", "libsvtav1", {"crf": "42", "preset": "12"}),
+]
+
+
+def frame(w: int, h: int, i: int, n: int) -> np.ndarray:
+    y, x = np.mgrid[0:h, 0:w].astype(np.float32)
+    t = i / max(1, n - 1)
+    r = (x / w * 255 * (0.6 + 0.4 * t)) % 256
+    g = (y / h * 255) % 256
+    b = ((x + y) / (w + h) * 255 * (0.6 + 0.4 * (1 - t))) % 256
+    img = np.stack([r, g, b], axis=-1).astype(np.uint8)
+    bar = max(8, w // 40)
+    x0 = int((w - bar) * t)
+    img[:, x0:x0 + bar, :] = 235
+    y0 = int((h - bar) * (1 - t))
+    img[y0:y0 + bar, :, :] = 16
+    return img
+
+
+def encode(path: str, codec: str, w: int, h: int, options: dict) -> None:
+    container = av.open(path, "w", format="mp4")
+    stream = container.add_stream(codec, rate=FPS)
+    stream.width, stream.height = w, h
+    stream.pix_fmt = "yuv420p"
+    stream.options = options
+    n = FPS * SECONDS
+    for i in range(n):
+        vf = av.VideoFrame.from_ndarray(frame(w, h, i, n), format="rgb24")
+        vf.pts = i
+        for pkt in stream.encode(vf):
+            container.mux(pkt)
+    for pkt in stream.encode(None):
+        container.mux(pkt)
+    container.close()
+
+
+def main() -> None:
+    os.makedirs(OUT, exist_ok=True)
+    for label, w, h in (("1080", 1920, 1080), ("4k", 3840, 2160)):
+        for name, codec, opts in CASES:
+            path = os.path.join(OUT, f"ladder-{label}-{name}.mp4")
+            encode(path, codec, w, h, opts)
+            print(f"{os.path.basename(path)}  {os.path.getsize(path) / 1048576:.2f} MB")
+
+
+if __name__ == "__main__":
+    main()

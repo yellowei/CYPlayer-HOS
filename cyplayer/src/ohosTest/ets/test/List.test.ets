@@ -2,6 +2,7 @@ import goldenDemuxTest from './GoldenDemux.test';
 import goldenDecodeTest from './GoldenDecode.test';
 import hwProbeTest from './HwProbe.test';
 import hwDecodeTest from './HwDecode.test';
+import codecLadderTest from './CodecLadder.test';
 import renderProbeTest from './RenderProbe.test';
 import audioSpikeTest from './AudioSpike.test';
 import stateMachineTest from './StateMachine.test';
@@ -36,6 +37,9 @@ export default function testsuite() {
   goldenDecodeTest();
   hwProbeTest();
   hwDecodeTest();
+  /* Task 1.5: the codec ladder (1080p/4K x H.265/VP9/AV1) — headless playback, 4.5 s per case,
+   * the per-instance counters are the record.  No global state, no surface: it fits here. */
+  codecLadderTest();
   renderProbeTest();
   audioSpikeTest();
   // Task 2.7: the state machine owns native alone (single instance until 4.1), so it runs

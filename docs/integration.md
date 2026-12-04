@@ -481,4 +481,65 @@ ProtocolRegression 仍是已知三败（resume lagged 1 s / clock advanced 0 / S
 "surface registry is full / playback already running" 是前置套件失败留下的级联（逐套单跑都过）。
 所以 4.1/4.2 的判据用逐套结果，不用整套的一行汇总。真机复测随 DEL-AL20 上线补。
 
+## 硬件数据通路是平台约束（任务 1.4 / 2.3 结论）
+
+spec 的「硬解开关」是条件式写法：*在系统硬件解码器提供应用可寻址缓冲时* SHALL 用硬解，
+不提供时 SHALL 回退软解、不中断播放、上报一次回退事件。两台机器合起来回答的是这个条件的
+**后一半恒成立、前一半两机都不成立**——不是库的缺陷，是平台约束。
+
+| 事实 | 模拟器（x86_64 / API 26） | 真机 DEL-AL20（2026-11-07） |
+| --- | --- | --- |
+| AVC ladder | PASS（`create/setcallback/configure/prepare/start` 全 0） | PASS |
+| HEVC ladder | **create = -1**（第 0 步失败） | PASS |
+| 硬解取帧 | 回退：`h264 fallback run: 100 frames, fell_back 1` | 回退（ladder 过、缓冲仍不可寻址） |
+| 硬解 h265 | 回退：`h265 fallback run: 100 frames, fell_back 1` | 回退 |
+| 软件对照 | `h264 software control: 100 frames, fell_back 0`（输出逐字段对基线） | 同 |
+| 根因 | `OH_AVBuffer_GetAddr` 在回调里仍回 NULL（缓冲区不可应用寻址） | 同一条数据通路，驱动不同、结论相同 |
+
+结论（已按 spec 的条件化措辞落账）：**硬解分派与回退事件是库的契约，能否真正跑硬解取决于
+平台是否交出应用可寻址缓冲**。本库在两台机器上都走「开启硬解 → 探测首缓冲 → 回退 → 软解
+播完 + 一次回退事件」的完整路径，没有任何一处把回退当失败；硬解路径保留在代码里，换到交出
+可寻址缓冲的平台即生效。验证对账：上表每一行都能在 `HwProbe` / `HwDecode` 的 hilog 里找到
+同一句（`hwprobe video/avc: LADDER PASSED`、`hwprobe video/hevc: failed at create (step 0)`、
+`... fell_back 1/0`），真机列对应 Device-run 节的 Hardware data paths 条目。
+
+复跑记录（2026-12-04，模拟器）：HwProbe 1/1、HwDecode 3/3 绿（该套件跑完时测试 ability 会
+报一句 `onDestroy unexpectedly`，不影响 3/3 的结果行；首跑曾中途被杀，见上文整套不稳定的记录）。
+
+## 编解码阶梯：软解实时性与 AV1 的硬结论（任务 1.5）
+
+夹具：`tests/ladder/gen.py` 生成 6 条 4 s / 24 fps 素材（1080p 与 4K × H.265 / VP9 / AV1，
+共 1.7 MB，随测试 HAP 走 rawfile）。内容刻意做成漂移渐变 + 两根移动色条，没有静止帧可蒙。
+测法（`CodecLadder` 套件，模拟器 x86_64）：
+
+1. **有节拍的一遍**：headless 播放 4.5 s（无 surface，合法形状），读每实例计数
+   `frames_drawn` / `frames_dropped`（4.4 的计数器）。96 帧 ÷ 4.5 s → 实时倍率。
+2. **无节拍的一遍**：同一文件走 `decodeStream`（0,0,cap=100）计时 —— 含逐帧校验和，
+   所以是"解码+比对"的下限，不是纯解码器基准。
+
+| 素材 | 有节拍：drawn / dropped | 实时倍率（24 fps） | 无节拍解码 |
+| --- | --- | --- | --- |
+| 1080p H.265 | 96 / 0 | ×1.000（实时） | 96 帧 567 ms ≈ 169 fps |
+| 1080p VP9 | 96 / 0 | ×1.000 | 96 帧 830 ms ≈ 116 fps |
+| 4K H.265 | 96 / 0 | ×1.000 | 96 帧 2.29 s ≈ 42 fps |
+| 4K VP9 | 96 / 0 | ×1.000 | 96 帧 3.15 s ≈ 30 fps |
+| 1080p AV1 | **0 / 0** | ×0 | 未跑（没有解码器） |
+| 4K AV1 | **0 / 0** | ×0 | 未跑（没有解码器） |
+
+**AV1 的结论比"慢"更硬：库里根本没有软件 AV1 解码器。** 预编译的 `libavcodec.a` 只有
+`ff_av1_decoder`（`av1dec.c`，硬件加速包装器；`nm` 里没有 `ff_libdav1d_decoder` /
+`ff_libaom_av1_decoder`），所以两条 AV1 素材 drawn=0、position=0，连错误事件都不出。
+设计里"原生 AV1 比 dav1d 慢"的前提在这个构建上不成立——**不是慢多少的问题，是有没有**。
+
+对"HAR 万能播放器"的含义（给文件管理器 app 的判断）：
+
+- H.265 / VP9：1080p 有 5–7 倍余量；4K 在 24 fps 下实时（H.265 1.75 倍、VP9 1.27 倍余量），
+  4K VP9 到 30 fps 就贴着线跑、4K 60 fps 不可能。这些是 VM 数字，真机以 DEL-AL20 复测为准。
+- AV1：**必须引入 dav1d（或 libaom）才谈得上支持**，否则 av01 片源只能靠平台硬解且本机没有。
+  建议把"dav1d 交叉编译 + 静态链入 + 解码阶梯复测"作为一项独立变更（它改的是第三方依赖，
+  不塞进本变更的验收里）。
+
+复跑（2026-12-04，模拟器）：CodecLadder 6/6（H.265/VP9 四项断言"必须有帧"；AV1 两项按要求
+只记录不判红），整套 34 s。
+
 
