@@ -542,4 +542,34 @@ spec 的「硬解开关」是条件式写法：*在系统硬件解码器提供�
 复跑（2026-12-04，模拟器）：CodecLadder 6/6（H.265/VP9 四项断言"必须有帧"；AV1 两项按要求
 只记录不判红），整套 34 s。
 
+## 消费面：动态符号表与 STL 陪跑（任务 2.1）
+
+一个 HAR 被别人装进工程时，它的 `.so` 会被加载进**对方的全局符号作用域**。默认设置下我们
+把整条 FFmpeg 的 1144 个 `ff_*`、整个 mbedtls 的 986 个 `mbedtls_*` 都摆在那里——对方的
+进程里只要还有另一份 FFmpeg，先加载的那份就把后加载的那份顶掉，症状是随机的、极难查。
+所以 2.1 的验收不是"看起来干净"，是 readelf 的计数：
+
+| 阶段 | defined FUNC 动态符号 | 组成 |
+| --- | --- | --- |
+| 初始 | 2788 | ff_* 1144、mbedtls_* 986、psa_* 152、smb2_* 291、自带 SHA/MD/AES 213 |
+| `-Wl,--exclude-libs,ALL` | 89 | 全是我们自己的跨文件函数（audio_*/decode_*/playback_*…） |
+| 再加 `-fvisibility=hidden` | **2** | `_init`/`_fini`，没有别的名字 |
+
+第 2 步去掉的是第三方归档里的全局；第 3 步去掉的是我们自己的。消费方没有 C 级入口——
+NAPI 是模块构造器自注册，不靠 dlsym 找名字，所以隐藏到底不损失任何能力。两次隐藏后
+在模拟器上跑了 Screenshot 3/3、MultiInstance 6/6，模块照常注册、播放照常出帧。
+
+STL 陪跑是另一半。`libc++_shared.so` 从来不在我们 `.so` 的 NEEDED 里（本库是纯 C），但
+hvigor 会按工程默认的 STL 选择往 HAR 里复制一份——HAR 里因此多出 2 个无用的 1 MB 文件，
+而且它进了对方的 libs 目录就有和宿主同名库互顶的风险。在模块 build-profile 的
+`externalNativeOptions.arguments` 里加 `-DOHOS_STL=none`（工具链会补 `-nostdlib++`），
+HAR 就只剩 `libs/{arm64-v8a,x86_64}/libcyplayer_native.so`；app 的 HAP 同样只带这一个。HAR
+20.87 MB → 20.02 MB。
+
+LOAD 页对齐：三个 LOAD 段的 `Align` 都是 **0x1000**（4 KB），与当前 SDK/设备一致；16 KB
+页对齐（API 26 上会不会强制）仍是 design 的 Open Question，真要时是链接期
+`-Wl,-z,max-page-size=16384` 一行的事，现在不动。NEEDED 列表核对过，只有系统库：
+libace_napi.z、libz、libhilog_ndk、libnative_media_{vdec,core,codecbase}、libEGL、
+libnative_window、libace_ndk、libohaudio、libc。
+
 

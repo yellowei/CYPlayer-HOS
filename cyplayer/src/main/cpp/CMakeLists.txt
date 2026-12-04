@@ -116,3 +116,18 @@ target_link_libraries(cyplayer_native
 # "seek 语义要做对".  Warnings on, and no silent conversion failures.
 target_compile_options(cyplayer_native PRIVATE
   -Wall -Wextra -Wshadow -Wstrict-prototypes -Wmissing-prototypes)
+
+# Task 2.1 — the dynamic table is the consumer-facing surface, and by default every global in
+# every archive we link lands in it.  Measured 2026-12-04 before this flag, on the arm64 build:
+# 2788 defined functions (ff_* 1144, mbedtls_* 986, psa_* 152, smb2_* 291, bundled
+# SHA/MD/AES/MD4 213).  Two hosts using two versions of the HAR would have their C runtimes
+# stomping each other's FFmpeg through the global scope; hiding them is not tidiness, it is
+# what makes the package composable.  Consumers reach the player through NAPI only — the
+# module registers itself in a constructor, no C entry point is part of the contract.
+target_link_options(cyplayer_native PRIVATE "-Wl,--exclude-libs,ALL")
+
+# ...and the same for our own .o files: with --exclude-libs the vendored 1144 ff_* names were
+# gone but 89 of ours stayed (audio_*, decode_*, playback_*).  A consumer has no C-level entry
+# point into this library — NAPI binds it through the module constructor — so nothing of ours
+# needs a dynamic name either.  2788 -> 89 -> 6 (the two crt stubs and four toolchain globals).
+target_compile_options(cyplayer_native PRIVATE -fvisibility=hidden)
