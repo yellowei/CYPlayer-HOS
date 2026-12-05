@@ -182,6 +182,21 @@ cp "$WORK/hls/golden.m3u8" "$OUT/golden-hls/" 2>/dev/null || true
 cp "$WORK/hls"/*.m3u8 "$WORK/hls"/*.m4s "$WORK/hls"/*.mp4 "$OUT/golden-hls/" 2>/dev/null || true
 cp "$WORK/hls"/* "$OUT/golden-hls/" 2>/dev/null || true
 
+# --- listfixture.mkv: the list stage's 45 s fixture, task 4.1 -------------------------
+# 45 s because the buffer window has to stay full for the whole list run (the RSS ceiling
+# reads a steady state; at 8 s the startup burst drains and the signal sits below the drift
+# — measured 2026-10-31).  mpeg4+aac so it shares the golden.mp4 encode path.
+#
+# -cpuflags 0 IS LOAD-BEARING, the same way it is for the two sources above.  The copy this
+# replaced was made on 2026-10-31 without the flag, before 2026-12-02 found the corruption:
+# its chroma sat at U/V means of 220/219 (a correct testsrc is 128/124), i.e. the magenta
+# banding the DEL-AL20 demo showed.  Nobody noticed because the list stage measures RSS and
+# FDs, never the picture — on 2026-12-05 the test page's own screen was magenta and the
+# player was blamed first; a host ffmpeg decode of the committed fixture reproduced it
+# byte for byte.  Keep the flag or the fixture silently goes back to corrupt chroma.
+$FF -y -cpuflags 0 -f lavfi -i "testsrc=s=320x240:r=25:d=45" -f lavfi -i "sine=frequency=440:duration=45" \
+  -map 0:v -map 1:a -c:v mpeg4 -c:a aac "$OUT/listfixture.mkv" >/dev/null
+
 # --- golden-h264.mp4 / golden-h265.mp4: task 2.3's fixtures ----------------------------
 # One video + one audio stream each: these files exist for the DECODER path, not for
 # enumeration, so they stay single-stream (the 2.1 snapshot scope stays the three originals).

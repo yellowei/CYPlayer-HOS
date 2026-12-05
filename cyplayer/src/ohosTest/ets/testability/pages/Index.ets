@@ -36,7 +36,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { abilityDelegatorRegistry } from '@kit.TestKit';
 import { GestureModel, GestureLayer, BreakpointTracker, BreakpointTier, LayoutPanel,
-  breakpointForWidth, PlayerCore, resolveUi, uiDefault, UiStyle } from '../../../../../Index';
+  breakpointForWidth, PlayerCore, resolveUi, uiDefault, UiStyle, setRenderFlip } from '../../../../../Index';
 import { recorder, SurfaceRef } from '../../shared/InjectionRecorder';
 
 /* The page's own minimal data source (LazyForEach's contract) — 20 items, the spec's list.
@@ -88,6 +88,14 @@ struct Index {
   private style: UiStyle = resolveUi(uiDefault);
 
   aboutToAppear() {
+    /* The authored quad comes out V-mirrored on both stacks this page has met (the demo's
+     * measurement, docs/integration.md: the DEL-AL20 screen on 2026-12-05, the emulator on
+     * 2026-12-02).  The demo asks for the flip in its aboutToAppear; the list stage is an
+     * integrator too, so it asks the same way — the ask is process-global for renderers born
+     * later (playback_set_render_flip), and this runs before any item's onLoad creates one.
+     * Without it the stage's own screen is upside down while its fixtures are correct, which
+     * is exactly how the list stage looked before this line (2026-12-05). */
+    setRenderFlip(0, true);
     this.model.setStatus(0, 10000000);   /* 10 s of room to move in, position at the top */
     this.tracker.onTierChange = (t: BreakpointTier, l: LayoutPanel) => {
       hilog.info(0xC123, 'cyplayer', 'bp stage: push %{public}s', t);
