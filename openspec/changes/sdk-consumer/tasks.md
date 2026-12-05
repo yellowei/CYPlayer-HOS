@@ -32,11 +32,12 @@
   - `defaultInstance: true` 走 `native.registerXComponent`（handle 0，与首页裸探针 `playVideo/stopVideo` 同主），否则 `core.bind(...)`（registry 实例）；RGB 回退收成模块级 `fallbackSinks` + 一次性 `setRgbFallbackCallback` 按实例派发；`setRenderFlip(0,true)` 移进组件（"两个栈上都是镜像"只陈述一次）
   - 实测（模拟器，scratch/w1、w3、x1、x2）：首页改成 `<PlayerView defaultInstance autoplay={false} controller={this.viewCtrl}>` 后，Play/Stop 走 `PlayerViewController`，本地片彩条正立配色正确、"2" 不倒；静默源 loading 环照旧、超时文案照旧
   - 顺带修掉两个多帧问题：`@Prop src` 晚一帧到达时先播旧源（`playOrOpen()` 用 `openedSrc !== src` 判过期，实测旧片闪 180 ms）；`g_default_pending` 成功路径未清导致第二次打开报 "the default instance is already live"（scratch/v7、v8 抓到）
-- [ ] 4.2 列表接入 + 回收契约内置：`cachedCount` 与 `onVisibleAreaChange` 比率回调的回收契约进组件，`ListDemo` 改为使用组件；验证：列表回滑恢复（含 1.3 的时钟修复）在真机通过
+- [x] 4.2 列表接入 + 回收契约内置：`cachedCount` 与 `onVisibleAreaChange` 比率回调的回收契约进组件，`ListDemo` 改为使用组件；验证：列表回滑恢复（含 1.3 的时钟修复）在真机通过
   - 组件侧契约：`active=false` → `stop()` + `unbind()`（保留实例），`active=true` → 重新 `bind` + 重开同一 URL，靠 `prepare` 的同 URL 规则续上存活位置；`ListDemo` 只负责"哪些项在屏上"（`ListItem.onVisibleAreaChange` + `cachedCount(0)`）
   - 模拟器侧已验（scratch/z1、z2、z3 + z-log/z2-log/z3-log）：首屏 `item 2/1/0 ENTER` 各起一路；上滑两次到底 `item 3/4/5 ENTER` 与 `item 0/1/2 LEAVE` 逐对出现，活动集 ≤3，无 `surface registry is full`；回滑 `item 2 → 1 → 0 ENTER`，`item 5/4/3 LEAVE` 成对，回到顶部 item 0/1 重新起播
   - 实测新增一坑：快速回滑时每个被划过的项都会开一次（每次 ~700 ms），一次三连滑攒出 6 次 open。修法是页面级 dwell（`ListDemo.dwellMs = 220`，ENTER 延迟、LEAVE 立即），不是把 dwell 塞进库——停留多久是页面策略
-  - 未验：真机（`5QV0225B26000922` 本轮未连）上的回滑恢复与 1.3 时钟修复；这一半留着等真机
+  - 真机已验（2026-12-06 00:08–00:10，`5QV0225B26000922` DEL-AL20 / API 26 / arm64-v8a，arm64-only HAP 20.06 MB；证据是连续 `hdc hilog` 落盘 `scratch/s9-stream.txt`、`s10-stream.txt`，因为设备侧 `hilog -x` 的环形缓冲会把两分钟前的行挤掉）：首屏 `item 2/1/0 ENTER` → inst 1/2/3 `async open started` 且**没有 resume 行**（新实例从 0 起）；`item 3 ENTER` → inst 4；`item 0 LEAVE` → `EOF, holding until stop`；回滑 `item 3 ENTER` 00:09:10.428 → `async open started (inst 4)` 00:09:10.438 → **`resuming at the survived position 7360000 us (inst 4)`** 00:09:10.467 → `prepared -> playing`（开窗 29 ms）；`item 2` 二次进入 00:09:13.282 → `resuming at the survived position 7960000 us`（该项已播到片尾，7.96 s 就是 8 s 片源的尾帧）。7.36 s ≠ 7.96 s 证明续的是该实例自己的时钟、不是常量；片长只有 8 s，想看中间值就得在 1–2 s 内回滑。三段采样无 `THREAD_BLOCK` / AppFreeze / `surface registry is full`
+  - 顺带否掉一个疑虑：手势层没有吞掉列表的纵向滚动——真机在列表项画面上直接纵向拖，列表照滚（scratch/s12.jpeg，拖完从 item0/1 变成 item1/2）；此前"拖不动"是因为起点 y=700 落在**单实例区**的播放器上，不是列表项
 
 ## 5. M4 协议与能力面（D16/D17）
 

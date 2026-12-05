@@ -1001,8 +1001,22 @@ defaultInstance / active / controller / callbacks`。
 加 dwell 之前的对照：同一次三连回滑，`item 2 → 1 → 0` 每个都开了一次（每次 ~700 ms 的
 open），滑动过程在替用户预加载一堆他看不见的画面。加 dwell 后只有落点那几个开。
 
-**未验**：真机上的回滑恢复（1.3 时钟修复的真机那一半）。模拟器只证"边沿配对、活动集正确、
-能重新起播"，证不了真机的解码时钟重建。
+**真机侧（2026-12-06 00:08–00:10，`5QV0225B26000922` DEL-AL20 / API 26 / arm64-v8a，arm64-only HAP
+20.06 MB，fixture 由 `dist/cyplayer-arm64.har` 编译）**：设备上的 `hilog -x` 环形缓冲两分钟就会被
+音频日志挤掉，所以这次用连续 `hdc hilog` 落盘采样（scratch/s9-stream.txt、s10-stream.txt）：
+
+| 时刻 | 事件 |
+| --- | --- |
+| 00:08:56.889 | `item 2/1/0 ENTER` → inst 1/2/3 `async open started`，**无 resume 行**（新实例从 0 起） |
+| 00:09:02.410 | `item 3 ENTER` → inst 4 打开（同样无 resume） |
+| 00:09:09.898 | `item 3 LEAVE`；0.9 s 前该路已 `EOF, holding until stop` |
+| 00:09:10.428 | 回滑 `item 3 ENTER` → `async open started (inst 4)` 10.438 → **`resuming at the survived position 7360000 us (inst 4)`** 10.467 → `prepared -> playing`（开窗 29 ms） |
+| 00:09:13.282 | `item 2 ENTER` → inst 3 → `resuming at the survived position 7960000 us`（该项已在片尾） |
+
+7.36 s ≠ 7.96 s：续的是该实例自己的时钟，不是常量；片源只有 8 s，7.96 s 就是尾帧，所以"回滑拿到
+中间值"必须在 1–2 s 内回滑。三段采样全程无 `THREAD_BLOCK` / AppFreeze / `surface registry is full`。
+另一个真机事实：手势层不吞列表的纵向滚动——在列表项画面上直接纵向拖，列表照滚（scratch/s12.jpeg）；
+此前以为"拖不动"，是起点落在**单实例区**的播放器上，不是列表项。
 
 ## HAR 体积构成与分发裁剪（2026-12-05）
 
