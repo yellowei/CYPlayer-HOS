@@ -45,7 +45,8 @@ import { fileIo as fs } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { image } from '@kit.ImageKit';
 import native from 'libcyplayer_native.so';
-import { PlayerCore, ScreenshotResult, screenshot, setForceFallback } from '../../../../Index';
+import { PlayerCore, ScreenshotResult, screenshot } from '../../../../Index';
+import { setForceFallback } from '../../../../Internal';
 import { recorder, onDevice } from '../shared/InjectionRecorder';
 
 const CLI = '/data/local/tmp/ffmpeg/prebuilt/x86_64/bin/ffmpeg';

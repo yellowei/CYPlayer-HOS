@@ -25,8 +25,8 @@ import { fileIo as fs } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { describe, beforeAll, it, expect } from '@ohos/hypium';
-import { decodeStream, clocks, selectAudioTrack, PlayerCore,
-         DecodeResult, FrameInfo, ClocksResult } from '../../../../Index';
+import { clocks, selectAudioTrack, PlayerCore, ClocksResult } from '../../../../Index';
+import { decodeStream, DecodeResult, FrameInfo } from '../../../../Internal';
 
 /* The shape of tests/golden/expected_audio2.json, mirrored by hand — spelled twice so a
  * change on one side has to be looked at on the other (the golden tests' convention).  The

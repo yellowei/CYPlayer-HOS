@@ -21,7 +21,7 @@ import { abilityDelegatorRegistry } from '@kit.TestKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import native from 'libcyplayer_native.so';
-import { decodeStream } from '../../../../Index';
+import { decodeStream } from '../../../../Internal';
 
 const DOMAIN = 0xC123;
 const TAG = 'cyplayer';

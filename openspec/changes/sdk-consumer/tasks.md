@@ -19,8 +19,8 @@
 ## 3. M2 公共 API 收窄（D19，BREAKING）
 
 - [ ] 3.1 动词合并：`prepare/play/stop`（handle 0）与 `prepareOn/playOn/...` 合成一套对外动词，并修掉 `"native is single-instance until 2.8"` 这条过期文案；验证：双实例列表场景全部走同一套动词且行为一致，ohosTest 全绿
-- [ ] 3.2 导出面收窄：`CYPLAYER_SCAFFOLD`、7 个 spike 探针、`setForceFallback` 移出公共入口（迁到 internal 或 test 专用入口）；验证：公共入口导出清单 = 文档 API 表，逐项一致
-- [ ] 3.3 API 表成文：公共 API、能力边界（内核 A 为受限/可选）、错误码与文案进 `docs/integration.md`；验证：文档示例代码按文档能编译通过
+- [x] 3.2 导出面收窄：`CYPLAYER_SCAFFOLD`、7 个 spike 探针、`setForceFallback` 移出公共入口（迁到 internal 或 test 专用入口）；验证：公共入口导出清单 = 文档 API 表，逐项一致
+- [x] 3.3 API 表成文：公共 API、能力边界（内核 A 为受限/可选）、错误码与文案进 `docs/integration.md`；验证：文档示例代码按文档能编译通过
 
 ## 4. M3 组装式 PlayerView（D19）
 

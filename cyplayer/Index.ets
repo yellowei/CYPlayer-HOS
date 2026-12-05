@@ -1,9 +1,15 @@
 /*
- * Public export surface for the cyplayer HAR.
+ * Public export surface for the cyplayer HAR — the promise a consumer installs.
  *
- * The scaffold export is what task 1.3's demo uses to prove HAR import works.  The three
- * functions below are task 1.2's spike surface — thin pass-throughs, deliberately, so the
- * ArkTS shape stays the thing under test and not a wrapper.
+ * openspec change `sdk-consumer`, D19: 导出面就是承诺面.  What lives here is what a third-party
+ * project may call and keep calling: the player core and its state machine, the assembled UI
+ * pieces, the surface lifecycle, the probe/diagnose entry points a media app genuinely needs
+ * (container/stream info, dependency versions, screenshots), and the two kernels' adapters.
+ *
+ * What does NOT live here: the spike probes (decode ladder, hardware probe, render probe, audio
+ * spike), the force-fallback switch, and the scaffold constant.  They are development history
+ * with no consumer meaning; they stay reachable from `Internal.ets` for the ohosTest suites and
+ * for on-device diagnosis, by relative path, outside the package's `main`.
  *
  * The interfaces here mirror src/main/cpp/types/libcyplayer_native/Index.d.ts by hand.
  * That duplication is on purpose: it keeps the published ArkTS API independent of the
@@ -11,8 +17,6 @@
  * assignment; if they ever diverge it is a compile error, not a runtime undefined.
  */
 import native from 'libcyplayer_native.so';
-
-export const CYPLAYER_SCAFFOLD: boolean = true;
 
 export interface DepsReport {
   ffmpeg: string;
@@ -65,121 +69,6 @@ export function smbProbe(server: string, share: string, path: string,
 
 export function probeStreams(url: string): ProbeResult {
   return native.probeStreams(url);
-}
-
-/* Mirrors the .d.ts — see the note at the top of the file. */
-export interface FrameInfo {
-  n: number;
-  pts_us: number;
-  duration_us: number;
-  key: number;
-  pix_fmt: string;
-  pict_type: string;
-  width: number;
-  height: number;
-  sample_fmt: string;
-  sample_rate: number;
-  channels: number;
-  channel_layout: string;
-  nb_samples: number;
-  checksum: string;
-}
-
-/* Mirrors the .d.ts — see the note at the top of the file. */
-export interface DecodeStats {
-  window_min_us: number;
-  window_max_us: number;
-  peak_buffered_us: number;
-  dropped_nonkey: number;
-  shrank: number;
-  fell_back: number;   /* mirrors the .d.ts — task 2.3's fallback event, reported once */
-}
-
-/* Mirrors the .d.ts — see the note at the top of the file. */
-export interface DecodeResult {
-  stream_index: number;
-  nb_frames: number;
-  frames: FrameInfo[];
-  stats: DecodeStats;
-}
-
-export function decodeStream(url: string, streamIndex: number, windowMinS: number,
-                             windowMaxS: number, cap: number,
-                             useHw?: boolean): DecodeResult {
-  return native.decodeStream(url, streamIndex, windowMinS, windowMaxS, cap, useHw ?? false);
-}
-
-/* Mirrors the .d.ts — see the note at the top of the file. */
-export interface HwProbeStep {
-  step: string;
-  result: number;
-}
-
-/* Mirrors the .d.ts — see the note at the top of the file. */
-export interface HwProbeCodec {
-  mime: string;
-  steps: HwProbeStep[];
-  failed_at: number;
-}
-
-/* Mirrors the .d.ts — see the note at the top of the file. */
-export interface HwProbeResult {
-  avc: HwProbeCodec;
-  hevc: HwProbeCodec;
-}
-
-export function hwProbe(): HwProbeResult {
-  return native.hwProbe();
-}
-
-/* Mirrors the .d.ts — see the note at the top of the file. */
-export interface RenderProbeResult {
-  dlopen_egl: number;
-  dlopen_gles2: number;
-  dlopen_nativewindow: number;
-  egl_initialize: number;
-  egl_major: number;
-  egl_minor: number;
-  choose_config: number;
-  pbuffer: number;
-  context: number;
-  gl_version: string;
-  gl_vendor: string;
-  gl_renderer: string;
-  clear_readback_ok: number;
-  gl_error_after_clear: number;   /* mirrors the .d.ts — GLenum, 0 = GL_NO_ERROR */
-  viewport_str: string;           /* expect "0,0,64,64" on a live context */
-  note: string;
-}
-
-export function renderProbe(): RenderProbeResult {
-  return native.renderProbe();
-}
-
-/* Mirrors the .d.ts — see the note at the top of the file.  Takes ~2 s. */
-export interface AudioSpikeResult {
-  builder_create: number;
-  set_sampling_rate: number;
-  set_channel_count: number;
-  set_sample_format: number;
-  set_encoding_type: number;
-  set_frame_size: number;
-  set_write_callback: number;
-  set_renderer_info: number;
-  generate_renderer: number;
-  start: number;
-  callbacks_seen: number;
-  get_timestamp: number;
-  frame_position: number;
-  timestamp_ns: number;
-  underflow_count: number;
-  stop: number;
-  release: number;
-  note: string;
-}
-
-export function audioSpike(): AudioSpikeResult {
-  return native.audioSpike();
 }
 
 /* The three adaptation modes as the ArkTS side names them — the same values render_gles.h
@@ -285,11 +174,6 @@ export interface ScreenshotResult {
 }
 export function screenshot(handle?: number): Promise<ScreenshotResult> {
   return native.screenshot(handle ?? 0);
-}
-
-/* Mirrors the .d.ts — task 6.2's test hook (test-only; the .d.ts note says why). */
-export function setForceFallback(handle: number, on: boolean): void {
-  native.setForceFallback(handle, on);
 }
 
 /* Mirrors the .d.ts — see the note at the top of the file.  Task 2.9's subtitle decode +

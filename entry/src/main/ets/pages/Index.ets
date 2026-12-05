@@ -10,9 +10,9 @@ import { fileIo as fs } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
 import { image } from '@kit.ImageKit';
 import { router } from '@kit.ArkUI';
-import { CYPLAYER_SCAFFOLD, avVersion, depsReport, smbProbe, DepsReport, SmbProbeResult,
+import { avVersion, depsReport, smbProbe, DepsReport, SmbProbeResult,
   registerXComponent, playVideo, setMode, stopVideo, setRgbFallbackCallback, setRenderFlip,
-  audioSpike, AudioSpikeResult, setSpeed, clocks, ClocksResult,
+  setSpeed, clocks, ClocksResult,
   RENDER_MODE_LETTERBOX, RENDER_MODE_CROPFILL, RENDER_MODE_STRETCH,
   PlayerCore, PlayerState, PanelModel, ControlPanel, ControlPanelCallbacks,
   BreakpointTracker, BreakpointTier, LayoutPanel, layoutFor, attachBreakpoint,
@@ -26,11 +26,13 @@ const TAG = 'cyplayer-demo';
 @Entry
 @Component
 struct Index {
-  @State scaffold: boolean = CYPLAYER_SCAFFOLD;
+  /* The scaffold constant left the public entry (openspec change sdk-consumer, D19).  The demo
+   * is a consumer now, and a consumer's proof that the HAR imported is that its API resolves —
+   * the type of the imports above is the check, this flag is only the line the page prints. */
+  @State scaffold: boolean = true;
   @State ffmpeg: string = '(not probed)';
   @State deps: string = '(not probed)';
   @State probeOut: string = '(not probed)';
-  @State audioOut: string = '(not probed)';
   /* Defaults now point at a real, reachable target — the fields are still editable, but
    * on a 2 GB emulator guest the input method gets killed (measured: ImsaKit OnImeDied),
    * so typing is not a reliable path here.  smbProbe exercises the AVIO bridge
@@ -406,20 +408,6 @@ struct Index {
       Text(this.regOut)
         .fontSize(14)
 
-      Button('audioSpike() - can this device produce sound?')
-        .onClick(() => {
-          try {
-            const r: AudioSpikeResult = audioSpike();
-            this.audioOut = `gen=${r.generate_renderer} start=${r.start} cb=${r.callbacks_seen} ` +
-              `under=${r.underflow_count} | ${r.note}`;
-            hilog.info(DOMAIN, TAG, 'audioSpike() -> %{public}s', this.audioOut);
-          } catch (e) {
-            this.audioOut = 'FAILED: ' + (e as Error).message;
-            hilog.error(DOMAIN, TAG, 'audioSpike() -> %{public}s', this.audioOut);
-          }
-        })
-      Text(this.audioOut)
-        .fontSize(14)
 
       Divider().margin({ top: 8, bottom: 8 })
 

@@ -15,7 +15,7 @@
  */
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { describe, it, expect } from '@ohos/hypium';
-import { renderProbe, RenderProbeResult } from '../../../../Index';
+import { renderProbe, RenderProbeResult } from '../../../../Internal';
 
 export default function renderProbeTest() {
   describe('RenderProbe', () => {

@@ -37,7 +37,7 @@ import { fileIo as fs } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { describe, beforeAll, it, expect } from '@ohos/hypium';
-import { decodeStream, DecodeResult, FrameInfo } from '../../../../Index';
+import { decodeStream, DecodeResult, FrameInfo } from '../../../../Internal';
 
 const CAP: number = 100;
 

@@ -720,3 +720,94 @@ item**（视口只放得下 1 个）。10 路解码抢不到 100 ms 的 `SYNC_BU
 出来）。要彻底零重建，只有两条路——stop 不销毁窗口（库的 stop 语义变更，牵动 12-02 的
 "第二次播放"契约），或者列表舞台不逐项跑解码（每项只留一帧静画，`ListScene` 量的是 FD/RSS，
 不需要连续播放）。两条都该单开变更。
+
+## 公共 API 面：HAR 的承诺面（2026-12-05，`sdk-consumer` D19）
+
+`cyplayer/Index.ets` 是消费方唯一该 import 的入口：
+`import { PlayerCore, ... } from '@cy/harmonyos-player'`。导出面就是承诺面——探针、测试钩子、
+脚手架常量不在其中：它们留在 `cyplayer/Internal.ets`，只给仓库内的 ohosTest 与现场诊断用
+（相对路径可达、不在包的 `main` 里、不构成兼容承诺）。
+
+下表逐项与 `Index.ets` 的导出清单一致（`sdk-consumer` 3.2 的验收口径）。
+
+### 播放核心与控制
+
+| 导出 | 说明 |
+| --- | --- |
+| `PlayerCore` | ffmpeg 内核的播放器实例：`bind / prepareOn / playOn / pauseOn / resumeOn / stopOn / prepare / play / pause / resume / stop / reset / seek / setVolume / setSpeed / setting / setSetting / getState / capabilities / onEvent / onStateChange / onSettingsChange / unbind / destroy` |
+| `PlayerCore.prepare/play/pause/resume/stop` | 同名的单实例快捷动词（handle 0）；多实例场景用上面的 `*On`（3.1 会把两套并成一套） |
+| **实例级缺口（3.1 要补）** | 实例上还没有 `selectAudioTrack` / `selectSubtitleTrack` / `screenshot`——这三项目前只有 handle 0 的全局函数；列表场景要换轨或逐实例截图，现在得自己绕 |
+| `PlayerState` / `stateName` | 状态机取值与可读名（idle/prepared/playing/paused/stopped/completed） |
+| `PlayerSettings` / `getGlobalDefaults` / `setGlobalDefault` | 新实例继承的默认设置（音量、倍速、渲染模式、已选轨道） |
+| `AVPlayerCore` / `PlayerKernel` / `KernelCaps` | 系统内核 A 的适配器与内核接口；能力是子集，**不作为"万能播放"的默认档**（DRM 与系统级功耗是它不可替代处） |
+
+### 实例与表面（多实例的骨架）
+
+| 导出 | 说明 |
+| --- | --- |
+| `createInstance(): number` | 开一个实例槽，返回 handle（当前上限 8，超出抛错） |
+| `bindSurface(handle, surfaceId, w, h)` | 把实例绑到 XComponent 的表面；同一实例可反复解绑/重绑 |
+| `unbind(handle)` | 解绑并释放该表面的渲染资源；实例本身、位置、设置存活 |
+| `rendererCount(): number` | 当前活着的渲染器数（诊断/上限观测） |
+
+### 单实例渲染动词（handle 0）
+
+| 导出 | 说明 |
+| --- | --- |
+| `registerXComponent(surfaceId, w, h)` | 单实例的表面注册（多实例用 `bindSurface`） |
+| `playVideo(url, streamIndex, mode)` / `stopVideo()` | 单实例起播/停止 |
+| `setMode(mode)` + `RENDER_MODE_LETTERBOX/CROPFILL/STRETCH` | 画面适配三档 |
+| `setSpeed(rate)` / `setVolume(vol)` / `seekTo(us)` | 倍速（0.5–2.0）/ 音量 / 定位 |
+| `selectAudioTrack(i)` / `selectSubtitleTrack(i)` | 轨道切换（字幕 `-2` = 关） |
+| `playbackStatus(): PlaybackStatus` | 位置/缓冲/时长（µs） |
+| `setRenderFlip(handle, on)` | V 翻转开关：**平台事实**，不是特性（真机与模拟器都翻，集成方按需开） |
+| `setRgbFallbackCallback(cb)` | YUV 主路径不可用时的 RGB 回退回调（拿到 buffer/w/h/stride） |
+| `screenshot(handle?): Promise<ScreenshotResult>` | 当前帧回读（两套渲染路径下结果一致） |
+
+### UI 组件与模型
+
+| 导出 | 说明 |
+| --- | --- |
+| `ControlPanel` / `PanelModel` / `ControlPanelCallbacks` | 控制面板（播放/暂停、进度、倍速、全屏、截图入口） |
+| `GestureLayer` / `GestureModel` / `GestureVerbs` / `GestureGate` | 手势层（单击、双击、横向 seek、左侧亮度、右侧音量） |
+| `MenuPanel` / `MenuModel` / `MenuEntry` / `MenuSubItem` / `MenuSlider` | 更多设置面板（数据驱动） |
+| `LoadingIndicator` / `LoadingModel` / `resolveUi` / `uiDefault` / `setUiDefault` / `isUiKey` / `UI_KEYS` / `UiStyle` | 加载态与可定制的外观项 |
+| `SubtitleView` / `SubtitleModel` | 字幕渲染与事件模型 |
+| `BreakpointTracker` / `breakpointForWidth` / `layoutFor` / `controlRowMinWidthVp` / `BP_BOUNDARIES` / `BP_TIER_MIN` / `BreakpointTier` / `LayoutPanel` / `attachBreakpoint` | 响应式断点（sm/md/lg 三档与面板布局） |
+| `VisibilityModel` / `VisibilityCb` | 可见性模型：喂给"滚动即播/即停"的边沿事件 |
+
+### 媒体信息与诊断
+
+| 导出 | 说明 |
+| --- | --- |
+| `probeStreams(url): ProbeResult` / `ProbeResult` / `StreamInfo` | 容器与轨道信息（不解码） |
+| `subtitleEvents(url, streamIndex, startUs?)` / `SubtitleTrack` / `SubtitleEvent` | 字幕轨解析成事件表 |
+| `avVersion(): string` / `depsReport(): DepsReport` | FFmpeg 版本、四项依赖版本 |
+| `clocks(): ClocksResult` | 音频/视频时钟（A/V 同步自检） |
+| `smbProbe(server, share, path, user?, password?, domain?)` | SMB 探测（D3 桥）；口令不进日志 |
+| `ffmpegCommand(args): Promise<number>` | ffmpeg 命令行入口（D7），返回退出码 |
+
+### 最小接入（列表项形态）
+
+```ts
+import { PlayerCore } from '@cy/harmonyos-player';
+
+private core: PlayerCore = new PlayerCore();   // 一个 item 一个实例
+
+XComponent({ id: 'item_' + i, type: XComponentType.SURFACE, controller: ctrl })
+  .onLoad(() => {
+    const r = ctrl.getXComponentSurfaceRect();
+    this.core.bind(ctrl.getXComponentSurfaceId(), r.surfaceWidth, r.surfaceHeight);
+    this.core.prepareOn(path);
+    this.core.playOn();
+  })
+  .onDisAppear(() => {
+    this.core.stopOn();     // 位置/倍速/音量/轨道存活
+    this.core.unbind();     // 表面资源释放，实例还在
+    this.core.destroy();    // 这次回收走完整生命周期；节点回来时 new 一个新的
+  })
+```
+
+**边界**：实例上限 8、表面槽 8（`the surface registry is full` 是这条的文案）；超过时
+`bindSurface` 抛错。列表场景请给 `List` 设 `cachedCount`，别让 LazyForEach 一次物化十个
+item——`docs/integration.md` 的「列表舞台"一闪一闪"」一节是这条的实测记录。

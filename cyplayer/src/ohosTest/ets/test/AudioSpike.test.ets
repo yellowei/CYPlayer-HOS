@@ -19,7 +19,7 @@
  */
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { describe, it, expect } from '@ohos/hypium';
-import { audioSpike, AudioSpikeResult } from '../../../../Index';
+import { audioSpike, AudioSpikeResult } from '../../../../Internal';
 
 export default function audioSpikeTest() {
   describe('AudioSpike', () => {

@@ -14,7 +14,7 @@
  */
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { describe, it, expect } from '@ohos/hypium';
-import { hwProbe, HwProbeResult, HwProbeCodec } from '../../../../Index';
+import { hwProbe, HwProbeResult, HwProbeCodec } from '../../../../Internal';
 
 export default function hwProbeTest() {
   describe('HwProbe', () => {
