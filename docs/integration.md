@@ -730,6 +730,18 @@ item**（视口只放得下 1 个）。10 路解码抢不到 100 ms 的 `SYNC_BU
 
 下表逐项与 `Index.ets` 的导出清单一致（`sdk-consumer` 3.2 的验收口径）。
 
+这条口径从 2026-12-05 起由测试守：`ohosTest` 的 `PublicSurface.test.ets` 读模块命名空间，
+与文档这六张表的 58 个运行期名逐个比对，多一个少一个都红；同一支测试还断言
+`ffmpegCommand`、`decodeStream`、`setForceFallback` 不在公共面上。跑法：
+
+```
+./scripts/build.ps1 test
+hdc install -r cyplayer/build/default/outputs/ohosTest/cyplayer-ohosTest-signed.hap
+hdc shell "aa test -b com.example.cyplayer -m cyplayer_test -s unittest OpenHarmonyTestRunner -s class PublicSurface"
+```
+
+实测：`Tests run: 2, Failure: 0, Error: 0, Pass: 2`（模拟器，2026-12-05）。
+
 ### 播放核心与控制
 
 | 导出 | 说明 |
@@ -1015,9 +1027,14 @@ open），滑动过程在替用户预加载一堆他看不见的画面。加 dwe
 
 | 指标 | 全 ABI | arm64 单 ABI |
 | --- | --- | --- |
-| HAR | 19.80 MB | **9.37 MB（−52.7%）** |
+| HAR（debug 构建） | 19.80 MB | **9.37 MB（−52.7%）** |
 | 消费方 HAP | 42.08 MB | **20.25 MB（−51.9%）** |
 | HAP 里的 `libs/` | 两个 ABI | 只有 `libs/arm64-v8a` |
+
+发布用的那一份走 release 构建（`./scripts/build.ps1 release`，关掉 `debug` 元信息、
+`modules.abc` 179 → 101 KB）再打包：HAR 19.76 → **9.33 MB（−52.8%）**，fixture 侧 HAP
+41.87 → **20.06 MB（−51.9%）**。`.so` 本身几乎不变（18.94 → 18.90 MB）——压缩字节码省的是 KB，
+裁 ABI 省的是 MB。
 
 用法：
 

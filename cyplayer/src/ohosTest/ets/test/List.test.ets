@@ -27,12 +27,16 @@ import protocolRegressionTest from './ProtocolRegression.test';
 import screenshotTest from './Screenshot.test';
 import settingsTest from './Settings.test';
 import abilityTest from './Ability.test';
+import publicSurfaceTest from './PublicSurface.test';
 
 export default function testsuite() {
   // The placeholder runs first on purpose: if the golden suite fails to even load the
   // .so, this one still reports, and "the harness works, the golden is wrong" is a
   // different diagnosis from "nothing in this module runs".
   abilityTest();
+  /* The promise surface (sdk-consumer review): pure, fast, touches no native instance — it
+   * reads the module namespace and names what a consumer may call. */
+  publicSurfaceTest();
   goldenDemuxTest();
   goldenDecodeTest();
   hwProbeTest();

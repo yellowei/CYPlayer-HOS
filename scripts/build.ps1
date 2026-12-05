@@ -1,7 +1,13 @@
 # CI build entry (task 5.4) — the measured recipe, encoded.
 #
-#   ./scripts/build.ps1          # HAR + demo HAP
+#   ./scripts/build.ps1          # HAR + demo HAP (debug bytecode)
+#   ./scripts/build.ps1 release  # the HAR in release mode (obfuscated bytecode, debug:false)
 #   ./scripts/build.ps1 test     # + the on-device test HAP
+#
+# The release HAR is what a consumer should get: `buildMode=release` turns `debug` off in the
+# packaged metadata and shrinks ets/modules.abc 179 KB -> 101 KB.  It does NOT shrink the .so
+# (18.94 -> 18.90 MB) — that is code, not build settings.  The demo HAP stays debug on purpose:
+# a release HAP would need its own signing story and the demo is not shipped.
 #
 # The two facts this script exists to pin (both measured, both in the design's
 # pitfalls list — design.md 打包那一步 / 踩过的坑):
@@ -78,7 +84,11 @@ try {
     & $ohpm install
     if ($LASTEXITCODE -ne 0) { throw "ohpm install failed ($LASTEXITCODE)" }
 
-    & $node $hvigorw --mode module -p product=default assembleHar --no-daemon
+    if ($args[0] -eq 'release') {
+        & $node $hvigorw --mode module -p product=default -p buildMode=release assembleHar --no-daemon
+    } else {
+        & $node $hvigorw --mode module -p product=default assembleHar --no-daemon
+    }
     if ($LASTEXITCODE -ne 0) { throw "assembleHar failed ($LASTEXITCODE)" }
 
     & $node $hvigorw --mode module -p product=default assembleHap --no-daemon
