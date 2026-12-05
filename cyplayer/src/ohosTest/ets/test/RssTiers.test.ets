@@ -156,8 +156,8 @@ async function cycle(kind: string, path: string, surfaceId: string, w: number, h
     core.bind(surfaceId, w, h);
     bound = true;
     if (kind === 'full') {
-      core.prepareOn(path, 0);
-      core.playOn();
+      core.prepare(path, 0);
+      core.play();
     }
     await settle(1500);
   } catch (e) {
@@ -167,7 +167,7 @@ async function cycle(kind: string, path: string, surfaceId: string, w: number, h
   }
   try {
     if (kind === 'full')
-      core.stopOn();
+      core.stop();
     if (bound)
       core.unbind();
     core.destroy();

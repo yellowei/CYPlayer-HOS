@@ -73,8 +73,8 @@ export default function concurrencyTest() {
           const c = new PlayerCore();
           cores.push(c);
           c.bind(surfs[i].id, surfs[i].w, surfs[i].h);
-          c.prepareOn(path, 0);
-          c.playOn();
+          c.prepare(path, 0);
+          c.play();
         }
         await settle(2000);
         const t0 = Date.now();
@@ -99,7 +99,7 @@ export default function concurrencyTest() {
           expect(drew > 0 ? '' : `n=${n} inst${i}: the drawn counter did not advance`).assertEqual('');
         }
         for (const c of cores) {
-          c.stopOn();
+          c.stop();
           c.destroy();
         }
         await settle(1000);

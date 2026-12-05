@@ -98,8 +98,8 @@ struct ListDemo {
       this.players.delete(i);
       return;
     }
-    core.prepareOn(this.fixture, 0);
-    core.playOn();
+    core.prepare(this.fixture, 0);
+    core.play();
     this.status = 'item ' + i + ': playing (enter edge)';
   }
 
@@ -107,7 +107,7 @@ struct ListDemo {
     const core = this.players.get(i);
     if (!core)
       return;
-    core.stopOn();
+    core.stop();
     core.unbind();
     core.destroy();
     this.players.delete(i);

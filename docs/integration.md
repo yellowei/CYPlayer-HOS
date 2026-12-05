@@ -734,9 +734,9 @@ item**（视口只放得下 1 个）。10 路解码抢不到 100 ms 的 `SYNC_BU
 
 | 导出 | 说明 |
 | --- | --- |
-| `PlayerCore` | ffmpeg 内核的播放器实例：`bind / prepareOn / playOn / pauseOn / resumeOn / stopOn / prepare / play / pause / resume / stop / reset / seek / setVolume / setSpeed / setting / setSetting / getState / capabilities / onEvent / onStateChange / onSettingsChange / unbind / destroy` |
-| `PlayerCore.prepare/play/pause/resume/stop` | 同名的单实例快捷动词（handle 0）；多实例场景用上面的 `*On`（3.1 会把两套并成一套） |
-| **实例级缺口（3.1 要补）** | 实例上还没有 `selectAudioTrack` / `selectSubtitleTrack` / `screenshot`——这三项目前只有 handle 0 的全局函数；列表场景要换轨或逐实例截图，现在得自己绕 |
+| `PlayerCore` | ffmpeg 内核的播放器实例：`bind / prepare / play / pause / resume / stop / reset / seek / setVolume / setSpeed / selectAudioTrack / selectSubtitleTrack / screenshot / setting / setSetting / getState / capabilities / onEvent / onStateChange / onSettingsChange / unbind / destroy` |
+| 一套动词，两种身份 | 从没 `bind()` 过的 core 就是默认实例（handle 0，全进程仍只允许一个持有者）；`bind()` 之后同一个 `prepare/play/...` 自动走本实例。3.1 之前那套 `prepareOn/playOn/...` 已删除 |
+| `selectAudioTrack` / `selectSubtitleTrack` / `screenshot` | 实例级换轨与取帧（3.1 补齐）：handle 0 也解析到默认实例，所以单实例调用方用同一组名字 |
 | `PlayerState` / `stateName` | 状态机取值与可读名（idle/prepared/playing/paused/stopped/completed） |
 | `PlayerSettings` / `getGlobalDefaults` / `setGlobalDefault` | 新实例继承的默认设置（音量、倍速、渲染模式、已选轨道） |
 | `AVPlayerCore` / `PlayerKernel` / `KernelCaps` | 系统内核 A 的适配器与内核接口；能力是子集，**不作为"万能播放"的默认档**（DRM 与系统级功耗是它不可替代处） |
@@ -798,11 +798,11 @@ XComponent({ id: 'item_' + i, type: XComponentType.SURFACE, controller: ctrl })
   .onLoad(() => {
     const r = ctrl.getXComponentSurfaceRect();
     this.core.bind(ctrl.getXComponentSurfaceId(), r.surfaceWidth, r.surfaceHeight);
-    this.core.prepareOn(path);
-    this.core.playOn();
+    this.core.prepare(path);
+    this.core.play();
   })
   .onDisAppear(() => {
-    this.core.stopOn();     // 位置/倍速/音量/轨道存活
+    this.core.stop();     // 位置/倍速/音量/轨道存活
     this.core.unbind();     // 表面资源释放，实例还在
     this.core.destroy();    // 这次回收走完整生命周期；节点回来时 new 一个新的
   })

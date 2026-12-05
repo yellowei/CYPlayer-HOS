@@ -271,8 +271,8 @@ struct Index {
       this.players.delete(i);
       return;
     }
-    core.prepareOn(this.fixturePath, 0);
-    core.playOn();          /* the page is the integration — the policy is the integrator's */
+    core.prepare(this.fixturePath, 0);
+    core.play();          /* the page is the integration — the policy is the integrator's */
   }
 
   /* The page's policy (the spec assigns it to the integrator): scroll-away means stop, unbind,
@@ -283,7 +283,7 @@ struct Index {
     const core = this.players.get(i);
     if (!core)
       return;
-    core.stopOn();
+    core.stop();
     core.unbind();
     core.destroy();
     this.players.delete(i);
@@ -300,14 +300,14 @@ struct Index {
     const core = new PlayerCore();
     const rect = ctrl.getXComponentSurfaceRect();
     core.bind(ctrl.getXComponentSurfaceId(), rect.surfaceWidth, rect.surfaceHeight);
-    core.prepareOn(this.fixturePath, 0);
-    core.playOn();
+    core.prepare(this.fixturePath, 0);
+    core.play();
     setTimeout(() => {
       /* The steady footprint of ONE lifecycle: read RSS live (buffers filled), destroy, read RSS
        * again one second later; the delta is what one live instance holds, and the one-second
        * gap keeps the startup-settling drift out of it. */
       const a = this.rssKb();   /* live, buffers filled */
-      core.stopOn();
+      core.stop();
       core.unbind();
       core.destroy();
       setTimeout(() => {

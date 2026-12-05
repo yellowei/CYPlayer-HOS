@@ -56,19 +56,19 @@ export default function multiInstanceTest() {
       const b = new PlayerCore();
       const sa = recorder.testSurfaces.a, sb = recorder.testSurfaces.b;
       a.bind(sa.id, sa.w, sa.h); b.bind(sb.id, sb.w, sb.h);
-      a.prepareOn(path, 0); b.prepareOn(path, 0);
-      a.playOn(); b.playOn();
+      a.prepare(path, 0); b.prepare(path, 0);
+      a.play(); b.play();
       await settle(3000);
       const a0 = native.statusH(a.handle).position_us;
       const b0 = native.statusH(b.handle).position_us;
-      a.pauseOn();
+      a.pause();
       await settle(3000);
       const a1 = native.statusH(a.handle).position_us;
       const b1 = native.statusH(b.handle).position_us;
       /* The spec's scenario: one paused, the other unaffected, callbacks independent. */
       expect(a1 - a0 < 500000 ? '' : `paused instance advanced ${a1 - a0} us`).assertEqual('');
       expect(b1 - b0 > 1500000 ? '' : `the other instance only advanced ${b1 - b0} us`).assertEqual('');
-      a.stopOn(); a.destroy(); b.stopOn(); b.destroy();
+      a.stop(); a.destroy(); b.stop(); b.destroy();
     })
 
     it('speed_setting_isolated_per_instance', 0, async () => {
@@ -77,8 +77,8 @@ export default function multiInstanceTest() {
       const b = new PlayerCore();
       const sa = recorder.testSurfaces.a, sb = recorder.testSurfaces.b;
       a.bind(sa.id, sa.w, sa.h); b.bind(sb.id, sb.w, sb.h);
-      a.prepareOn(path, 0); b.prepareOn(path, 0);
-      a.playOn(); b.playOn();
+      a.prepare(path, 0); b.prepare(path, 0);
+      a.play(); b.play();
       await settle(2000);
       a.setSetting('speed', 2.0);      /* PlayerCore routes by handle — the registry verb */
       await settle(4000);
@@ -89,7 +89,7 @@ export default function multiInstanceTest() {
        * pending; what IS observable here: A's change must not disturb B (no cross-talk — the
        * settings are per-instance structs in the registry). */
       expect(b1 - b0 > 1500000 ? '' : `B only advanced ${b1 - b0} us after A's speed change`).assertEqual('');
-      a.stopOn(); a.destroy(); b.stopOn(); b.destroy();
+      a.stop(); a.destroy(); b.stop(); b.destroy();
     })
 
     it('survival_boundary_position_survives_unbind', 0, async () => {
@@ -97,20 +97,20 @@ export default function multiInstanceTest() {
       const p = new PlayerCore();
       const s = recorder.testSurfaces.a;
       p.bind(s.id, s.w, s.h);
-      p.prepareOn(path, 0);
-      p.playOn();
+      p.prepare(path, 0);
+      p.play();
       await settle(6000);
       p.setSetting('speed', 1.5);                        /* the per-instance settings */
       native.setVolumeH(p.handle, 0.5);
       native.selectAudioTrackH(p.handle, 1);             /* the second track (the request pattern) */
       await settle(2000);
       const before = native.statusH(p.handle).position_us;
-      p.stopOn();          /* the page's policy: stop, then unbind (the machine's own edges) */
+      p.stop();          /* the page's policy: stop, then unbind (the machine's own edges) */
       p.unbind();
       await settle(1000);
       const s2 = recorder.testSurfaces.rebind;
       p.bind(s2.id, s2.w, s2.h);
-      p.prepareOn(path, 0);
+      p.prepare(path, 0);
       /* The spec's wording: the position IS the pre-recycle value — the SURVIVED field, read
        * before play (the buffers genuinely don't survive, but task 1.3 makes the rebuilt
        * mechanism RESUME there — the decode clock is reconstructed at the survived position,
@@ -118,10 +118,10 @@ export default function multiInstanceTest() {
        * struct fields — the code is the proof; the pace is Sonic-bypassed on the emulator. */
       const survived = native.statusH(p.handle).position_us;
       expect(survived > before - 2000000 ? '' : `survived field ${survived}, was ${before}`).assertEqual('');
-      p.playOn();
+      p.play();
       await settle(3000);
       expect(native.statusH(p.handle).position_us > 1000000 ? '' : 'the re-bound mechanism plays on').assertEqual('');
-      p.stopOn(); p.destroy();
+      p.stop(); p.destroy();
     })
 
     it('recycle_resumes_at_the_survived_position', 0, async () => {
@@ -132,22 +132,22 @@ export default function multiInstanceTest() {
       const p = new PlayerCore();
       const s = recorder.testSurfaces.a;
       p.bind(s.id, s.w, s.h);
-      p.prepareOn(path, 0);
-      p.playOn();
+      p.prepare(path, 0);
+      p.play();
       await settle(4000);
       const before = native.statusH(p.handle).position_us;
-      p.stopOn();          /* the list's policy: stop, then unbind (the machine's own edges) */
+      p.stop();          /* the list's policy: stop, then unbind (the machine's own edges) */
       p.unbind();          /* the recycle boundary — the mechanism dies, the position survives */
       await settle(800);
       const s2 = recorder.testSurfaces.rebind;
       p.bind(s2.id, s2.w, s2.h);
       expect(p.reset()).assertTrue();          /* Stopped -> Idle: the machine's re-arm edge */
-      expect(p.prepareOn(path, 0)).assertTrue();   /* asserted — a reject here would make the
+      expect(p.prepare(path, 0)).assertTrue();   /* asserted — a reject here would make the
                                                     * play below vacuous (the survival case's
                                                     * own lesson: its position read was the field) */
       const survived = native.statusH(p.handle).position_us;
       expect(survived > before - 1000000 ? '' : `survived field ${survived}, was ${before}`).assertEqual('');
-      expect(p.playOn()).assertTrue();
+      expect(p.play()).assertTrue();
       await settle(700);   /* the seek lands on its keyframe (≤0.5 s step in this fixture) */
       const resumed = native.statusH(p.handle).position_us;
       /* The directed half, asserted on BOTH hosts: the rebuilt clock starts AT the survived
@@ -166,7 +166,7 @@ export default function multiInstanceTest() {
           ? '' : `the rebuilt clock only advanced ${later - resumed} us in 2000 ms`).assertEqual('');
       else
         expect(later > resumed ? '' : 'the rebuilt clock did not advance at all').assertEqual('');
-      p.stopOn(); p.destroy();
+      p.stop(); p.destroy();
     })
 
     it('race_unbind_during_playback_cancels_cleanly', 0, async () => {
@@ -174,8 +174,8 @@ export default function multiInstanceTest() {
       const p = new PlayerCore();
       const s = recorder.testSurfaces.a;
       p.bind(s.id, s.w, s.h);
-      p.prepareOn(path, 0);
-      p.playOn();
+      p.prepare(path, 0);
+      p.play();
       p.unbind();          /* recycle mid-flight: D10 — unbind joins the loop and tears the
                               mechanism down; the state survives */
       await settle(1000);
@@ -185,10 +185,10 @@ export default function multiInstanceTest() {
        * the legal re-arm edges all complete and the play verb lands.  The clock-dependent half
        * (the rebuilt mechanism playing on) is device-pending — the rebuilt audio path's clock
        * is this VM's known floor (4.1's framework-retention records). */
-      expect(p.stopOn()).assertTrue();    /* the state survived as Playing — the edge is legal */
+      expect(p.stop()).assertTrue();    /* the state survived as Playing — the edge is legal */
       expect(p.reset()).assertTrue();     /* Stopped -> Idle (the 2.7 re-arm edge) */
-      expect(p.prepareOn(path, 0)).assertTrue();
-      expect(p.playOn()).assertTrue();
+      expect(p.prepare(path, 0)).assertTrue();
+      expect(p.play()).assertTrue();
       await settle(3000);
       /* Task 6.2: the clock half is asserted on the device (the emulator's audio clock is the
        * VM's floor — 4.1's framework-retention records); %d per the hilog %lld lesson (4.4). */
@@ -198,7 +198,7 @@ export default function multiInstanceTest() {
         posU, onDevice() ? 'asserted' : 'record — the VM clock floor');
       if (onDevice())
         expect(posU > 0 ? '' : 'the rebuilt mechanism did not play on').assertEqual('');
-      p.stopOn(); p.destroy();
+      p.stop(); p.destroy();
     })
 
     it('race_seek_lands_in_the_instance_not_the_surface', 0, async () => {
@@ -206,8 +206,8 @@ export default function multiInstanceTest() {
       const p = new PlayerCore();
       const s = recorder.testSurfaces.a;
       p.bind(s.id, s.w, s.h);
-      p.prepareOn(path, 0);
-      p.playOn();
+      p.prepare(path, 0);
+      p.play();
       native.seekH(p.handle, 10000000);   /* 10 s — the request pattern; the loop lands the
                                             * pending seek before it exits on unbind's stop */
       p.unbind();                          /* D10: the mechanism dies, the state survives */
@@ -220,10 +220,10 @@ export default function multiInstanceTest() {
        * half is device-pending (4.4's integration doc). */
       const survived = native.statusH(p.handle).position_us;
       expect(survived < 3000000 ? '' : `the discarded seek polluted the position: ${survived} us`).assertEqual('');
-      expect(p.stopOn()).assertTrue();
+      expect(p.stop()).assertTrue();
       expect(p.reset()).assertTrue();
-      expect(p.prepareOn(path, 0)).assertTrue();
-      expect(p.playOn()).assertTrue();
+      expect(p.prepare(path, 0)).assertTrue();
+      expect(p.play()).assertTrue();
       /* The spec: the seek result is not applied to the destroyed surface — the SURVIVED
        * position field carries it, and task 1.3 rebuilds the decode clock there on play.  The
        * discarded 10 s seek stayed below 3 s, so the resumed clock's first read is small. */
@@ -236,7 +236,7 @@ export default function multiInstanceTest() {
         posU2, onDevice() ? 'asserted' : 'record — the VM clock floor');
       if (onDevice())
         expect(posU2 > 0 ? '' : 'the rebuilt mechanism did not play on from the survived position').assertEqual('');
-      p.stopOn(); p.destroy();
+      p.stop(); p.destroy();
     })
   })
 }

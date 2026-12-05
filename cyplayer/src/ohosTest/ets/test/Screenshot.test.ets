@@ -179,14 +179,14 @@ export default function screenshotTest() {
           lastWH = [w, h];
         }
       });
-      p.prepareOn(path, 0);
-      p.playOn();
+      p.prepare(path, 0);
+      p.play();
       expect(await waitFor(() => last !== null, 15000)).assertTrue();
       const got: Uint8Array = last!;
       expect(lastWH[0] === 320 && lastWH[1] === 240 ? '' : `fallback frame ${lastWH[0]}x${lastWH[1]}`).assertEqual('');
       expect(got.length === want.length ? '' : `fallback frame ${got.length} B, reference ${want.length} B`).assertEqual('');
       expect(md5Hex(got) === md5Hex(want) ? '' : 'fallback frame does not match the reference frame').assertEqual('');
-      p.stopOn();
+      p.stop();
       p.destroy();
       native.setRgbFallbackCallback(() => {});   /* release the tsfn (the last setter wins) */
     })
@@ -208,7 +208,7 @@ export default function screenshotTest() {
       const s = recorder.testSurfaces.shot;
       const p = new PlayerCore();
       p.bind(s.id, s.w, s.h);
-      p.prepareOn(path, 0);
+      p.prepare(path, 0);
       /* Land on frame 0 deterministically: play, pause IMMEDIATELY — the pause lands before
        * the loop's first draw (the two NAPI calls are µs apart; the new loop thread schedules
        * ~ms later — measured 2026-11-02: the loop parks with frame 0 still undrawn).  The
@@ -218,13 +218,13 @@ export default function screenshotTest() {
        * queue are bound to the loop thread — the JS thread cannot borrow while parked,
        * measured 2026-11-02), so the test requests, resumes to let one draw answer it, and
        * pauses again. */
-      p.playOn();
-      p.pauseOn();
+      p.play();
+      p.pause();
       await settle(500);
       const shotP = screenshot(p.handle);          /* the request lands while parked */
-      p.resumeOn();                                /* the loop wakes; its next draw answers */
+      p.resume();                                /* the loop wakes; its next draw answers */
       await settle(300);
-      p.pauseOn();
+      p.pause();
       let shot: ScreenshotResult | null = null;
       let rej = '';
       try {
@@ -270,7 +270,7 @@ export default function screenshotTest() {
           '(the list stage holds the ~1-2-context ceiling, the 4.4 measurement); rejection: %{public}s', rej);
         expect(rej.indexOf('did not answer within 40 s') >= 0 ? '' : `unexpected rejection: ${rej}`).assertEqual('');
       }
-      p.stopOn();
+      p.stop();
       p.destroy();
     })
 
@@ -298,14 +298,14 @@ export default function screenshotTest() {
       /* Run 1 — the GL path, frame 0 via the pause-before-first-draw trick. */
       const p1 = new PlayerCore();
       p1.bind(s.id, s.w, s.h);
-      p1.prepareOn(path, 0);
-      p1.playOn();
-      p1.pauseOn();
+      p1.prepare(path, 0);
+      p1.play();
+      p1.pause();
       await settle(500);
       const glP = screenshot(p1.handle);
-      p1.resumeOn();
+      p1.resume();
       await settle(300);
-      p1.pauseOn();
+      p1.pause();
       let glShot: ScreenshotResult | null = null;
       try {
         glShot = await glP;
@@ -313,7 +313,7 @@ export default function screenshotTest() {
         hilog.error(0xC123, 'cyplayer', '5.5 two-path run1 await threw: %{public}s', String(e));
         throw e as Error;
       }
-      p1.stopOn();
+      p1.stop();
       p1.destroy();
 
       /* Run 2 — the same fixture forced through the fallback; the first delivery is frame 0.
@@ -329,13 +329,13 @@ export default function screenshotTest() {
         }
       });
       setForceFallback(p2.handle, true);
-      p2.prepareOn(path, 0);
-      p2.playOn();
+      p2.prepare(path, 0);
+      p2.play();
       expect(await waitFor(() => fbFrame !== null, 15000)).assertTrue();   /* frame 0 — the first delivery */
       const fb = fbFrame!;
       native.setRgbFallbackCallback(() => {});   /* release the tsfn (the last setter wins) */
       setForceFallback(p2.handle, false);
-      p2.stopOn();
+      p2.stop();
       p2.destroy();
 
       const gl = new Uint8Array(glShot!.buffer);

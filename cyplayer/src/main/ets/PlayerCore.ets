@@ -18,9 +18,11 @@
  * Anything else is illegal: the call is REJECTED — return false, no state change, no callback.
  * Every legal transition fires the state callback (the spec's "each transition notifies").
  *
- * Single instance at the NATIVE level until 2.8 (playback.h says so): at most one PlayerCore
- * drives native at a time; the others are model-only, which is exactly what the dual-instance
- * settings test needs.  Settings that have a native primitive today (speed, render mode) are
+ * One verb set, two lives (3.1): `prepare/play/pause/resume/stop` route by handle — a core created
+ * by bind() drives its own registry instance through the _h entry points; a core that never bound
+ * stays the default instance (handle 0), which native still allows only one owner of.  The old
+ * `*On` duplicates are gone: two names for one state machine is how the two vocabularies drifted.
+ * Settings that have a native primitive today (speed, render mode) are
  * applied to native when set on the instance that owns native; the buffer window, the hardware
  * decode switch, and deinterlace are stored here and applied by the pipeline that consumes
  * them — the playback loop does not run decode.c's window yet, and saying otherwise would be
@@ -65,6 +67,15 @@ export interface PlayerSettings {
   bufferMaxS: number;
   hardwareDecode: boolean;  /* h264/h265 only (D6); applied by the decode dispatch */
   deinterlace: boolean;
+}
+
+/* The frame the player last drew, RGBA with `stride` bytes per row (same shape as the .d.ts's,
+ * declared here so an instance can hand one back without importing the entry). */
+export interface ScreenshotResult {
+  buffer: ArrayBuffer;
+  width: number;
+  height: number;
+  stride: number;
 }
 
 /* Mirrors the .d.ts's PlayerEvent by hand — the same convention cyplayer/Index.ets states at
@@ -204,14 +215,19 @@ export class PlayerCore implements PlayerKernel {
   prepare(url: string, streamIndex?: number): boolean {
     if (this.state !== PlayerState.Idle)
       return false;
-    if (!nativeOwner)
-      nativeOwner = this;
-    if (this !== nativeOwner) {
-      this.toError('native is single-instance until 2.8 — another player owns it');
-      return true;   /* the error edge IS a transition, so the call was not rejected */
-    }
     try {
-      native.prepare(url, streamIndex === undefined ? 0 : streamIndex);
+      if (this.handle !== 0) {
+        native.prepareH(this.handle, url, streamIndex === undefined ? 0 : streamIndex);
+      } else {
+        /* The default instance is the one singleton the native default player allows. */
+        if (!nativeOwner)
+          nativeOwner = this;
+        if (this !== nativeOwner) {
+          this.toError('the default instance already has an owner — call bind() first for a per-instance core');
+          return true;   /* the error edge IS a transition, so the call was not rejected */
+        }
+        native.prepare(url, streamIndex === undefined ? 0 : streamIndex);
+      }
     } catch (e) {
       this.toError((e as Error).message);
       return true;
@@ -227,7 +243,10 @@ export class PlayerCore implements PlayerKernel {
     if (this.state === PlayerState.Paused)
       return this.resume();
     try {
-      native.play();
+      if (this.handle !== 0)
+        native.playH(this.handle);
+      else
+        native.play();
     } catch (e) {
       this.toError((e as Error).message);
       return true;
@@ -239,7 +258,10 @@ export class PlayerCore implements PlayerKernel {
   pause(): boolean {
     if (this.state !== PlayerState.Playing)
       return false;
-    native.pause();
+    if (this.handle !== 0)
+      native.pauseH(this.handle);
+    else
+      native.pause();
     this.transition(PlayerState.Paused);
     return true;
   }
@@ -247,7 +269,10 @@ export class PlayerCore implements PlayerKernel {
   resume(): boolean {
     if (this.state !== PlayerState.Paused)
       return false;
-    native.resume();
+    if (this.handle !== 0)
+      native.resumeH(this.handle);
+    else
+      native.resume();
     this.transition(PlayerState.Playing);
     return true;
   }
@@ -255,9 +280,13 @@ export class PlayerCore implements PlayerKernel {
   stop(): boolean {
     if (this.state === PlayerState.Idle)
       return false;
-    native.stopVideo();
-    if (this === nativeOwner)
-      nativeOwner = null;
+    if (this.handle !== 0) {
+      native.stopH(this.handle);
+    } else {
+      native.stopVideo();
+      if (this === nativeOwner)
+        nativeOwner = null;
+    }
     this.transition(PlayerState.Stopped);
     return true;
   }
@@ -317,57 +346,19 @@ export class PlayerCore implements PlayerKernel {
       native.setSpeed(rate);
   }
 
-  /* The per-instance lifecycle — the same transition table (D9), the _h entry points. */
-  prepareOn(url: string, streamIndex?: number): boolean {
-    if (this.state !== PlayerState.Idle)
-      return false;
-    try {
-      native.prepareH(this.handle, url, streamIndex === undefined ? 0 : streamIndex);
-    } catch (e) {
-      this.toError((e as Error).message);
-      return true;
-    }
-    this.transition(PlayerState.Prepared);
-    return true;
+  /* The per-instance track and frame verbs — one handle, no globals.  The default instance
+   * (handle 0) resolves to the legacy default player, so the single-instance callers keep
+   * working through the same names. */
+  selectAudioTrack(streamIndex: number): void {
+    native.selectAudioTrackH(this.handle, streamIndex);
   }
 
-  playOn(): boolean {
-    if (this.state !== PlayerState.Prepared && this.state !== PlayerState.Paused)
-      return false;
-    if (this.state === PlayerState.Paused)
-      return this.resumeOn();
-    try {
-      native.playH(this.handle);
-    } catch (e) {
-      this.toError((e as Error).message);
-      return true;
-    }
-    this.transition(PlayerState.Playing);
-    return true;
+  selectSubtitleTrack(streamIndex: number): void {
+    native.selectSubtitleTrackH(this.handle, streamIndex);
   }
 
-  pauseOn(): boolean {
-    if (this.state !== PlayerState.Playing)
-      return false;
-    native.pauseH(this.handle);
-    this.transition(PlayerState.Paused);
-    return true;
-  }
-
-  resumeOn(): boolean {
-    if (this.state !== PlayerState.Paused)
-      return false;
-    native.resumeH(this.handle);
-    this.transition(PlayerState.Playing);
-    return true;
-  }
-
-  stopOn(): boolean {
-    if (this.state === PlayerState.Idle)
-      return false;
-    native.stopH(this.handle);
-    this.transition(PlayerState.Stopped);
-    return true;
+  screenshot(): Promise<ScreenshotResult> {
+    return native.screenshot(this.handle);
   }
 
   /* The native event bridge hands events here (the NAPI tsfn lands them on the JS thread).

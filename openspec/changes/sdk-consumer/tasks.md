@@ -19,6 +19,8 @@
 ## 3. M2 公共 API 收窄（D19，BREAKING）
 
 - [ ] 3.1 动词合并：`prepare/play/stop`（handle 0）与 `prepareOn/playOn/...` 合成一套对外动词，并修掉 `"native is single-instance until 2.8"` 这条过期文案；验证：双实例列表场景全部走同一套动词且行为一致，ohosTest 全绿
+  - [x] 合并落地：`*On` 五个动词删除，`prepare/play/pause/resume/stop` 按 handle 路由（0 → 旧默认实例，≥1 → `*H`）；顺带补实例级 `selectAudioTrack` / `selectSubtitleTrack` / `screenshot`；头注释与错误文案改成「默认实例的单一持有者」，`2.8` 那句没了
+  - [ ] 验证：TestAbility 舞台日志已证同一套动词跑通实例 1–6（`idle→prepared→playing→stopped` + `unbound`，无 owner 冲突、无被拒边）；ohosTest 全绿还没跑——真机未连，模拟器本轮 `eglSwapBuffers failed` 1321 次（环境 GL，非本改动）
 - [x] 3.2 导出面收窄：`CYPLAYER_SCAFFOLD`、7 个 spike 探针、`setForceFallback` 移出公共入口（迁到 internal 或 test 专用入口）；验证：公共入口导出清单 = 文档 API 表，逐项一致
 - [x] 3.3 API 表成文：公共 API、能力边界（内核 A 为受限/可选）、错误码与文案进 `docs/integration.md`；验证：文档示例代码按文档能编译通过
 
