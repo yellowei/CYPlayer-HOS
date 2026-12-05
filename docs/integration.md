@@ -734,10 +734,12 @@ item**（视口只放得下 1 个）。10 路解码抢不到 100 ms 的 `SYNC_BU
 
 | 导出 | 说明 |
 | --- | --- |
-| `PlayerCore` | ffmpeg 内核的播放器实例：`bind / prepare / play / pause / resume / stop / reset / seek / setVolume / setSpeed / selectAudioTrack / selectSubtitleTrack / screenshot / setting / setSetting / getState / capabilities / onEvent / onStateChange / onSettingsChange / unbind / destroy` |
+| `PlayerCore` | ffmpeg 内核的播放器实例：`bind / prepare / prepareAsync / play / pause / resume / stop / reset / seek / setVolume / setSpeed / selectAudioTrack / selectSubtitleTrack / screenshot / setting / setSetting / getState / capabilities / onEvent / onStateChange / onSettingsChange / unbind / destroy` |
 | 一套动词，两种身份 | 从没 `bind()` 过的 core 就是默认实例（handle 0，全进程仍只允许一个持有者）；`bind()` 之后同一个 `prepare/play/...` 自动走本实例。3.1 之前那套 `prepareOn/playOn/...` 已删除 |
+| `prepareAsync(url, streamIndex?)` | 打开跑在 native 线程，返回即回；结果走 `onStateChange`/`onEvent`（`prepared` / `error`）。UI 用它，测试与 CLI 形状的调用方用同步 `prepare()` |
+| `cancelPrepare(handle?)` / `isPreparing(handle?)` | 取消一次在途的异步打开 / 查询是否在打开中；`stop()`/`unbind()`/`destroy()` 在 Preparing 时内部就调它 |
 | `selectAudioTrack` / `selectSubtitleTrack` / `screenshot` | 实例级换轨与取帧（3.1 补齐）：handle 0 也解析到默认实例，所以单实例调用方用同一组名字 |
-| `PlayerState` / `stateName` | 状态机取值与可读名（idle/prepared/playing/paused/stopped/completed） |
+| `PlayerState` / `stateName` | 状态机取值与可读名（idle/**preparing**/prepared/playing/paused/stopped/completed）；`Preparing` 追加在末尾，前六个数值不动 |
 | `PlayerSettings` / `getGlobalDefaults` / `setGlobalDefault` | 新实例继承的默认设置（音量、倍速、渲染模式、已选轨道） |
 | `AVPlayerCore` / `PlayerKernel` / `KernelCaps` | 系统内核 A 的适配器与内核接口；能力是子集，**不作为"万能播放"的默认档**（DRM 与系统级功耗是它不可替代处） |
 
@@ -749,6 +751,7 @@ item**（视口只放得下 1 个）。10 路解码抢不到 100 ms 的 `SYNC_BU
 | `bindSurface(handle, surfaceId, w, h)` | 把实例绑到 XComponent 的表面；同一实例可反复解绑/重绑 |
 | `unbind(handle)` | 解绑并释放该表面的渲染资源；实例本身、位置、设置存活 |
 | `rendererCount(): number` | 当前活着的渲染器数（诊断/上限观测） |
+| `instanceStatus(handle)` | 任一实例的位置/缓冲/时长（组件里的面板用它读自己那一路） |
 
 ### 单实例渲染动词（handle 0）
 
@@ -768,7 +771,10 @@ item**（视口只放得下 1 个）。10 路解码抢不到 100 ms 的 `SYNC_BU
 
 | 导出 | 说明 |
 | --- | --- |
-| `ControlPanel` / `PanelModel` / `ControlPanelCallbacks` | 控制面板（播放/暂停、进度、倍速、全屏、截图入口） |
+| `PlayerView` | 组装式组件（4.1）：XComponent + 控制面板 + 手势 + 菜单 + loading + 字幕 + 表面生命周期全在里面。对外只有 `src / streamIndex / title / autoplay / showControls / defaultInstance / active / controller / callbacks` |
+| `PlayerViewController` | 宿主对组件下命令的小闭包：`play / pause / stop / seekTo / state` |
+| `PlayerViewCallbacks` | 组件往上报的事件：状态、错误、时长/位置 |
+| `ControlPanel` / `PanelModel` / `ControlPanelCallbacks` | 控制面板（播放/暂停、进度、倍速、全屏、截图入口）；`ControlPanel.statusOf` 让宿主注入"这次读哪个实例"的状态源 |
 | `GestureLayer` / `GestureModel` / `GestureVerbs` / `GestureGate` | 手势层（单击、双击、横向 seek、左侧亮度、右侧音量） |
 | `MenuPanel` / `MenuModel` / `MenuEntry` / `MenuSubItem` / `MenuSlider` | 更多设置面板（数据驱动） |
 | `LoadingIndicator` / `LoadingModel` / `resolveUi` / `uiDefault` / `setUiDefault` / `isUiKey` / `UI_KEYS` / `UiStyle` | 加载态与可定制的外观项 |
@@ -787,7 +793,38 @@ item**（视口只放得下 1 个）。10 路解码抢不到 100 ms 的 `SYNC_BU
 | `smbProbe(server, share, path, user?, password?, domain?)` | SMB 探测（D3 桥）；口令不进日志 |
 | `ffmpegCommand(args): Promise<number>` | ffmpeg 命令行入口（D7），返回退出码 |
 
-### 最小接入（列表项形态）
+### 最小接入（组件形态，推荐）
+
+```ts
+import { PlayerView, PlayerViewController } from '@cy/harmonyos-player';
+
+private viewCtrl: PlayerViewController = new PlayerViewController();
+
+PlayerView({
+  src: path,                       // 一条 URL / 沙箱路径
+  active: this.vis[i],             // 4.2 的回收契约：false 就停并放表面，true 重开续播
+  defaultInstance: false,          // 单实例应用写 true（handle 0，与 playVideo 同主）
+  autoplay: true,
+  controller: this.viewCtrl,
+})
+  .width('100%').height(260)
+
+ListItem() { /* ... */ }
+  // 滚出视口时 onDisAppear 不保证触发（2026-12-05 实测：五次 ENTER、零次 LEAVE），
+  // 比率回调才是成员变化的信号
+  .onVisibleAreaChange([0.0, 1.0], (_expanding: boolean, ratio: number) => {
+    this.setVisible(i, ratio > 0);   // 只回答"在不在屏上"，回收由 active 执行
+  })
+```
+
+`active` 的语义值得记牢：`false` → `stop()` + `unbind()`（实例、位置、设置都在），`true` →
+重新 `bind` + 重开同一 URL，靠 `prepare` 的同 URL 规则续上存活位置（1.3 的时钟修复）。
+"停留多久才算进场"是页面策略：`ListDemo` 在 ENTER 上加了 220 ms dwell，快速滑动时
+每个被划过的项不会各开一次（实测一次三连滑攒出 6 次 open，加 dwell 后只剩落点那几个）。
+
+### 最小接入（手写形态：自己管 XComponent）
+
+组件不合适的场合（要自定义表面、要在同一帧里叠别的渲染），回到 `PlayerCore` 这一层：
 
 ```ts
 import { PlayerCore } from '@cy/harmonyos-player';
@@ -801,17 +838,8 @@ XComponent({ id: 'item_' + i, type: XComponentType.SURFACE, controller: ctrl })
     this.core.bind(ctrl.getXComponentSurfaceId(), r.surfaceWidth, r.surfaceHeight);
   })
 
-ListItem() { /* ... */ }
-  // 滚出视口时 onDisAppear 不保证触发（2026-12-05 实测：五次 ENTER、零次 LEAVE），
-  // 比率回调才是成员变化的信号
-  .onVisibleAreaChange([0.0, 1.0], (_expanding: boolean, ratio: number) => {
-    if (ratio > 0) {
-      this.core.prepare(path); this.core.play();
-    } else {
-      this.core.stop();     // 位置/倍速/音量/轨道存活
-      this.core.unbind();   // 表面资源释放，实例还在
-    }
-  })
+// 网络源用异步版，别让点击回调等网络
+this.core.prepareAsync(url);        // idle -> preparing -> prepared -> playing
 ```
 
 **边界**：实例上限 8、表面槽 8（`the surface registry is full` 是这条的文案）；超过时
@@ -840,9 +868,9 @@ item——`docs/integration.md` 的「列表舞台"一闪一闪"」一节是这�
 
 **1. 网络源的 `prepare()` 在 JS 线程上同步阻塞。** 这台机器的 DNS 把
 `commondatastorage.googleapis.com` 指到 198.18.0.251，`prepare()` 卡满六秒，系统按
-`THREAD_BLOCK_6S` 把整个应用杀了——界面不是"转圈"，是直接死。公共 API 目前只有同步
-prepare；给打开加超时/中断回调，或者把 prepare 移出 UI 线程，是 M4 之后必须补的一项
-（tasks 6.3）。
+`THREAD_BLOCK_6S` 把整个应用杀了——界面不是"转圈"，是直接死。两条修法都已落地：打开窗口
+收到 2 s（task 6.3），打开挪到 native 线程 + `preparing` 态（task 6.3b）。消费方现在该用
+`prepareAsync()`。
 
 **2. HTTP 服务器不支持 `Range` 时，播放会在 1 ms 内"完成"。** `python -m http.server`
 对一切请求答 200、无视 `Range`；MP4 的 moov 在文件尾，seek 失败，播放器在 `playing`
@@ -886,7 +914,77 @@ network open timed out after 2000 ms (stream info never arrived)
 | 进程 | 存活（`ps` 计数 1），无 `THREAD_BLOCK_6S` |
 | 正常 http 片源 | 仍 `network: playing`，无回归 |
 
-**还没解决的**：`prepare()` 依然是同步调用，最坏情况 UI 线程停 2 s——不崩，但会顿。
-真正的解法是把打开挪到 native 线程、用 `prepared`/`error` 事件回来（状态机加 Preparing
-态），和 4.1 的 `PlayerView` 一起做（tasks 6.3b）。在此之前，消费方该把网络 `prepare()`
-放在非 UI 上下文的初始化阶段，别放在点击回调里。
+**还没解决的**（当时）：`prepare()` 依然是同步调用，最坏情况 UI 线程停 2 s——不崩，但会顿。
+这条已在 6.3b 解决（下一节），消费方用 `prepareAsync()` 即可；同步版保留给测试与 CLI 形状的
+调用方。若仍在用同步版，把它放在非 UI 上下文的初始化阶段，别放在点击回调里。
+## 异步打开：UI 线程不再等网络 (task 6.3b) — 2026-12-05, 模拟器
+
+**问题**：6.3 把打开窗口收到 2 s，但 `prepare()` 仍在 JS 线程上同步跑。网络烂的时候不是崩，
+是界面顿两秒——转圈动画都停。
+
+**改法**（三层，都是"把等待挪走"，不是"把等待变短"）：
+
+| 层 | 改动 |
+| --- | --- |
+| `demux.c` | `demux_source` 加 `volatile int *cancel_flag` + `open_cancelled`；新增 `demux_open_cancellable(url, src, cancel_flag, ...)`，`demux_open` 退化为传 NULL 的薄包装；interrupt 回调先查 cancel 再查 deadline，失败串多一条 `open cancelled by the caller` |
+| `playback.c` | `prepare_thread`（detached pthread）+ `playback_prepare_async` / `playback_cancel_prepare` / `playback_is_preparing`；handle 0 在成功前挂在 `g_default_pending`、不进 `g_pb`；`stop_core` / `playback_stop` / `playback_unbind` / `playback_destroy` 在 `preparing` 时只置 cancel 就返回，收尾归打开线程 |
+| ArkTS | `prepareAsync(url, streamIndex?)`；`PlayerState` 追加 `Preparing`（末尾，旧数值不动）；`stop()/unbind()/destroy()` 在 Preparing 时置 `preparingStop/unbindPending/destroyPending` + `cancelPrepare`，事件回来时结算（`settleDeferred()`：先 unbind 再 destroy） |
+
+事件契约：`"prepared"` code 0 → `Prepared`（若期间调过 stop，立刻走正常 stop）；`"error"`
+code -1，message 含 `cancelled` 视为调用方自己的 stop、转 `Stopped`，其余走 `toError`。
+两者都清 deferred。
+
+**实测**（静默服务器 `silent_server.py`，accept 后一个字节不回，`http://10.0.2.2:8124/x.mp4`）：
+
+| 时刻 | 事件 |
+| --- | --- |
+| 22:28:27.504 | `async open started (inst 0)` + `state idle -> preparing`（JS 线程当场返回） |
+| +1.48 s | 截图：上一帧彩条还在、中央 loading 环在转、页面可点可滑 |
+| 22:28:29.530 | 原生线程 8293：`async open failed (inst 0): network open timed out after 2000 ms (no answer from the host)` |
+| +3.5 s | 截图：同一串错误文案落在组件错误条，环消失 |
+
+全程 `THREAD_BLOCK` / AppFreeze 零条。同一个包里本地片仍 `prepared -> playing`，2 s 片
+22:27:57 走到 `playing -> completed`——异步路径没有改变能播的那部分。
+
+**坑**：`g_default_pending` 只在失败路径清，成功路径忘了清 → 第二次打开报
+`prepare: the default instance is already live (one owner only)`。修法是在 `prepare_core`
+把 `g_pb = p` 的同时清它（scratch/v7.jpeg 是修之前的现场）。
+
+## 组件形态 PlayerView：把 demo 的装配收进库 (task 4.1/4.2) — 2026-12-05, 模拟器
+
+首页原来那三百行装配（XComponent + 面板 + 手势 + 菜单 + loading + 字幕 + 回退 Image +
+表面生命周期 + 翻转开关）现在是 `<PlayerView>` 一个标签。消费方只写片源和 `active`。
+
+对外面（`cyplayer/Index.ets` 导出）：`src / streamIndex / title / autoplay / showControls /
+defaultInstance / active / controller / callbacks`。
+
+几条设计事实，都踩过才定下来的：
+
+- **`defaultInstance`**：`true` 走 `native.registerXComponent`（handle 0），`false` 走
+  `core.bind(...)`（registry 实例）。默认实例全进程只许一个持有者，所以首页的裸探针
+  `playVideo/stopVideo` 与组件的 `defaultInstance` 必须是同一条路。
+- **`active` 是契约，不是提示**：false → stop + unbind（保实例），true → bind + 重开同 URL。
+- **RGB 回退按实例路由**：模块级 `fallbackSinks: Map<number, sink>` + 一次性
+  `setRgbFallbackCallback` 派发；多实例时不会把 A 的帧画到 B 上。
+- **`setRenderFlip(0, true)` 进了组件**：两份栈都 V 镜像（见「画面上下颠倒」一节），
+  这个平台事实只该陈述一次。
+- **`@Prop src` 会晚一帧**：首帧拿到的是旧源，实测闪了 180 ms 旧片。`playOrOpen()` 用
+  `openedSrc !== src` 判会话过期，过期就先重开。
+- **dwell 留在页面**：ENTER 延迟 220 ms、LEAVE 立即。库不替宿主决定"停多久算进场"。
+
+**列表实测**（`ListDemo`，`cachedCount(0)`，`onVisibleAreaChange` 比率回调）：
+
+| 动作 | 日志（scratch/z-log、z2-log、z3-log） |
+| --- | --- |
+| 首屏 | `item 2/1/0 ENTER -> play`，三路各起 |
+| 上滑两次到底 | `item 3 ENTER → item 0 LEAVE → item 4 ENTER → item 1 LEAVE → item 5 ENTER → item 2 LEAVE` |
+| 回滑到顶 | `item 2 ENTER → item 5 LEAVE → item 1 ENTER → item 4 LEAVE → item 0 ENTER → item 3 LEAVE` |
+
+活动集 ≤3，全程无 `the surface registry is full`；画面 `item 4` 显示 "1"、`item 5` 显示 "5"
+（起播各自从头走），截图 scratch/z1、z2、z3。
+
+加 dwell 之前的对照：同一次三连回滑，`item 2 → 1 → 0` 每个都开了一次（每次 ~700 ms 的
+open），滑动过程在替用户预加载一堆他看不见的画面。加 dwell 后只有落点那几个开。
+
+**未验**：真机上的回滑恢复（1.3 时钟修复的真机那一半）。模拟器只证"边沿配对、活动集正确、
+能重新起播"，证不了真机的解码时钟重建。

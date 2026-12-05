@@ -8,17 +8,12 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
-import { image } from '@kit.ImageKit';
 import { router } from '@kit.ArkUI';
 import { avVersion, depsReport, smbProbe, DepsReport, SmbProbeResult,
-  registerXComponent, playVideo, setMode, stopVideo, setRgbFallbackCallback, setRenderFlip,
-  setSpeed, clocks, ClocksResult,
+  playVideo, playbackStatus, setMode, stopVideo, setSpeed, clocks, ClocksResult,
   RENDER_MODE_LETTERBOX, RENDER_MODE_CROPFILL, RENDER_MODE_STRETCH,
-  PlayerCore, PlayerState, PanelModel, ControlPanel, ControlPanelCallbacks,
-  BreakpointTracker, BreakpointTier, LayoutPanel, layoutFor, attachBreakpoint,
-  GestureModel, UiStyle, resolveUi, uiDefault, LoadingModel, LoadingIndicator,
-  SubtitleModel, SubtitleView, selectSubtitleTrack, playbackStatus,
-  screenshot, ScreenshotResult } from '@cy/harmonyos-player';
+  BreakpointTracker, BreakpointTier, LayoutPanel, attachBreakpoint,
+  PlayerView, PlayerViewController } from '@cy/harmonyos-player';
 
 const DOMAIN = 0xC123;
 const TAG = 'cyplayer-demo';
@@ -65,11 +60,11 @@ struct Index {
   @State regRtsp: string = 'rtsp://192.168.50.20/live/test';
   @State regOut: string = '(idle)';
 
-  /* Task 2.4's verification surface.  The path is inside the app sandbox (the golden pushed with
-   * hdc file send); the picture on screen is the test — the probe proved this emulator
-   * rasterizes for real, so the screenshots compare against the reference tool's own extracted
-   * frames.  The controller hands the native handle to registerXComponent in onLoad. */
-  private xcController: XComponentController = new XComponentController();
+  /* Task 4.1: the picture is the COMPONENT's now.  The page keeps the probes; PlayerView owns
+   * the surface, the panel, the gestures, the loading ring, the subtitles and the fallback
+   * display.  The controller is how a host writes into a component it did not build. */
+  private viewCtrl: PlayerViewController = new PlayerViewController();
+  @State viewSrc: string = '';
   /* Empty = the shipped sample (golden.mp4, copied into the sandbox on first Play).  The app's
    * own view of its sandbox is /data/storage/el2/base/... — the /data/app/el2/100/base/<bundle>
    * spelling is the host's mount of the same directory and does NOT open from inside the app
@@ -78,80 +73,15 @@ struct Index {
   @State playStream: number = 0;   /* golden.mp4's video stream — see tests/golden/expected.json */
   @State playMode: number = RENDER_MODE_LETTERBOX;
   @State playOut: string = '(not started)';
-  /* Task 2.5's RGB fallback display (D4: ArkUI Image + PixelMap).  The native bridge calls the
-   * callback per fallback frame; the PixelMap here is what the Image component shows. */
-  @State fallbackPix: image.PixelMap | null = null;
-  @State showFallback: boolean = false;
 
   /* Task 2.6's sync sampler: every 15 s during playback, log both clocks and their diff.
    * The 10-minute 2x run parses these SYNC lines from hilog and asserts |diff| < 100 ms
    * throughout — the spec's number, measured automatically. */
-  /* Task 3.1's control panel over the surface.  The panel path drives PlayerCore (the state
-   * machine, D9); the buttons above stay the raw-native probes they have always been.  The
-   * callbacks are assigned in aboutToAppear — ArkTS field initializers that close over `this`
-   * are the kind of thing that reads fine and compiles wrong. */
-  private core: PlayerCore = new PlayerCore();
-  private panelModel: PanelModel = new PanelModel();
-  private panelCallbacks: ControlPanelCallbacks | null = null;
-  @State panelState: number = PlayerState.Idle as number;
   /* Task 3.4's live breakpoint readout — the four form factors the spec's 响应式布局 bar names
    * cannot all be this emulator (it is a phone, so it shows sm), but on a fold-open, a tablet
    * or a 2in1 this line moves the moment the window does, and the panels reflow with it. */
   private bpTracker: BreakpointTracker = new BreakpointTracker();
   @State bpLine: string = 'bp: (not attached)';
-  /* Task 3.5's human surface for 设置自定义图标/颜色后 UI 呈现一致: the demo sets a custom play
-   * icon (the panel below draws it — the verification bar, on screen), wires the loading
-   * indicator to the native buffering edges, and hosts the lock button's gesture model. */
-  private demoGestures: GestureModel = new GestureModel();
-  private loadingModel: LoadingModel = new LoadingModel();
-  private subModel: SubtitleModel = new SubtitleModel();   /* task 3.6's display end */
-  @State panelStyle: UiStyle = resolveUi(uiDefault);
-
-  /* The subtitle feed needs "where am I now" — the bridge's own number (the panel polls the
-   * same one).  -1 (not running) reads as the top for the model's window math. */
-  private corePositionUs(): number {
-    const p = playbackStatus().position_us;
-    return p < 0 ? 0 : p;
-  }
-
-  private panelPlayPause(): void {
-    const s = this.core.getState();
-    if (s === PlayerState.Playing as number)
-      this.core.pause();
-    else if (s === PlayerState.Paused as number)
-      this.core.resume();
-    else if (s === PlayerState.Prepared as number)
-      this.core.play();
-    else if (s === PlayerState.Idle as number) {
-      if (this.core.prepare(this.ensureSample(), this.playStream))
-        this.core.play();
-    }
-  }
-
-  private panelReplay(): void {
-    /* Completed -> reset -> prepare -> play — the machine's own edges, no bypass. */
-    this.core.reset();
-    if (this.core.prepare(this.ensureSample(), this.playStream))
-      this.core.play();
-  }
-
-  private async panelScreenshot(): Promise<void> {
-    /* Task 5.5 (spec 截图): the panel's entry answers the current frame — the live render
-     * path's answer (GL readback or the fallback's last delivery).  The demo saves it under
-     * filesDir so the tester can eyeball it; the log line is the record. */
-    try {
-      const shot: ScreenshotResult = await screenshot(0);
-      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const path = ctx.filesDir + '/shot.png';
-      const file = fs.openSync(path, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
-      fs.writeSync(file.fd, shot.buffer as ArrayBuffer);
-      fs.closeSync(file.fd);
-      hilog.info(DOMAIN, TAG, 'panel: screenshot %{public}dx%{public}d -> %{public}s',
-        shot.width, shot.height, path);
-    } catch (e) {
-      hilog.warn(DOMAIN, TAG, 'panel: screenshot failed: %{public}s', (e as Error).message);
-    }
-  }
 
   private syncTimer: number = -1;
   private startSyncSampler() {
@@ -172,29 +102,8 @@ struct Index {
   }
 
   aboutToAppear() {
-    /* The authored quad comes out V-mirrored on BOTH stacks the demo has met: the emulator
-     * (measured 2026-12-02: the fixture's gradient strip landed at rows 28..60 of a 320x240
-     * crop, 180..211 on the reference) and the DEL-AL20 (measured 2026-12-05: the same strip
-     * sat at the TOP of the surface, the "2" came out upside down — a screen capture of the
-     * real device, not a readback).  The earlier "the device is upright as authored" reading
-     * came from a glReadPixels diag that measured the READBACK's row order, not the screen;
-     * the screen is the thing the user sees, so the demo asks for the flip on every target.
-     * Handle 0 — the demo is the default instance. */
-    setRenderFlip(0, true);
-    this.core.onStateChange((s: PlayerState) => { this.panelState = s as number; });
-    this.core.onEvent((type: string, code: number, message: string,
-                       startUs: number, endUs: number) => {
-      if (type === 'buffering')
-        this.loadingModel.setBuffering(true);
-      else if (type === 'buffered')
-        this.loadingModel.setBuffering(false);
-      else if (type === 'subtitle-clear')
-        this.subModel.clear();
-      else if (type === 'subtitle')
-        this.subModel.feed(this.corePositionUs(), startUs, endUs, message);
-    });
-    this.core.setSetting('iconPlay', '🎬');   /* the custom icon the verification bar asks for */
-    this.panelStyle = resolveUi((k: string) => this.core.setting(k));
+    /* The V-flip belongs to the COMPONENT now (PlayerView sets it in its own aboutToAppear —
+     * the same measured fact, stated once, for every consumer). */
     this.bpLine = 'bp: ' + this.bpTracker.tier + ' menu:' +
       (this.bpTracker.layout.menuSidePanel ? 'side' : 'sheet') + ' btn:' +
       this.bpTracker.layout.buttonSizeVp + ' pad:' + this.bpTracker.layout.hPaddingVp;
@@ -206,45 +115,8 @@ struct Index {
     const bpCtx = this.getUIContext().getHostContext();
     if (bpCtx)
       attachBreakpoint(bpCtx, this.bpTracker);
-    this.panelCallbacks = {
-      onPlayPause: () => { this.panelPlayPause(); },
-      /* Back / more / screenshot: the spec's panel entries exist NOW (控制面板 requirement);
-       * the actions land with their tasks — 3.3's data-driven menu, 3.5's screenshot.  The
-       * demo logs the tap so the entry's reachability is verifiable today. */
-      onBack: () => { hilog.info(DOMAIN, TAG, 'panel: back (lands with 3.x)'); },
-      onMore: () => { hilog.info(DOMAIN, TAG, 'panel: more entry (the panel itself is 3.3)'); },
-      onScreenshot: () => { this.panelScreenshot(); },
-      onReplay: () => { this.panelReplay(); },
-      /* onFullscreen left unset — the panel performs D11's window flip itself. */
-    };
-    setRgbFallbackCallback((buf: ArrayBuffer, w: number, h: number, stride: number,
-                            instance: number) => {
-      void instance;   /* task 4.1: the routing field — the demo is the default instance */
-      try {
-        /* InitializationOptions has no stride field — createPixelMapSync wants packed rows.
-         * The native side's dst stride is w*4 (playback.c's swscale), so the buffer usually
-         * already is packed; repack the rows when it isn't. */
-        let data = buf;
-        if (stride !== w * 4) {
-          data = new ArrayBuffer(w * 4 * h);
-          const dst = new Uint8Array(data);
-          for (let y = 0; y < h; y++)
-            dst.set(new Uint8Array(buf, y * stride, w * 4), y * w * 4);
-        }
-        const pm = image.createPixelMapSync(data, {
-          size: { width: w, height: h },
-          pixelFormat: image.PixelMapFormat.RGBA_8888,
-        });
-        if (this.fallbackPix)
-          this.fallbackPix.release();   /* fire-and-forget — the fallback path, test rates */
-        this.fallbackPix = pm;
-        this.showFallback = true;
-        hilog.info(DOMAIN, TAG, 'fallback frame %{public}dx%{public}d stride %{public}d',
-          w, h, stride);
-      } catch (e) {
-        hilog.error(DOMAIN, TAG, 'fallback PixelMap failed: %{public}s', (e as Error).message);
-      }
-    });
+    /* The sample is staged here, so the component has something to open on its first load. */
+    this.viewSrc = this.ensureSample();
   }
 
   /* The demo ships its sample (golden.mp4 in rawfile — the canonical golden, the one
@@ -416,67 +288,43 @@ struct Index {
        * own extracted frames (BT.601 limited is the matrix the goldens' encoder produced). */
       /* Task 3.1: the panel rides the surface in a Stack — the spec's panel over the picture,
        * tap to toggle, 3 s no-op to hide (the scenario the ohosTest drives against the model). */
-      Stack() {
-        XComponent({ id: 'cyplayer_surface', type: XComponentType.SURFACE, controller: this.xcController })
-          .onLoad(() => {
-            try {
-              const rect = this.xcController.getXComponentSurfaceRect();
-              registerXComponent(this.xcController.getXComponentSurfaceId(),
-                rect.surfaceWidth, rect.surfaceHeight);
-              this.playOut = 'surface registered';
-              hilog.info(DOMAIN, TAG, 'registerXComponent ok');
-            } catch (e) {
-              this.playOut = 'register FAILED: ' + (e as Error).message;
-              hilog.error(DOMAIN, TAG, 'registerXComponent -> %{public}s', this.playOut);
-            }
-          })
-          .width('100%')
-          .height('100%')
-
-        ControlPanel({ model: this.panelModel, title: 'golden.mp4',
-          state: this.panelState, callbacks: this.panelCallbacks,
-          style: this.panelStyle, gestureModel: this.demoGestures, isFullscreen: true })
-
-        LoadingIndicator({ model: this.loadingModel, style: this.panelStyle })
-
-        SubtitleView({ model: this.subModel })   /* task 3.6 — the 字幕轨 display end */
-      }
-      .width('100%')
-      .height(200)
-
-      /* The RGB fallback display — appears when a frame's format cannot take the YUV path. */
-      if (this.showFallback) {
-        Image(this.fallbackPix)
-          .width('100%')
-          .height(200)
-      }
+      /* Task 4.1: the whole assembly is the COMPONENT.  defaultInstance: this page's raw
+       * probes (the protocol regression's playVideo/stopVideo) drive handle 0, and so does the
+       * view — one owner, no second surface.  A page that could show more than one player
+       * leaves the flag false and gets registry instances. */
+      PlayerView({ src: this.viewSrc, streamIndex: this.playStream,
+        title: 'golden.mp4', autoplay: false, showControls: true,
+        defaultInstance: true, controller: this.viewCtrl,
+        callbacks: {
+          onBack: () => { hilog.info(DOMAIN, TAG, 'panel: back'); },
+          onFullscreen: () => { hilog.info(DOMAIN, TAG, 'panel: fullscreen'); },
+          onEvent: (type: string, code: number, message: string) => {
+            if (type === 'error')
+              this.playOut = 'error: ' + message;
+          },
+        } })
+        .width('100%')
+        .height(200)
 
       TextInput({ text: this.playPath, placeholder: 'empty = shipped golden.mp4; or a path the app can open' })
         .onChange((v: string) => { this.playPath = v; })
       Row({ space: 8 }) {
         Button('Play')
           .onClick(() => {
-            try {
-              playVideo(this.ensureSample(), this.playStream, this.playMode);
-              this.playOut = `playing stream ${this.playStream} mode ${this.playMode}`;
-              this.startSyncSampler();
-              hilog.info(DOMAIN, TAG, 'playVideo -> %{public}s', this.playOut);
-            } catch (e) {
-              this.playOut = 'FAILED: ' + (e as Error).message;
-              hilog.error(DOMAIN, TAG, 'playVideo -> %{public}s', this.playOut);
-            }
+            /* The component's own verbs (PlayerViewController) — the page no longer reaches
+             * through it into the native bridge. */
+            this.viewSrc = this.ensureSample();
+            this.viewCtrl.play();
+            this.playOut = `playing stream ${this.playStream} mode ${this.playMode}`;
+            this.startSyncSampler();
+            hilog.info(DOMAIN, TAG, 'PlayerView.play -> %{public}s', this.playOut);
           })
         Button('Stop')
           .onClick(() => {
-            try {
-              stopVideo();
-              this.stopSyncSampler();
-              this.playOut = 'stopped';
-              hilog.info(DOMAIN, TAG, 'stopVideo ok');
-            } catch (e) {
-              this.playOut = 'FAILED: ' + (e as Error).message;
-              hilog.error(DOMAIN, TAG, 'stopVideo -> %{public}s', this.playOut);
-            }
+            this.viewCtrl.stop();
+            this.stopSyncSampler();
+            this.playOut = 'stopped';
+            hilog.info(DOMAIN, TAG, 'PlayerView.stop ok');
           })
       }
       Row({ space: 8 }) {

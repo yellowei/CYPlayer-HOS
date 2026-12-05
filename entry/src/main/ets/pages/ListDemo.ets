@@ -1,23 +1,26 @@
 /*
- * Task 4.3 — the demo list page (the source project's 主打场景).  The demo IS the integrator:
- * the library exposes the visibility events (the spec forces no policy); this page implements
- * play-on-enter / stop-on-leave through them — the VisibilityModel (the library's pure model)
- * fed by the framework's visible-item callbacks (the spec's criterion: the LazyForEach visible
- * set), the model's edge announcing to the policy below.  The callback that actually reports
- * that set is onVisibleAreaChange's ratio (measured 2026-12-05; onDisAppear does not fire on
- * scroll-out).
+ * Task 4.3 — the demo list page (the source project's 主打场景), assembled from PlayerView.
  *
- * The players are the integrator's: created on enter, destroyed on leave — the live set stays
- * bounded to the visible set (the policy the spec assigns to the integrator).  All items play
- * the same staged fixture (golden.mp4 — the canonical golden): this page demonstrates the
- * POLICY, not media variety.  Items are 300 vp so ~2 are visible — this emulator's measured
- * capacity (~1-2 concurrent players, 4.1's records); on a real device the list shows more.
+ * THE PAGE'S PART IS NOW SMALL ON PURPOSE.  Task 4.2 put the recycling contract INSIDE the
+ * component: `active` false stops the player and releases its surface, true re-binds and
+ * re-opens at the survived position (task 1.3's clock fix).  What is left for the page is the
+ * one thing the library cannot know — which items are on screen.  That answer is the ratio
+ * callback (`ListItem.onVisibleAreaChange`), measured 2026-12-05: a scrolled-out LazyForEach
+ * item fires no onDisAppear here, so the mount edges cannot be the signal (six items scrolled
+ * to the bottom produced five ENTERs and zero LEAVEs; the ratio paired every edge).
+ *
+ * `cachedCount(0)` keeps the mount set equal to the visible set — this emulator's measured
+ * capacity is ~1-2 concurrent players (4.1's records); on a real device the list shows more.
+ *
+ * Measured 2026-12-05 on the emulator: a fast fling back up opened every item it crossed
+ * (item 2/1/0 each started and stopped, 700 ms apiece), which is why the ENTER edge is
+ * debounced by `dwellMs` here and not inside the library — dwell is a page policy.
  */
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
 import { router } from '@kit.ArkUI';
-import { PlayerCore, VisibilityModel } from '@cy/harmonyos-player';
+import { PlayerView } from '@cy/harmonyos-player';
 
 const DOMAIN = 0xC123;
 const TAG = 'cyplayer-demo';
@@ -42,26 +45,17 @@ class ListData implements IDataSource {
 @Component
 struct ListDemo {
   @State status: string = '(policy: play on enter, stop on leave)';
+  @State vis: boolean[] = [false, false, false, false, false, false];
   private data: ListData = new ListData();
-  private model: VisibilityModel = new VisibilityModel();
-  private players = new Map<number, PlayerCore>();
-  private ctrls = new Map<number, XComponentController>();
   private fixture: string = '';
+  /* Dwell debounce.  A fling drags item after item across the edge and each ENTER costs one
+   * open (~700 ms, measured); without this the list queued six opens to show two pictures.
+   * 220 ms is longer than a fling pass-over and shorter than a person's pause. */
+  private dwellMs: number = 220;
+  private timers: number[] = [0, 0, 0, 0, 0, 0];
+  private wanted: boolean[] = [false, false, false, false, false, false];
 
   aboutToAppear(): void {
-    this.model.cb = (id: number, enter: boolean) => {
-      hilog.info(DOMAIN, TAG, 'visibility: item %{public}d %{public}s', id,
-        enter ? 'ENTER -> play' : 'LEAVE -> stop');
-      if (enter)
-        this.playItem(id);
-      else
-        this.stopItem(id);
-    };
-    /* The model announces only for REGISTERED slots (4.2's design: the events are the
-     * players'; carrier cells feed the AND but never announce).  The demo's six items are
-     * the players — register them. */
-    for (let i = 0; i < 6; i++)
-      this.model.register(i);
     const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
     if (ctx && ctx.filesDir) {
       const dst = ctx.filesDir + '/golden.mp4';
@@ -76,44 +70,36 @@ struct ListDemo {
     this.status = 'fixture staged: ' + (this.fixture ? 'ok' : 'MISSING');
   }
 
-  private ctrlFor(i: number): XComponentController {
-    let c = this.ctrls.get(i);
-    if (!c) {
-      c = new XComponentController();
-      this.ctrls.set(i, c);
+  /* The visible set — the page's only piece of the policy.  Enter is delayed by the dwell so a
+   * fling does not open every picture it passes; leave is immediate, because holding a surface
+   * that is off screen is never right. */
+  private setVisible(i: number, v: boolean): void {
+    this.wanted[i] = v;
+    if (this.timers[i] !== 0) {
+      clearTimeout(this.timers[i]);
+      this.timers[i] = 0;
     }
-    return c;
-  }
-
-  /* The integrator's policy (the spec: the library does not force one). */
-  private playItem(i: number): void {
-    if (!this.fixture || this.players.has(i))
-      return;
-    const core = new PlayerCore();
-    this.players.set(i, core);
-    const ctrl = this.ctrlFor(i);
-    try {
-      const rect = ctrl.getXComponentSurfaceRect();
-      core.bind(ctrl.getXComponentSurfaceId(), rect.surfaceWidth, rect.surfaceHeight);
-    } catch (e) {
-      hilog.warn(DOMAIN, TAG, 'item %{public}d bind skipped: %{public}s', i, (e as Error).message);
-      this.players.delete(i);
+    if (!v) {
+      this.setActive(i, false, 'LEAVE -> stop');
       return;
     }
-    core.prepare(this.fixture, 0);
-    core.play();
-    this.status = 'item ' + i + ': playing (enter edge)';
+    this.timers[i] = setTimeout(() => {
+      this.timers[i] = 0;
+      if (this.wanted[i])
+        this.setActive(i, true, 'ENTER -> play');
+    }, this.dwellMs);
   }
 
-  private stopItem(i: number): void {
-    const core = this.players.get(i);
-    if (!core)
+  /* A fresh array is what makes @State notice; mutating the old one would leave the components'
+   * `active` at its old value. */
+  private setActive(i: number, v: boolean, why: string): void {
+    if (this.vis[i] === v)
       return;
-    core.stop();
-    core.unbind();
-    core.destroy();
-    this.players.delete(i);
-    this.status = 'item ' + i + ': stopped (leave edge)';
+    const next: boolean[] = this.vis.slice();
+    next[i] = v;
+    this.vis = next;
+    hilog.info(DOMAIN, TAG, 'visibility: item %{public}d %{public}s', i, why);
+    this.status = 'item ' + i + (v ? ': playing (enter edge)' : ': stopped (leave edge)');
   }
 
   build() {
@@ -125,26 +111,19 @@ struct ListDemo {
           ListItem() {
             Column() {
               Text('item ' + i).fontSize(14).fontColor('#FF0000').margin(4)
-              XComponent({ id: 'demo_item_' + i, type: XComponentType.SURFACE,
-                           controller: this.ctrlFor(i) })
-                .width('100%').height(260)
+              /* The component owns the surface, the panel and the recycling contract; the
+               * page only says whether the item is on screen. */
+              PlayerView({ src: this.fixture, active: this.vis[i], title: 'item ' + i })
+                .width('100%')
+                .height(260)
             }
           }
-          /* The membership signal is the RATIO callback, not the XComponent's mount edges:
-           * measured 2026-12-05 (fixture/har-consumer) a scrolled-out LazyForEach item fired
-           * no onDisAppear at all — five ENTERs, zero LEAVEs, the live set only grew — while
-           * onVisibleAreaChange paired the edges and kept it at ~3.  The ListItem's onAppear
-           * compiles but never fires here either (measured 2026-10-31). */
           .onVisibleAreaChange([0.0, 1.0], (_expanding: boolean, ratio: number) => {
-            this.model.setVisible(i, ratio > 0.0);
+            this.setVisible(i, ratio > 0.0);
           })
         }, (i: number) => 'demo_item_' + i)
       }
       .width('100%').layoutWeight(1)
-      /* cachedCount(0): the mount set = the visible set — the spec's criterion exactly (the
-       * XComponent's onLoad/onDisAppear fire on mount/unmount, and without this the cache
-       * range mounts too and the policy plays offscreen items).  It also keeps the live set
-       * at ~2 — this emulator's measured capacity (4.1's records). */
       .cachedCount(0)
       Button('back').margin(8).onClick(() => router.back())
     }

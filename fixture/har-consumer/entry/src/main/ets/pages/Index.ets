@@ -6,17 +6,18 @@
  * change's acceptance asks for, on one page:
  *
  *   1. local playback   — golden.mp4 shipped in rawfile, staged into filesDir
- *   2. network playback — one https source
+ *   2. network playback — one http source (a text field: the default is a local server)
  *   3. list scroll-back — six items, play on enter / stop on leave, cachedCount(1)
  *
- * The list's policy is the integrator's, as the library's spec says it must be:
- * VisibilityModel is fed by the XComponent mount edges, and this page decides what
- * a visible item means.
+ * Since task 4.1 the page is assembled from <PlayerView>: the fixture's job is to prove
+ * the COMPONENT travels in the packaged .har (XComponent, panel, gestures, loading,
+ * subtitles and the recycling contract are all inside it).  The page keeps only what a
+ * host actually owns: the sources, the buttons, and "which items are on screen".
  */
 import { common } from '@kit.AbilityKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { PlayerCore, PlayerState, stateName, VisibilityModel } from '@cy/harmonyos-player';
+import { PlayerView, PlayerViewController, PlayerState, stateName } from '@cy/harmonyos-player';
 
 const DOMAIN = 0xC0DE;
 const TAG = 'har-consumer';
@@ -37,7 +38,6 @@ class Rows implements IDataSource {
     if (this.listeners.indexOf(l) < 0)
       this.listeners.push(l);
   }
-
   unregisterDataChangeListener(l: DataChangeListener): void {
     const i = this.listeners.indexOf(l);
     if (i >= 0)
@@ -51,33 +51,15 @@ struct Index {
   @State status: string = 'ready';
   @State localPath: string = '';
   @State netUrl: string = DEFAULT_NET_URL;
+  /* The single player's source.  The component re-opens when this changes, so the
+   * buttons below are the whole "which source" policy. */
+  @State singleSrc: string = '';
+  @State vis: boolean[] = [false, false, false, false, false, false];
 
-  private single: PlayerCore = new PlayerCore();
-  private singleCtrl: XComponentController = new XComponentController();
-  private singleBound: boolean = false;
-
+  private singleCtrl: PlayerViewController = new PlayerViewController();
   private rows: Rows = new Rows();
-  private model: VisibilityModel = new VisibilityModel();
-  private players: Map<number, PlayerCore> = new Map<number, PlayerCore>();
-  private ctrls: Map<number, XComponentController> = new Map<number, XComponentController>();
 
   aboutToAppear(): void {
-    this.single.onEvent((type: string, code: number, message: string) => {
-      hilog.info(DOMAIN, TAG, 'event %{public}s (%{public}d): %{public}s', type, code, message);
-      /* buffered/progress fire constantly; only the edges are worth a status line */
-      if (type === 'buffered' || type === 'progress')
-        return;
-      this.status = 'event ' + type + ' (' + code + '): ' + message;
-    });
-    this.model.cb = (id: number, enter: boolean) => {
-      if (enter)
-        this.playItem(id);
-      else
-        this.stopItem(id);
-    };
-    for (let i = 0; i < 6; i++)
-      this.model.register(i);
-
     const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
     if (ctx && ctx.filesDir) {
       const dst = ctx.filesDir + '/golden.mp4';
@@ -92,91 +74,14 @@ struct Index {
     this.status = 'local fixture: ' + (this.localPath ? 'ok' : 'MISSING');
   }
 
-  aboutToDisappear(): void {
-    this.stopSingle();
-    for (let i = 0; i < 6; i++)
-      this.stopItem(i);
-  }
-
-  /* ---- the single player (assertions 1 and 2) ---- */
-
-  private bindSingle(): void {
-    if (this.singleBound)
+  private setVisible(i: number, v: boolean): void {
+    if (this.vis[i] === v)
       return;
-    try {
-      const rect = this.singleCtrl.getXComponentSurfaceRect();
-      this.single.bind(this.singleCtrl.getXComponentSurfaceId(), rect.surfaceWidth, rect.surfaceHeight);
-      this.singleBound = true;
-    } catch (e) {
-      this.status = 'bind failed: ' + (e as Error).message;
-    }
-  }
-
-  private startWith(url: string, what: string): void {
-    if (!url) {
-      this.status = what + ': no source';
-      return;
-    }
-    this.bindSingle();
-    if (!this.singleBound)
-      return;
-    this.single.stop();
-    this.single.reset();          /* Stopped -> Idle: the machine's reuse edge */
-    this.single.prepare(url, 0);
-    this.single.play();
-    this.status = what + ': ' + stateName(this.single.getState());
-    hilog.info(DOMAIN, TAG, '%{public}s -> %{public}s', what, this.status);
-  }
-
-  private stopSingle(): void {
-    if (!this.singleBound)
-      return;
-    this.single.stop();
-    this.single.reset();
-    this.status = 'single: stopped';
-  }
-
-  /* ---- the list (assertion 3) ---- */
-
-  private ctrlFor(i: number): XComponentController {
-    let c = this.ctrls.get(i);
-    if (!c) {
-      c = new XComponentController();
-      this.ctrls.set(i, c);
-    }
-    return c;
-  }
-
-  private playItem(i: number): void {
-    if (!this.localPath || this.players.has(i))
-      return;
-    const core = new PlayerCore();
-    this.players.set(i, core);
-    const ctrl = this.ctrlFor(i);
-    try {
-      const rect = ctrl.getXComponentSurfaceRect();
-      core.bind(ctrl.getXComponentSurfaceId(), rect.surfaceWidth, rect.surfaceHeight);
-    } catch (e) {
-      hilog.warn(DOMAIN, TAG, 'item %{public}d bind skipped: %{public}s', i, (e as Error).message);
-      this.players.delete(i);
-      return;
-    }
-    core.prepare(this.localPath, 0);
-    core.play();
-    this.status = 'item ' + i + ': playing (enter edge)';
-    hilog.info(DOMAIN, TAG, 'item %{public}d ENTER', i);
-  }
-
-  private stopItem(i: number): void {
-    const core = this.players.get(i);
-    if (!core)
-      return;
-    core.stop();
-    core.unbind();
-    core.destroy();
-    this.players.delete(i);
-    this.status = 'item ' + i + ': stopped (leave edge)';
-    hilog.info(DOMAIN, TAG, 'item %{public}d LEAVE', i);
+    const next: boolean[] = this.vis.slice();
+    next[i] = v;
+    this.vis = next;
+    this.status = 'item ' + i + (v ? ': playing (enter edge)' : ': stopped (leave edge)');
+    hilog.info(DOMAIN, TAG, 'item %{public}d %{public}s', i, v ? 'ENTER' : 'LEAVE');
   }
 
   build() {
@@ -184,14 +89,32 @@ struct Index {
       Text('@cy/harmonyos-player — HAR consumer').fontSize(15).margin(6)
       Text(this.status).fontSize(12).fontColor('#666666').margin({ bottom: 6 })
 
-      XComponent({ id: 'single_surface', type: XComponentType.SURFACE, controller: this.singleCtrl })
+      /* Assertions 1 and 2: one component, two sources.  defaultInstance is safe on this
+       * page — it is the only player outside the list (one process-default holder). */
+      PlayerView({
+        src: this.singleSrc,
+        defaultInstance: true,
+        autoplay: true,
+        controller: this.singleCtrl,
+        callbacks: {
+          onStateChange: (s: PlayerState) => {
+            hilog.info(DOMAIN, TAG, 'single state -> %{public}s', stateName(s));
+            this.status = 'single: ' + stateName(s);
+          },
+          onEvent: (type: string, code: number, message: string) => {
+            if (type === 'error' || type === 'prepared')
+              hilog.info(DOMAIN, TAG, 'event %{public}s (%{public}d): %{public}s', type, code, message);
+            if (type === 'error')
+              this.status = 'event error (' + code + '): ' + message;
+          },
+        },
+      })
         .width('100%').height(200)
-        .onLoad(() => this.bindSingle())
 
       Row({ space: 8 }) {
-        Button('local').onClick(() => this.startWith(this.localPath, 'local'))
-        Button('network').onClick(() => this.startWith(this.netUrl, 'network'))
-        Button('stop').onClick(() => this.stopSingle())
+        Button('local').onClick(() => { this.singleSrc = this.localPath; })
+        Button('network').onClick(() => { this.singleSrc = this.netUrl; })
+        Button('stop').onClick(() => { this.singleCtrl.stop(); })
       }
       .margin(6)
 
@@ -201,28 +124,30 @@ struct Index {
 
       Divider()
 
+      /* Assertion 3: the list.  `active` is the whole recycling contract — false stops and
+       * releases the surface, true re-binds and re-opens the same source at the survived
+       * position.  The page only answers "is this item on screen". */
       List() {
         LazyForEach(this.rows, (i: number) => {
           ListItem() {
             Column() {
               Text('item ' + i).fontSize(13).fontColor('#CC0000').margin(3)
-              XComponent({ id: 'item_surface_' + i, type: XComponentType.SURFACE, controller: this.ctrlFor(i) })
+              PlayerView({ src: this.localPath, active: this.vis[i], title: 'item ' + i })
                 .width('100%').height(200)
             }
           }
-          /* The leave signal has to be the ratio callback, not onDisAppear: measured
-           * on the emulator 2026-12-05, a LazyForEach item that scrolled out fired no
-           * onDisAppear at all (five ENTERs, zero LEAVEs), so the live set only grew.
-           * onVisibleAreaChange is the API that actually reports membership. */
+          /* The leave signal has to be the ratio callback, not onDisAppear: measured on
+           * the emulator 2026-12-05, a LazyForEach item that scrolled out fired no
+           * onDisAppear at all (five ENTERs, zero LEAVEs), so the live set only grew. */
           .onVisibleAreaChange([0.0, 1.0], (isExpanding: boolean, ratio: number) => {
-            this.model.setVisible(i, ratio > 0.0);
+            this.setVisible(i, ratio > 0.0);
           })
         }, (i: number) => 'item_' + i)
       }
       .width('100%').layoutWeight(1)
-      /* The measured fix for the list stage's flicker: without a cache the cache
-       * range mounts too and the policy plays offscreen items; with a large cache the
-       * teardown rebuilds the whole list. 1 is the number that page settled on. */
+      /* Without a cache the cache range mounts too and the policy plays offscreen items;
+       * with a large cache the teardown rebuilds the whole list. 1 is the number that
+       * page settled on. */
       .cachedCount(1)
     }
     .width('100%').height('100%')

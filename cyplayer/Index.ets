@@ -135,6 +135,14 @@ export function playbackStatus(): PlaybackStatus {
   return native.playbackStatus();
 }
 
+/* Task 6.3b interstitial: the same three numbers for ANY instance (the panel and PlayerView need
+ * them for registry players — the no-argument twin above only ever answers the default).  The
+ * native shape carries the counters too; this narrows to the panel's three. */
+export function instanceStatus(handle: number): PlaybackStatus {
+  const s = native.statusH(handle);
+  return { position_us: s.position_us, buffered_us: s.buffered_us, duration_us: s.duration_us };
+}
+
 /* Mirrors the .d.ts — see the note at the top of the file.  Task 3.2's gesture verbs. */
 export function seekTo(targetUs: number): void {
   native.seekTo(targetUs);
@@ -244,9 +252,17 @@ export { LoadingIndicator } from './src/main/ets/LoadingIndicator';
 export { SubtitleModel, SubtitleView } from './src/main/ets/Subtitles';
 
 /* Task 4.2's visibility model (the 可见性驱动策略 core, D10) — pure, re-exported on the same
- * rule; the list component's thin wiring feeds it the framework's visible-item callbacks. */
+ * rule; the list component's thin wiring feeds it the framework's visible-item callbacks.
+ * Task 4.1's PlayerView takes that whole policy over (its `active` is the contract); the model
+ * stays exported for hosts that drive their own container. */
 export { VisibilityModel } from './src/main/ets/VisibilityModel';
 export type { VisibilityCb } from './src/main/ets/VisibilityModel';
+
+/* Task 4.1: the assembled player — the XComponent, the panel, the gestures, the loading ring,
+ * the subtitles and the surface lifecycle in one component.  Its `src`/`active` pair is the
+ * whole integration. */
+export { PlayerView, PlayerViewController } from './src/main/ets/PlayerView';
+export type { PlayerViewCallbacks } from './src/main/ets/PlayerView';
 
 /* Task 5.1 (D13): the unified control surface — the interface both kernels implement (the
  * spec's 统一控制动词: 同名同形, capability subset, no promised interchangeability) — and

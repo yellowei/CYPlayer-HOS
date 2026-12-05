@@ -26,8 +26,16 @@
 
 ## 4. M3 组装式 PlayerView（D19）
 
-- [ ] 4.1 抽组件：把 demo 首页那段装配（XComponent + 控制面板 + 手势 + 菜单 + loading + 字幕 + 表面生命周期）收进 `PlayerView`，对外只留片源 + 少量配置；验证：demo 首页改用组件后，基线验收表的模拟器功能面无减
+- [x] 4.1 抽组件：把 demo 首页那段装配（XComponent + 控制面板 + 手势 + 菜单 + loading + 字幕 + 表面生命周期）收进 `PlayerView`，对外只留片源 + 少量配置；验证：demo 首页改用组件后，基线验收表的模拟器功能面无减
+  - 落点 `cyplayer/src/main/ets/PlayerView.ets`：对外只有 `src / streamIndex / title / autoplay / showControls / defaultInstance / active / controller / callbacks`；组件自持 `PlayerCore`、`PanelModel`、`GestureModel`、`LoadingModel`、`SubtitleModel`、`UiStyle`，面板进度条经新增的 `ControlPanel.statusOf` 注入 `statusH(handle)`（默认实例走 `playbackStatus()`）
+  - `defaultInstance: true` 走 `native.registerXComponent`（handle 0，与首页裸探针 `playVideo/stopVideo` 同主），否则 `core.bind(...)`（registry 实例）；RGB 回退收成模块级 `fallbackSinks` + 一次性 `setRgbFallbackCallback` 按实例派发；`setRenderFlip(0,true)` 移进组件（"两个栈上都是镜像"只陈述一次）
+  - 实测（模拟器，scratch/w1、w3、x1、x2）：首页改成 `<PlayerView defaultInstance autoplay={false} controller={this.viewCtrl}>` 后，Play/Stop 走 `PlayerViewController`，本地片彩条正立配色正确、"2" 不倒；静默源 loading 环照旧、超时文案照旧
+  - 顺带修掉两个多帧问题：`@Prop src` 晚一帧到达时先播旧源（`playOrOpen()` 用 `openedSrc !== src` 判过期，实测旧片闪 180 ms）；`g_default_pending` 成功路径未清导致第二次打开报 "the default instance is already live"（scratch/v7、v8 抓到）
 - [ ] 4.2 列表接入 + 回收契约内置：`cachedCount` 与 `onVisibleAreaChange` 比率回调的回收契约进组件，`ListDemo` 改为使用组件；验证：列表回滑恢复（含 1.3 的时钟修复）在真机通过
+  - 组件侧契约：`active=false` → `stop()` + `unbind()`（保留实例），`active=true` → 重新 `bind` + 重开同一 URL，靠 `prepare` 的同 URL 规则续上存活位置；`ListDemo` 只负责"哪些项在屏上"（`ListItem.onVisibleAreaChange` + `cachedCount(0)`）
+  - 模拟器侧已验（scratch/z1、z2、z3 + z-log/z2-log/z3-log）：首屏 `item 2/1/0 ENTER` 各起一路；上滑两次到底 `item 3/4/5 ENTER` 与 `item 0/1/2 LEAVE` 逐对出现，活动集 ≤3，无 `surface registry is full`；回滑 `item 2 → 1 → 0 ENTER`，`item 5/4/3 LEAVE` 成对，回到顶部 item 0/1 重新起播
+  - 实测新增一坑：快速回滑时每个被划过的项都会开一次（每次 ~700 ms），一次三连滑攒出 6 次 open。修法是页面级 dwell（`ListDemo.dwellMs = 220`，ENTER 延迟、LEAVE 立即），不是把 dwell 塞进库——停留多久是页面策略
+  - 未验：真机（`5QV0225B26000922` 本轮未连）上的回滑恢复与 1.3 时钟修复；这一半留着等真机
 
 ## 5. M4 协议与能力面（D16/D17）
 
@@ -48,7 +56,11 @@
 - [x] 6.3 新增（fixture 暴露）：网络源的 `prepare()` 在 JS 线程上同步阻塞——DNS 黑洞（googleapis → 198.18.0.251）时卡满 6 s，被系统按 `THREAD_BLOCK_6S` 杀掉
   - 有界窗口（已落地）：`demux_open` 给 `AVFormatContext.interrupt_callback` 挂 2 s 截止，覆盖 open + `find_stream_info`（DNS 也算在内，原来的 socket `timeout` 从没覆盖 DNS）；socket `timeout` 同步收到 2 s；错误串 "network open timed out after 2000 ms (…)"
   - 实测：静默服务器（`scripts/silent_server.py`，accept 后不回包）点击后 +2.0 s 回 error 事件，进程存活（`ps` 计数 1），无 `THREAD_BLOCK_6S`；本机 http 片源仍 `network: playing`（无回归）
-- [ ] 6.3b 新增：`prepare()` 仍是同步调用，最坏情况下 UI 线程停 2 s。异步化（native 侧线程 + `prepared`/`error` 事件，状态机加 Preparing 态）与 4.1 的 `PlayerView` 一起设计；验证：静默源下 UI 不卡顿，事件在 2 s 内到达
+- [x] 6.3b 新增：`prepare()` 仍是同步调用，最坏情况下 UI 线程停 2 s。异步化（native 侧线程 + `prepared`/`error` 事件，状态机加 Preparing 态）与 4.1 的 `PlayerView` 一起设计；验证：静默源下 UI 不卡顿，事件在 2 s 内到达
+  - native：`demux_open_cancellable(url, src, cancel_flag, ...)` + `demux_source.cancel_flag`，`demux_open` 退化成传 NULL 的薄包装；`playback.c` 加 `prepare_thread` / `playback_prepare_async` / `playback_cancel_prepare` / `playback_is_preparing`，handle 0 在成功前挂在 `g_default_pending`（不进 `g_pb`），stop/unbind/destroy 在 `preparing` 时只置 cancel 由打开线程收尾
+  - 导出：`prepareAsync` / `prepareAsyncH` / `cancelPrepare(handle)` / `isPreparing(handle)`；`PlayerState` 追加 `Preparing`（六个旧数值不动），`handleEvent` 把 `"prepared"` 转 `Prepared`、`"error"` 含 `cancelled` 视为调用方自己的 stop，两者都走 `settleDeferred()`（先 unbind 再 destroy）
+  - 同步版 `prepare()` 保留：测试与 CLI 形状的调用方要当场答案，异步版是给 UI 用的
+  - 实测（模拟器，scratch/x1、x2、x-log）：22:28:27.504 `async open started (inst 0)` + `state idle -> preparing`（JS 线程立即返回）；22:28:29.530 在原生线程 8293 打 `network open timed out after 2000 ms (no answer from the host)`；+1.48 s 截图 UI 仍可交互、loading 环在转，+3.5 s 同一串错误文案，全程无 `THREAD_BLOCK` / AppFreeze
 - [x] 6.4 新增（fixture 暴露）：`LazyForEach` 项滚出视口时 `XComponent.onDisAppear` 不触发（实测五次 ENTER、零次 LEAVE，活动集只增不减）；`onVisibleAreaChange([0.0, 1.0], ratio > 0)` 才有配对边沿
   - `ListDemo` 已改：可见性改由 `ListItem.onVisibleAreaChange` 驱动，XComponent 只负责绑定表面；实测列表页 `item 3 ENTER → item 0 LEAVE → item 4 ENTER → item 1 LEAVE`，回滑 `item 1 ENTER → item 4 LEAVE → item 0 ENTER → item 3 LEAVE`，活动集 ~3，回滑重新起播
   - `docs/integration.md` 的最小接入片段同步改成比率回调（不再教 `onDisAppear`）

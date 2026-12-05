@@ -151,6 +151,11 @@ export struct ControlPanel {
   gestureModel: GestureModel | null = null;
   isFullscreen: boolean = false;   /* not 'fullscreen' — the component has a fullscreen() method
                                     * and the names would collide */
+  /* Task 6.3b interstitial (4.1): WHERE the three numbers come from.  Unset = native's default
+   * instance, the panel's only source before PlayerView existed; a host playing a registry
+   * instance (a list item) passes its own reader, because playbackStatus() only ever answers
+   * the default. */
+  statusOf: (() => PanelStatus) | null = null;
   @State locked: boolean = false;
 
   aboutToAppear(): void {
@@ -167,7 +172,7 @@ export struct ControlPanel {
         /* Field-for-field, not an assignment: ArkTS bans structural typing
          * (arkts-no-structural-typing), so the bridge's shape and this file's mirror of it do
          * not assign to each other — the fields are copied, which is also the honest read. */
-        const s = native.playbackStatus();
+        const s = this.statusOf ? this.statusOf() : native.playbackStatus();
         this.status = { position_us: s.position_us, buffered_us: s.buffered_us,
           duration_us: s.duration_us };
       }
