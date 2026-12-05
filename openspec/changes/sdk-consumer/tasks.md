@@ -69,8 +69,13 @@
 
 ## 7. M6 硬解面探测（D16）
 
-- [ ] 7.1 `hwProbe` 扩 `av01`/`vp9`：按现有 ladder 形状加两条；验证：真机探测结论写进集成文档（哪些编码有硬解、缓冲是否可寻址）
-- [ ] 7.2 按结论接线或记录：有可寻址硬解则接进 `decode_hw.c`，没有则该编码走软解并在文档写明；验证：接线后该编码硬解 golden 与软解一致，未接线则文档与探测结论一致
+- [x] 7.1 `hwProbe` 扩 `av01`/`vp9`：按现有 ladder 形状加两条；验证：真机探测结论写进集成文档（哪些编码有硬解、缓冲是否可寻址）
+  - 形状：`hwprobe.c` 的 mime 改成 `mime_of(codec)` 表（0 AVC / 1 HEVC / 2 AV1 / 3 VP9），`HWPROBE_CODECS` 4；napi 按 `avc/hevc/av1/vp9` 四个键出对象，`.d.ts` 与 `Internal.ets` 的 `HwProbeResult` 同步，`HwProbe.test` 四条各断言 5 步
+  - 真机（`5QV0225B26000922`，API 26，arm64-v8a，2026-12-06 00:13）：`aa test … -s class HwProbe` = `Tests run: 1, Failure: 0, Error: 0, Pass: 1`；四条全 **LADDER PASSED**（create/setcallback/configure/prepare/start 全 0），日志 scratch/hwprobe-stream.txt
+  - 结论已进 `docs/integration.md`「硬解阶梯扩到 AV1/VP9」：`video/av1`、`video/vp9` 的 mime 从 API 23 起可用；本机两个解码器都能起来
+- [x] 7.2 按结论接线或记录：有可寻址硬解则接进 `decode_hw.c`，没有则该编码走软解并在文档写明；验证：接线后该编码硬解 golden 与软解一致，未接线则文档与探测结论一致
+  - 走的是"记录"分支：阶梯过 ≠ 缓冲可寻址，1.4/2.3 的 `OH_AVBuffer_GetAddr` 仍回 NULL（`fell_back 1`），不接线
+  - VP9：软解即最终形态（1080p 116 fps，`CodecLadder`），无需硬解；AV1：硬解取不到帧、软解没链进来（`ff_av1_decoder` 只是硬解包装器），**av01 这一版不支持**；README 的"AV1 另有 dav1d"已改成实话（dav1d 只进了许可，没进解码阶梯）
 
 ## 8. M7 收尾
 

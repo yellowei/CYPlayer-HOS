@@ -25,15 +25,17 @@
  * holds 0 or -1, because CreateByMime answers NULL, not an error code — and NULL at create is
  * the framework's whole answer, so the ladder stops there. */
 #define HWPROBE_STEPS 5
+#define HWPROBE_CODECS 4
 struct hwprobe_result {
   char mime[16];                    /* what the framework's own constant said */
   int step[HWPROBE_STEPS];          /* create, setcallback, configure, prepare, start */
   int failed_at;                    /* first non-zero slot, or -1 if the ladder passed */
 };
 
-/* codec: 0 = AVC (h264), 1 = HEVC (h265) — the two D6 names.  Runs the ladder, fills `out`,
- * cleans up after itself (stop only if start succeeded, then destroy, then destroy the
- * format).  One call per codec, no shared state — the test runs both. */
+/* codec: 0 = AVC (h264), 1 = HEVC (h265), 2 = AV1, 3 = VP9.  AVC/HEVC were D6's; the last two
+ * were task 7.1's question (an answer of "no decoder" is failed_at 0 at create).  Runs the
+ * ladder, fills `out`, cleans up after itself (stop only if start succeeded, then destroy, then
+ * destroy the format).  One call per codec, no shared state — the test runs all four. */
 void hwprobe_run(struct hwprobe_result *out, int codec);
 
 #endif /* CYPLAYER_HWPROBE_H */

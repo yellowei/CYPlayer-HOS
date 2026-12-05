@@ -42,7 +42,10 @@ PlayerView({ src: url, active: this.vis[i] })
 ## 已知限制（先读这段）
 
 - `ftp://`、`sftp://`、mpd/DASH **未接**（libssh/libxml2 交叉编译还没做）；遇到会以"不支持的协议"失败。
-- **硬解未接**：当前全部走软解。AV1 另有 dav1d；4K 高码率请按软解预算。
+- **硬解未接**：当前全部走软解。真机上 AVC/HEVC/AV1/VP9 四个解码器都能起来（`hwProbe` 2026-12-06 全
+  PASS），但框架不交应用可寻址缓冲，取不到帧——这是平台约束，不是开关没打开；4K 高码率请按软解预算。
+- **AV1 不能播**：这一版 `libavcodec.a` 里没有软件 AV1 解码器（只有 `av1dec` 硬解包装器），dav1d 只进了
+  许可还没链进解码阶梯；硬解那条又被上一条挡住。要支持 av01 得单独做 dav1d 交叉编译 + 静态链入。
 - ABI：分发包只有 `arm64-v8a`。仓库的调试构建另带 `x86_64` 给模拟器，用 `scripts/pack.ps1` 裁掉。
 - 实例上限 8、表面槽 8，超了报 `the surface registry is full`。
 - 兼容 SDK：`compatibleSdkVersion 26.0.0`。

@@ -34,6 +34,18 @@ static void on_new_output(OH_AVCodec *codec, uint32_t index, OH_AVMemory *data, 
   (void)codec; (void)index; (void)data; (void)userData;
 }
 
+/* codec index -> the framework's own mime constant.  Two names were D6's (AVC/HEVC); 7.1 added
+ * AV1 and VP9 because the same question ("does THIS device bring a decoder up?") decides whether
+ * those two encodings can ever leave software.  The strings are the SDK's, not ours. */
+static const char *mime_of(int codec) {
+  switch (codec) {
+    case 1: return OH_AVCODEC_MIMETYPE_VIDEO_HEVC;
+    case 2: return OH_AVCODEC_MIMETYPE_VIDEO_AV1;
+    case 3: return OH_AVCODEC_MIMETYPE_VIDEO_VP9;
+    default: return OH_AVCODEC_MIMETYPE_VIDEO_AVC;
+  }
+}
+
 void hwprobe_run(struct hwprobe_result *out, int codec) {
   OH_AVCodecAsyncCallback cb = { on_error, on_stream_changed, on_need_input, on_new_output };
   OH_AVCodec *dec;
@@ -44,7 +56,7 @@ void hwprobe_run(struct hwprobe_result *out, int codec) {
   memset(out, 0, sizeof *out);
   out->failed_at = -1;
 
-  mime = (codec == 1) ? OH_AVCODEC_MIMETYPE_VIDEO_HEVC : OH_AVCODEC_MIMETYPE_VIDEO_AVC;
+  mime = mime_of(codec);
   snprintf(out->mime, sizeof out->mime, "%s", mime);
 
   out->step[0] = -1;

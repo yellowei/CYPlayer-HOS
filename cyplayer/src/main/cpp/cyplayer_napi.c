@@ -707,20 +707,23 @@ static napi_value decodeStream(napi_env env, napi_callback_info info) {
   #undef NARG
 }
 
-/* hwProbe() — task 2.3's spike.  Runs hwprobe.h's ladder for AVC and HEVC on this device and
- * reports each step's result; the hilog line is the answer the test is really after.  No
- * arguments — the question is about the device, not about a caller's choice. */
+/* hwProbe() — task 2.3's spike, grown by 7.1.  Runs hwprobe.h's ladder for AVC, HEVC, AV1 and
+ * VP9 on this device and reports each step's result; the hilog line is the answer the test is
+ * really after.  No arguments — the question is about the device, not about a caller's choice. */
 static napi_value hwProbe(napi_env env, napi_callback_info info) {
   static const char *const STEPS[HWPROBE_STEPS] = {
     "create", "setcallback", "configure", "prepare", "start"
   };
+  /* The object keys, in codec order (hwprobe.h).  7.1 added av1/vp9: the same question, asked
+   * of the two encodings whose hardware path the SDK only exposes from API 23. */
+  static const char *const KEYS[HWPROBE_CODECS] = { "avc", "hevc", "av1", "vp9" };
   struct hwprobe_result r;
   napi_value out, codec_obj, arr, item;
   int c, i;
 
   (void)info;
   napi_create_object(env, &out);
-  for (c = 0; c < 2; c++) {
+  for (c = 0; c < HWPROBE_CODECS; c++) {
     hwprobe_run(&r, c);
     if (r.failed_at < 0)
       OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
@@ -744,7 +747,7 @@ static napi_value hwProbe(napi_env env, napi_callback_info info) {
     }
     napi_set_named_property(env, codec_obj, "steps", arr);
     set_i32(env, codec_obj, "failed_at", r.failed_at);
-    napi_set_named_property(env, out, c == 1 ? "hevc" : "avc", codec_obj);
+    napi_set_named_property(env, out, KEYS[c], codec_obj);
   }
   return out;
 }

@@ -123,6 +123,10 @@ export interface HwProbeCodec {
 export interface HwProbeResult {
   avc: HwProbeCodec;
   hevc: HwProbeCodec;
+  /* task 7.1 — the two encodings the SDK exposes decoders for from API 23 (mime video/av01 and
+   * video/vp9).  A "no decoder here" answer is failed_at 0 at create. */
+  av1: HwProbeCodec;
+  vp9: HwProbeCodec;
 }
 
 export function hwProbe(): HwProbeResult;

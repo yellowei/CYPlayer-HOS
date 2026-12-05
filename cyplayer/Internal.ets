@@ -70,6 +70,9 @@ export interface HwProbeCodec {
 export interface HwProbeResult {
   avc: HwProbeCodec;
   hevc: HwProbeCodec;
+  /* task 7.1 — AV1 and VP9 join the ladder (mime video/av01, video/vp9). */
+  av1: HwProbeCodec;
+  vp9: HwProbeCodec;
 }
 
 export function hwProbe(): HwProbeResult {

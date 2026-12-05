@@ -541,6 +541,27 @@ spec 的「硬解开关」是条件式写法：*在系统硬件解码器提供�
 复跑记录（2026-12-04，模拟器）：HwProbe 1/1、HwDecode 3/3 绿（该套件跑完时测试 ability 会
 报一句 `onDestroy unexpectedly`，不影响 3/3 的结果行；首跑曾中途被杀，见上文整套不稳定的记录）。
 
+## 硬解阶梯扩到 AV1/VP9（任务 7.1/7.2，2026-12-06，真机 DEL-AL20）
+
+`hwProbe` 的阶梯按 D6 的形状原样加了两条（`video/av01`、`video/vp9`，SDK 里这两个 mime 从 API 23
+才有）。真机（`5QV0225B26000922`，API 26，arm64-v8a）实跑 `aa test … -s class HwProbe`：
+`Tests run: 1, Failure: 0, Error: 0, Pass: 1`，日志（scratch/hwprobe-stream.txt）：
+
+| 编码 | create | setcallback | configure | prepare | start | 结论 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `video/avc` | 0 | 0 | 0 | 0 | 0 | LADDER PASSED |
+| `video/hevc` | 0 | 0 | 0 | 0 | 0 | LADDER PASSED |
+| `video/av1` | 0 | 0 | 0 | 0 | 0 | LADDER PASSED |
+| `video/vp9` | 0 | 0 | 0 | 0 | 0 | LADDER PASSED |
+
+**7.2 的落点：不接线，写进文档。** 阶梯过只说明"这个设备有这个解码器"，不说明"交得出应用可寻址的
+帧"——上表那节 1.4/2.3 的结论没有被推翻：真机上 `OH_AVBuffer_GetAddr` 仍回 NULL，硬解取帧照旧
+`fell_back 1`。所以：
+
+- **VP9**：走软解就是最终形态，1080p 116 fps（`CodecLadder` 表），无需硬解。
+- **AV1**：硬解有解码器但取不到帧；软解根本没链进来（`ff_av1_decoder` 只是硬解包装器）。两条路都
+  不通，**av01 这一版不支持**，要支持得单独做 dav1d 交叉编译 + 静态链入（README 已知限制同款措辞）。
+
 ## 编解码阶梯：软解实时性与 AV1 的硬结论（任务 1.5）
 
 夹具：`tests/ladder/gen.py` 生成 6 条 4 s / 24 fps 素材（1080p 与 4K × H.265 / VP9 / AV1，
