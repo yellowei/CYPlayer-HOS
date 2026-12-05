@@ -1,0 +1,10 @@
+# The artifact under test is rebuilt by scripts/build.ps1 from the player repo —
+# committing 20 MB of binary per rebuild would make every diff useless.
+/libs/*.har
+# Machine-local signing material (see scripts/build.ps1).
+/signing.local.json
+/.hvigor
+**/oh_modules
+**/build
+# The lock pins the local .har's integrity hash, which changes on every rebuild.
+**/oh-package-lock.json5

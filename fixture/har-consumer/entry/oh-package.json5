@@ -1,0 +1,11 @@
+{
+  "name": "entry",
+  "version": "1.0.0",
+  "description": "Minimal consumer — the only dependency is the packaged HAR",
+  "main": "",
+  "author": "",
+  "license": "",
+  "dependencies": {
+    "@cy/harmonyos-player": "file:../libs/cyplayer.har"
+  }
+}

@@ -38,8 +38,15 @@
 
 ## 6. M5 消费方 fixture（D19）
 
-- [ ] 6.1 独立工程：`ohpm install` 装 HAR + 最小接入页（十几行），不依赖本仓库 demo 或测试模块；验证：干净环境安装、构建通过
-- [ ] 6.2 三条断言：本地起播、网络起播、列表回滑恢复；验证：三条断言绿，作为"能用到别的项目"的可执行证明
+- [x] 6.1 独立工程：`ohpm install` 装 HAR + 最小接入页（十几行），不依赖本仓库 demo 或测试模块；验证：干净环境安装、构建通过
+  - 落点 `fixture/har-consumer`：`entry/oh-package.json5` 只有一条 `file:../libs/cyplayer.har`，无源路径、无本仓库模块；HAR 19.78 MB → HAP 42.00 MB，`ohpm install` + `assembleHap` 一次通过
+  - 包名沿用 `com.example.cyplayer`：本机调试证书按包名+三台 UDID 绑定，换包名装不上；换签名即可换包名（证书的性质，不是 SDK 的）
+- [x] 6.2 三条断言：本地起播、网络起播、列表回滑恢复；验证：三条断言绿，作为"能用到别的项目"的可执行证明
+  - 本地：`local -> local: playing` + 画面正立配色正确（scratch/f4.jpeg）
+  - 网络：`network -> network: playing`，帧在推进（scratch/f6.jpeg）；片源是本机 `range_server.py` 的 http
+  - 列表：ENTER/LEAVE 成对，item 0 离开后再进入重新起播（`item 0 LEAVE` 22:03:34 → `item 0 ENTER` 22:04:36，scratch/g6.jpeg）
+- [ ] 6.3 新增（fixture 暴露）：网络源的 `prepare()` 在 JS 线程上同步阻塞——DNS 黑洞（googleapis → 198.18.0.251）时卡满 6 s，被系统按 `THREAD_BLOCK_6S` 杀掉。要么给打开加超时/中断回调，要么把 prepare 移出 UI 线程；验证：黑洞源下页面不冻结，错误在 1–2 s 内以事件返回
+- [ ] 6.4 新增（fixture 暴露）：`LazyForEach` 项滚出视口时 `XComponent.onDisAppear` 不触发（实测五次 ENTER、零次 LEAVE，活动集只增不减）；`onVisibleAreaChange([0.0, 1.0], ratio > 0)` 才有配对边沿。`ListDemo` 仍用 onDisAppear，要按这个结论复核（4.2 的回收契约也写的是 onLoad/onDisappear）
 
 ## 7. M6 硬解面探测（D16）
 

@@ -811,3 +811,44 @@ XComponent({ id: 'item_' + i, type: XComponentType.SURFACE, controller: ctrl })
 **边界**：实例上限 8、表面槽 8（`the surface registry is full` 是这条的文案）；超过时
 `bindSurface` 抛错。列表场景请给 `List` 设 `cachedCount`，别让 LazyForEach 一次物化十个
 item——`docs/integration.md` 的「列表舞台"一闪一闪"」一节是这条的实测记录。
+
+## 消费方 fixture：打包 HAR 装进另一个工程（2026-12-05，模拟器）
+
+`fixture/har-consumer` 是一个只用打包产物的独立工程：`entry/oh-package.json5` 里唯一
+一条依赖是 `"@cy/harmonyos-player": "file:../libs/cyplayer.har"`，没有源路径、没有本仓库
+的模块、没有 `Internal.ets`。它回答的问题不是"库能不能跑"，而是"别人装进去能不能用"。
+
+数字：HAR 19.78 MB → 消费方 HAP 42.00 MB；`ohpm install` 一次通过，`assembleHap`
+一次通过，装到模拟器起播。包名沿用 `com.example.cyplayer`，因为本机调试证书是按包名 +
+三台 UDID 绑定的（换包名要重签，是证书的性质，不是 SDK 的）。
+
+三条断言（一条页面三个区）：
+
+| 断言 | 证据 | 结论 |
+| --- | --- | --- |
+| 本地起播 | `local -> local: playing`，画面正立、配色正确 | 绿 |
+| 网络起播 | `network -> network: playing`，帧在推进 | 绿（片源是本机 `range_server.py` 的 http） |
+| 列表回滑恢复 | `item 0 LEAVE` → `item 0 ENTER` 后重新起播，活动集维持在 ~3 | 绿 |
+
+这个 fixture 当场找出三件事，两件是消费方必须知道的：
+
+**1. 网络源的 `prepare()` 在 JS 线程上同步阻塞。** 这台机器的 DNS 把
+`commondatastorage.googleapis.com` 指到 198.18.0.251，`prepare()` 卡满六秒，系统按
+`THREAD_BLOCK_6S` 把整个应用杀了——界面不是"转圈"，是直接死。公共 API 目前只有同步
+prepare；给打开加超时/中断回调，或者把 prepare 移出 UI 线程，是 M4 之后必须补的一项
+（tasks 6.3）。
+
+**2. HTTP 服务器不支持 `Range` 时，播放会在 1 ms 内"完成"。** `python -m http.server`
+对一切请求答 200、无视 `Range`；MP4 的 moov 在文件尾，seek 失败，播放器在 `playing`
+之后 1 ms 报 `completed`。换成带 206 的服务（`fixture/har-consumer/scripts/range_server.py`）
+后正常。这不是库的 bug，但消费方一定会踩，文档要写。
+
+**3. `XComponent.onDisAppear` 不是可靠的"滚出视口"信号。** 六项列表滚到底，日志是五次
+ENTER、零次 LEAVE——活动实例只增不减，到 8 就撞上限。换成
+`onVisibleAreaChange([0.0, 1.0], (_, ratio) => setVisible(i, ratio > 0))` 之后边沿才配对，
+滚回来时 item 0 重新 ENTER 并起播。`ListDemo` 与 4.2 的回收契约都还写着
+`onLoad/onDisAppear`，要按这条复核（tasks 6.4）。
+
+复现：播放器仓库 `./scripts/build.ps1` → `cd fixture/har-consumer` → `./scripts/build.ps1`
+→ 装 HAP；网络断言先起 `python scripts/range_server.py 8123 entry/src/main/resources/rawfile`，
+URL 用 `http://10.0.2.2:8123/golden.mp4`（真机换宿主 LAN 地址）。

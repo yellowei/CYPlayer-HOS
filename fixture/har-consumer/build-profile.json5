@@ -1,0 +1,50 @@
+{
+  // A consumer project, deliberately bare: no signing material tracked and no
+  // source path into the player repo.  The only dependency is the packaged
+  // artifact in libs/cyplayer.har (entry/oh-package.json5), which is what any
+  // other project would get from `ohpm install @cy/harmonyos-player`.
+  //
+  // The bundle name has to match this machine's debug profile (it is bound to one
+  // bundle name and three device ids), so installing this fixture replaces the
+  // demo build on the device.  That is a property of the certificate, not of the
+  // SDK; a real consumer signs with its own profile.
+  "app": {
+    "products": [
+      {
+        "name": "default",
+        "signingConfig": "default",
+        "compatibleSdkVersion": "26.0.0",
+        "targetSdkVersion": "26.0.0",
+        "runtimeOS": "HarmonyOS",
+        "buildOption": {
+          "strictMode": {
+            "caseSensitiveCheck": true,
+            "useNormalizedOHMUrl": true
+          }
+        }
+      }
+    ],
+    "buildModeSet": [
+      {
+        "name": "debug"
+      },
+      {
+        "name": "release"
+      }
+    ]
+  },
+  "modules": [
+    {
+      "name": "entry",
+      "srcPath": "./entry",
+      "targets": [
+        {
+          "name": "default",
+          "applyToProducts": [
+            "default"
+          ]
+        }
+      ]
+    }
+  ]
+}

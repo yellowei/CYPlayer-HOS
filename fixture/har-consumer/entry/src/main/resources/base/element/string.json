@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "Consumes @cy/harmonyos-player as a packaged HAR"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "HAR consumer fixture"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "HAR consumer"
+    }
+  ]
+}
