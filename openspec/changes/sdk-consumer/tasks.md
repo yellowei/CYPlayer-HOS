@@ -80,6 +80,11 @@
 ## 8. M7 收尾
 
 - [ ] 8.1 全套回归：ohosTest、协议回归、fixture、真机三笔账；验证：全绿或每处不绿都有记录的处置结论
+  - 真机账（2026-12-06，`5QV0225B26000922`，`scripts/build.ps1 test` 的 ohosTest HAP）：**先踩到一个假红**——`aa test` 的每用例默认超时是 5 s，14 个"设计上就要睡 2–6 s"的用例全报 `execute timeout 5000ms`（整套 76 过 / 7 败 / 14 错）；加 `-s timeout 60000` 后 14 条全绿（MultiInstance 0/6 → 6/6）。**这台机器跑测必须带 `-s timeout 60000`**
+  - 逐套（60 s）：HwProbe 1/1、HwDecode 3/3（修了设备分支的"必须硬解"假设）、MultiInstance 6/6（含 `recycle_resumes_at_the_survived_position`）、StateMachine 5/5、ControlPanel 3/3、KernelA 4/4、Concurrency 2/2、FfMain 3/3、AudioTrack 2/2、ClaritySwitch 1/1、Subtitles 5/5、PublicSurface 2/2
+  - 真红 5 条、全是既有账：GoldenDecode 3/4（`audio frame[7]` arm64 ≠ x86 基线）、Screenshot 1/3（GL 回读 `center 1024/1024`、两路径 40.5/255）、ProtocolRegression 5/7（HLS `resume lagged (0 us)`、`smbp` socket `Operation not permitted(1)`）
+  - 未完成 2 套：RssTiers / ListScene 是长测量，60 s 不够、240 s runner 无 RESULT 行；真机沿用 2026-11-07 的账（RSS 100–250 KB/cycle、FD 容忍线），模拟器账不变
+  - 与 2026-11-07 那轮相比，"live reconfiguration 真机不全恢复"六条本轮未复现（race/track/clarity/live-switch 全绿）；只记事实，不追认因果
 - [ ] 8.2 验收记录加"消费面"列：公共 API、组件、自包含、协议、fixture 逐项列出状态与证据；验证：记录与实测一致
 - [x] 8.3 新增（分发体检，2026-12-05）：HAR 是 gzip 过的 tar，拆开量构成——`libs/x86_64` 21.66 MB、`libs/arm64-v8a` 18.94 MB、其余 0.35 MB；两个 `.so` 都已 strip（无 `.debug_*`/`.symtab`），体积是代码本身。`scripts/pack.ps1` 重打包出 arm64 单 ABI：HAR 19.80 → **9.37 MB（−52.7%）**，消费方 HAP 42.08 → **20.25 MB（−51.9%）**，HAP 的 `libs/` 只剩一个 ABI。未证：裁剪版在 x86_64 模拟器上跑不起来，运行要真机
 - [x] 8.4 新增（发布准备，2026-12-05）：`README.md`（三行接入、能力表、已知限制、构建命令）+ `CHANGELOG.md`（1.0.0 一条，写"能不能用"的变化）；`./scripts/build.ps1 release` 出 release 字节码的 HAR（`debug:false`，`modules.abc` 179 → 101 KB，`pack.ps1` 后 19.76 → **9.33 MB**，fixture HAP 41.87 → **20.06 MB**）；`PublicSurface.test.ets` 把"导出清单 = 文档表"变成测试（58 个运行期名 + 三个必须不在的名字），模拟器实测 `Tests run: 2, Failure: 0, Error: 0, Pass: 2`
