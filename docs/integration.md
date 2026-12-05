@@ -1047,3 +1047,23 @@ cd fixture/har-consumer
 
 **这条没证到的**：arm64-only 的包在 x86_64 模拟器上跑不起来，所以只在构建期验过（`ohpm install`
 与 `assembleHap` 接受它、HAP 的 `libs/` 只有一个 ABI），**运行**要在真机上验。
+
+## 试发布：`ohpm publish` 走到哪一步（2026-12-05）
+
+`ohpm publish` 没有 `--dry-run`，所以拿一个关着的本地 registry 试了一遍
+（`--publish_registry http://127.0.0.1:1`）：本地校验跑完了，才卡在凭据上。
+
+| 阶段 | 结果 |
+| --- | --- |
+| 拆包与文件清单 | 通过：30 个文件、解包 19.1 MB，逐个列了大小 |
+| `shasum` / `integrity` | 算出：`sha512-qK5ybZaFg1Zm…` |
+| 包校验 | 一条警告：**"the har file contains source code, which may cause code asset leakage"**——`src/main` 这个 sourceRoot 会随包（`src/main/module.json`、`src/main/cpp/types/.../Index.d.ts`、各 `.d.ets`），字节码 HAR 的通病，不是本包特有 |
+| 上传 | 停：`00609002 Key Path Is Empty Or NotFound`——要 `.ohpmrc` 里的 `key_path`/`publish_id`（registry 账号），这台机器没有 |
+
+两个观察，留给正式发布那天：
+
+- 包里 `src/main/module.json` 的 `app.bundleName` 是 demo 的 `com.example.cyplayer`。HAR 被宿主
+  合并时这个 `app` 块按说不参与，但公开仓库里挂一个别的 bundle 名不好看；要清就得给库单独一份
+  `AppScope`，属于结构调整，没在这次做。**未验证**是否影响安装（fixture 与库同名，证不了）。
+- `metadata.nativeDebugSymbol: true` 在 release 构建里也在。`.so` 本身已无 `.debug_*`/`.symtab`
+  （见上一节），所以它指的是"另存了符号文件"，不影响发布体积。
