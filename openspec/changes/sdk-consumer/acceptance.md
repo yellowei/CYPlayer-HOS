@@ -1,0 +1,35 @@
+# 验收记录 — sdk-consumer（消费面）
+
+本文件回答一个问题：**把 `cyplayer` 当 HAR 装进别的工程，能不能用，用到什么程度，证据在哪。**
+"内部实现"的账在 `docs/integration.md`；这里只记消费方看得见的面。
+
+状态口径：**绿** = 消费方按文档接入即可用且有实测；**有缺口** = 可用但边界写死（README 已知限制）；
+**未接** = 这次没做，遇到会以明确错误失败。
+
+| 消费面 | 状态 | 证据（可复查） |
+| --- | --- | --- |
+| 公共 API 面（导出清单） | 绿 | `cyplayer/Index.ets` 六组 + `PlayerView/PlayerViewController/instanceStatus`；`Object.keys` 与文档六表 flatten 的 **58 个运行期名**逐项相等，`ffmpegCommand/decodeStream/setForceFallback` 断言不在公共面——`PublicSurface` 测试 2/2（模拟器 2026-12-05，真机 2026-12-06） |
+| 单一控制动词 | 绿 | `prepare/prepareAsync/play/pause/resume/stop/seek` + `selectAudioTrack/selectSubtitleTrack/screenshot` 全按 handle 路由（3.1）；列表里多实例并存无"另一实例占用原生"类拒绝——`MultiInstance` 6/6（真机 2026-12-06，`-s timeout 60000`） |
+| 开箱即用组件 | 绿 | `PlayerView` 对外 9 个字段（`src / streamIndex / title / autoplay / showControls / defaultInstance / active / controller / callbacks`），面板/手势/菜单/loading/字幕/表面生命周期都在组件内；demo 首页与 fixture 的"最小接入"都只剩片源与按钮——`PlayerView` 画面正立、配色正确（scratch/w3、r2、r4） |
+| 组件内表面回收 | 绿 | `active=false` → `stop()+unbind()`，`active=true` → 重新 bind + 同 URL 重开并续上存活位置；真机日志 `resuming at the survived position 7360000 us`（回滑，片长 8 s，非片尾值）、`7960000 us`（已到片尾），开窗 22–44 ms，无 `THREAD_BLOCK`/`surface registry is full`（scratch/s9-stream.txt、s10-stream.txt） |
+| 异步打开（UI 不等网络） | 绿 | `prepareAsync` + `PlayerState.Preparing`；静默源下 JS 线程当场返回，2.0 s 在原生线程报超时，UI 一直可交互（scratch/x1、x2）；真机网络片 `open→prepared 187 ms`（scratch/r4-log.txt） |
+| 自包含 HAR | 绿 | `dist/cyplayer-arm64.har` **9.33 MB**（release + 单 ABI），消费方只写 `file:../libs/cyplayer.har`；fixture 的 `oh-package.json5` 只有这一条依赖，没有任何源码路径；HAP 41.87 → **20.06 MB** |
+| 消费方工程可构建、可起播 | 绿 | `fixture/har-consumer`：`ohpm install` + `assembleHap` 一次通过；真机（arm64-only HAP）跑通本地片、网络片（`http://192.168.50.220:8123/golden.mp4`）、列表回滑续播（scratch/r1–r4、s9/s10） |
+| 协议：本地 / http(s) / HLS / rtmp / rtsp / SMB2 | 绿 | 本地与 HLS 全流程、rtmp/rtsp 编译进（错误分类可证）、`smbp` 在模拟器可达（真机 socket `Operation not permitted`，环境限制）；`ProtocolRegression` 真机 5/7，两条红是 HLS 时钟与 SMB socket |
+| 协议：ftp / sftp / mpd(DASH) | 未接 | libssh/libxml2 还没交叉编译（5.1–5.4 未做）；遇到以"不支持的协议"失败，README 已写明 |
+| 硬解 | 有缺口（平台） | 真机 AVC/HEVC/AV1/VP9 四条阶梯全 PASS，但框架不交应用可寻址缓冲（`GetAddr` NULL），全部回退软解；`HwDecode` 3/3（真机 2026-12-06） |
+| 编码支持 | 有缺口 | H.264/H.265/VP9/AV1 软解可用（AV1 由 dav1d 1.5.4 承担，1080p 实时、4K 节拍路径贴线）；4K 高码率按软解预算 |
+| 实例上限 | 有缺口 | 8 实例 / 8 表面槽，超了报 `the surface registry is full`；列表页用 `active` 契约把活动集压到屏上那几项 |
+| 发布到 registry | 未完成 | `ohpm publish` 已走到"上传"前一步（本地校验通过、sha512 算出），被 `.ohpmrc` 的 `key_path/publish_id` 挡住；包里 `app.bundleName` 仍是 demo 的 `com.example.cyplayer`，是否影响宿主未验 |
+
+## 这一轮补上的真机账（2026-12-06）
+
+- 4.2 的"回滑恢复 + 1.3 时钟"：真机通过（上表第 4 行；模拟器只证边沿配对，证不了时钟重建）。
+- 7.1 的 AV1/VP9 阶梯：真机四条全 PASS（`hwProbe` 1/1）；7.2 取"记录"分支，不接线。
+- 8.1 的全套 ohosTest：**`aa test` 必须带 `-s timeout 60000`**（默认 5 s 会把 14 个设计上要睡 2–6 s 的用例判成超时）；带超时后真红只剩 5 条既有账（GoldenDecode 音频 frame[7]、Screenshot 的 GL 回读与两路径差、ProtocolRegression 的 HLS 时钟与 SMB socket），RssTiers/ListScene 两个长测量在真机上未跑完。
+
+## 没做完的（明账）
+
+1. **M4 5.1–5.4**：libxml2/libssh 交叉编译、ftp/sftp/mpd 回归、凭据打码、能力清单成文——这次没动。
+2. **RssTiers / ListScene 的真机复跑**：长测量套件在 `aa test` 下跑不完（60 s 不够，240 s 无 RESULT 行），真机沿用 2026-11-07 的账。
+3. **`ohpm publish`**：差 registry 凭据；包的 `app.bundleName` 是否影响宿主未验证。

@@ -85,7 +85,9 @@
   - 真红 5 条、全是既有账：GoldenDecode 3/4（`audio frame[7]` arm64 ≠ x86 基线）、Screenshot 1/3（GL 回读 `center 1024/1024`、两路径 40.5/255）、ProtocolRegression 5/7（HLS `resume lagged (0 us)`、`smbp` socket `Operation not permitted(1)`）
   - 未完成 2 套：RssTiers / ListScene 是长测量，60 s 不够、240 s runner 无 RESULT 行；真机沿用 2026-11-07 的账（RSS 100–250 KB/cycle、FD 容忍线），模拟器账不变
   - 与 2026-11-07 那轮相比，"live reconfiguration 真机不全恢复"六条本轮未复现（race/track/clarity/live-switch 全绿）；只记事实，不追认因果
-- [ ] 8.2 验收记录加"消费面"列：公共 API、组件、自包含、协议、fixture 逐项列出状态与证据；验证：记录与实测一致
+- [x] 8.2 验收记录加"消费面"列：公共 API、组件、自包含、协议、fixture 逐项列出状态与证据；验证：记录与实测一致
+  - 落点 `openspec/changes/sdk-consumer/acceptance.md`：13 行消费面表（导出面 58 名 / 单一动词 / 组件 / 回收续播 / 异步打开 / 自包含 HAR 9.33 MB / fixture / 六协议 / 三协议未接 / 硬解 / 编码 / 实例上限 / 发布），每行带可复查证据（文件、日志名、测试类与日期）
+  - 三档口径写死：绿 = 按文档接入即可用且有实测；有缺口 = 可用但边界写死；未接 = 遇到以明确错误失败；末尾列"没做完的"三项（M4、RssTiers/ListScene 真机、ohpm publish 凭据）
 - [x] 8.3 新增（分发体检，2026-12-05）：HAR 是 gzip 过的 tar，拆开量构成——`libs/x86_64` 21.66 MB、`libs/arm64-v8a` 18.94 MB、其余 0.35 MB；两个 `.so` 都已 strip（无 `.debug_*`/`.symtab`），体积是代码本身。`scripts/pack.ps1` 重打包出 arm64 单 ABI：HAR 19.80 → **9.37 MB（−52.7%）**，消费方 HAP 42.08 → **20.25 MB（−51.9%）**，HAP 的 `libs/` 只剩一个 ABI。未证：裁剪版在 x86_64 模拟器上跑不起来，运行要真机
 - [x] 8.4 新增（发布准备，2026-12-05）：`README.md`（三行接入、能力表、已知限制、构建命令）+ `CHANGELOG.md`（1.0.0 一条，写"能不能用"的变化）；`./scripts/build.ps1 release` 出 release 字节码的 HAR（`debug:false`，`modules.abc` 179 → 101 KB，`pack.ps1` 后 19.76 → **9.33 MB**，fixture HAP 41.87 → **20.06 MB**）；`PublicSurface.test.ets` 把"导出清单 = 文档表"变成测试（58 个运行期名 + 三个必须不在的名字），模拟器实测 `Tests run: 2, Failure: 0, Error: 0, Pass: 2`
 
