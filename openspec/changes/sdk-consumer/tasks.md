@@ -75,7 +75,7 @@
   - 结论已进 `docs/integration.md`「硬解阶梯扩到 AV1/VP9」：`video/av1`、`video/vp9` 的 mime 从 API 23 起可用；本机两个解码器都能起来
 - [x] 7.2 按结论接线或记录：有可寻址硬解则接进 `decode_hw.c`，没有则该编码走软解并在文档写明；验证：接线后该编码硬解 golden 与软解一致，未接线则文档与探测结论一致
   - 走的是"记录"分支：阶梯过 ≠ 缓冲可寻址，1.4/2.3 的 `OH_AVBuffer_GetAddr` 仍回 NULL（`fell_back 1`），不接线
-  - VP9：软解即最终形态（1080p 116 fps，`CodecLadder`），无需硬解；AV1：硬解取不到帧、软解没链进来（`ff_av1_decoder` 只是硬解包装器），**av01 这一版不支持**；README 的"AV1 另有 dav1d"已改成实话（dav1d 只进了许可，没进解码阶梯）
+  - VP9：软解即最终形态（1080p 116 fps，`CodecLadder`），无需硬解；AV1：硬解取不到帧不接线，软解由 dav1d 1.5.4 承担（`ff_libdav1d_decoder` 在 `.so` 里，1080p 实时、4K 节拍路径贴线，见 `dav1d-av1` 变更的记录）——早先"没有软件 AV1 解码器"是 dav1d 之前的结论，已作废
 
 ## 8. M7 收尾
 
