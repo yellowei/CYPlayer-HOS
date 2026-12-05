@@ -27,6 +27,7 @@
 - 4.2 的"回滑恢复 + 1.3 时钟"：真机通过（上表第 4 行；模拟器只证边沿配对，证不了时钟重建）。
 - 7.1 的 AV1/VP9 阶梯：真机四条全 PASS（`hwProbe` 1/1）；7.2 取"记录"分支，不接线。
 - 8.1 的全套 ohosTest：**`aa test` 必须带 `-s timeout 60000`**（默认 5 s 会把 14 个设计上要睡 2–6 s 的用例判成超时）；带超时后真红只剩 5 条既有账（GoldenDecode 音频 frame[7]、Screenshot 的 GL 回读与两路径差、ProtocolRegression 的 HLS 时钟与 SMB socket），RssTiers/ListScene 两个长测量在真机上未跑完。
+- 模拟器整套：**97 项 / 93 过 / 4 非绿**（`three_tier_slope_is_measurable` 超时、`recycle_cycles_come_back_to_baseline` 的 FD 账、HLS 时钟、SMB 不可达——全部既有或环境）。第一次跑在 AudioTrack 处崩了：`decodeStream` 的音频校验和给 `swr_convert` 传单元素指针数组，立体声 planar 帧读栈垃圾（x86_64 SIGSEGV）；改成传整份 `extended_data` 后 AudioTrack 2/2（两台机器），mono 的校验和一位没变。
 
 ## 没做完的（明账）
 

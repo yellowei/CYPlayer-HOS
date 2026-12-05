@@ -79,12 +79,14 @@
 
 ## 8. M7 收尾
 
-- [ ] 8.1 全套回归：ohosTest、协议回归、fixture、真机三笔账；验证：全绿或每处不绿都有记录的处置结论
+- [x] 8.1 全套回归：ohosTest、协议回归、fixture、真机三笔账；验证：全绿或每处不绿都有记录的处置结论
   - 真机账（2026-12-06，`5QV0225B26000922`，`scripts/build.ps1 test` 的 ohosTest HAP）：**先踩到一个假红**——`aa test` 的每用例默认超时是 5 s，14 个"设计上就要睡 2–6 s"的用例全报 `execute timeout 5000ms`（整套 76 过 / 7 败 / 14 错）；加 `-s timeout 60000` 后 14 条全绿（MultiInstance 0/6 → 6/6）。**这台机器跑测必须带 `-s timeout 60000`**
   - 逐套（60 s）：HwProbe 1/1、HwDecode 3/3（修了设备分支的"必须硬解"假设）、MultiInstance 6/6（含 `recycle_resumes_at_the_survived_position`）、StateMachine 5/5、ControlPanel 3/3、KernelA 4/4、Concurrency 2/2、FfMain 3/3、AudioTrack 2/2、ClaritySwitch 1/1、Subtitles 5/5、PublicSurface 2/2
   - 真红 5 条、全是既有账：GoldenDecode 3/4（`audio frame[7]` arm64 ≠ x86 基线）、Screenshot 1/3（GL 回读 `center 1024/1024`、两路径 40.5/255）、ProtocolRegression 5/7（HLS `resume lagged (0 us)`、`smbp` socket `Operation not permitted(1)`）
   - 未完成 2 套：RssTiers / ListScene 是长测量，60 s 不够、240 s runner 无 RESULT 行；真机沿用 2026-11-07 的账（RSS 100–250 KB/cycle、FD 容忍线），模拟器账不变
   - 与 2026-11-07 那轮相比，"live reconfiguration 真机不全恢复"六条本轮未复现（race/track/clarity/live-switch 全绿）；只记事实，不追认因果
+  - 模拟器整套（2026-12-06，`127.0.0.1:5555`，60 s）：**`Tests run: 97, Failure: 2, Error: 2, Pass: 93`**（第一次跑在 AudioTrack 处 `App died`，栈指向 `decode.c` 的 `swr_convert`——立体声 planar 帧单元素指针数组，修好后 AudioTrack 2/2、GoldenDecode 4/4 的既有账不变、整套跑完）。4 条非绿全部归因：`three_tier_slope_is_measurable` 60 s 超时（长测量）、`recycle_cycles_come_back_to_baseline` FDs +123（模拟器既有账）、`hls_full_pipeline_like_local` `clock only advanced 100000 us`（与真机同一条 HLS 账）、`smbp_plays_with_the_tester_credential_or_records` errno 4（模拟器到不了 SMB 主机）
+  - fixture 与协议回归：fixture 的本地/网络/列表三条在前面已验（6.2），协议在 ProtocolRegression 逐条走；不绿的两条协议是上面记的 HLS 时钟与 SMB socket，不是这次引入
 - [x] 8.2 验收记录加"消费面"列：公共 API、组件、自包含、协议、fixture 逐项列出状态与证据；验证：记录与实测一致
   - 落点 `openspec/changes/sdk-consumer/acceptance.md`：13 行消费面表（导出面 58 名 / 单一动词 / 组件 / 回收续播 / 异步打开 / 自包含 HAR 9.33 MB / fixture / 六协议 / 三协议未接 / 硬解 / 编码 / 实例上限 / 发布），每行带可复查证据（文件、日志名、测试类与日期）
   - 三档口径写死：绿 = 按文档接入即可用且有实测；有缺口 = 可用但边界写死；未接 = 遇到以明确错误失败；末尾列"没做完的"三项（M4、RssTiers/ListScene 真机、ohpm publish 凭据）

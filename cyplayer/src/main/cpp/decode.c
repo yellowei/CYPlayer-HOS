@@ -145,7 +145,7 @@ static void fill_record(struct decoder *d, const AVFrame *f, struct decode_frame
 static void audio_checksum(struct decoder *d, const AVFrame *f, char *hex) {
   uint8_t digest[16];
   struct AVMD5 *md5;
-  const uint8_t *in[1];
+  const uint8_t **in;
   uint8_t *out;
   int ch, n;
   size_t bytes, i;
@@ -161,7 +161,16 @@ static void audio_checksum(struct decoder *d, const AVFrame *f, char *hex) {
   if (bytes > S16_CAP)
     return;
 
-  in[0] = f->extended_data[0];
+  /* The frame's whole plane array, not a one-element copy: AAC hands over FLTP (planar), and a
+   * single-pointer array makes swr read in[1] — uninitialised stack — for the right channel.
+   * That was a real SIGSEGV on the x86_64 emulator (AudioTrack, 2026-12-06); audio.c has always
+   * passed extended_data, which is why playback never hit it and decodeStream did. */
+  if (av_sample_fmt_is_planar(f->format) && f->ch_layout.nb_channels > 0) {
+    for (i = 0; i < (size_t)f->ch_layout.nb_channels; i++)
+      if (!f->extended_data[i])
+        return;
+  }
+  in = (const uint8_t **)f->extended_data;
   out = d->s16buf;
   n = swr_convert(d->swr, &out, f->nb_samples, in, f->nb_samples);
   if (n <= 0)

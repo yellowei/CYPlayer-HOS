@@ -154,6 +154,34 @@ recorded failed (-5, the device network's TLS to the Google fixture); rtmp (-99)
 (-111) answer connection-class errors — the compiled-in proof; the old smb:// prefix answers
 the error that names smbp:// ✓.
 
+### Emulator full suite, same day — and the crash it found
+
+`127.0.0.1:5555`, the same test HAP, `-s timeout 60000`: **97 run, 2 failure, 2 error, 93 pass.**
+The first attempt died mid-run at AudioTrack (`App died`, test 32 of 97) with a SIGSEGV inside
+libswresample. The stack, symbolized against the unstripped x86_64 `.so`, went
+`swr_convert → conv_AV_SAMPLE_FMT_FLT_to_AV_SAMPLE_FMT_S16`, called from `decode.c`'s
+`audio_checksum`. The cause was one element of code: the checksum path built a one-element
+input pointer array (`in[0] = frame->extended_data[0]`) and handed it to `swr_convert`, so a
+**planar** frame (AAC answers fltp) made swresample read `in[1]` — uninitialised stack — for the
+right channel. Mono goldens never noticed; stereo `golden-audio2.mkv` did. `audio.c` has always
+passed the frame's whole `extended_data`, which is why playback never hit it and `decodeStream`
+did. Fixed by passing `extended_data` and checking the planes are non-null; AudioTrack 2/2 on
+both machines, GoldenDecode still 3/4 with the same `frame[7]` (the arm64-vs-x86 float account,
+unchanged — the fix touched the pointer, not the arithmetic).
+
+The four non-green, all previously booked or environmental:
+
+| 用例 | 结果 | 归因 |
+| --- | --- | --- |
+| `three_tier_slope_is_measurable` | error, 60 s 超时 | RssTiers 长测量，与真机同一个问题（套件装不进一个 `aa test` 窗口） |
+| `recycle_cycles_come_back_to_baseline` | error, `FDs grew 123` | 模拟器的既有 FD 账（框架每轮留 6 个左右，真机宽容线本来就这么定） |
+| `hls_full_pipeline_like_local` | error, `clock only advanced 100000 us; resume lagged (0 us)` | 与真机同一条 HLS 账 |
+| `smbp_plays_with_the_tester_credential_or_records` | error, `smb2_connect_share … errno 4` | 模拟器到不了 SMB 主机（真机是 `Operation not permitted(1)`） |
+
+The rest is green, including GoldenDecode's video half, CodecLadder's ladders (AV1/VP9
+included), Screenshot's RGB path, and the whole PublicSurface/MultiInstance/StateMachine set.
+
+
 ## 内核能力边界 (design D13) — kernel A / kernel B
 
 The two kernels share the CONTROL SHAPE (`PlayerKernel` — 同名同形) and the

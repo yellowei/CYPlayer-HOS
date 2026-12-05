@@ -18,6 +18,10 @@
 
 **播放**
 
+- `decodeStream` 的音频校验和路径修正：立体声 planar 帧（AAC 的 fltp）过去把 `extended_data[0]`
+  塞进单元素指针数组交给 swresample，右声道读的是栈垃圾——x86_64 模拟器上实测 SIGSEGV（AudioTrack，
+  2026-12-06）。现在传整个 plane 数组，并校验 plane 非空；播放器的音频通路本来就是对的，只有这条
+  解码 API 中招。
 - `prepareAsync()`：打开跑在 native 线程，状态机新增 `Preparing`；网络不通时 UI 不再被停住，
   2 s 截止后以 `error` 事件回来（静默源实测：+2.03 s，进程存活）。
 - 一套动词按 handle 路由（`prepare/play/pause/resume/stop`），`*On` 那套已删除。
