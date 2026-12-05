@@ -162,14 +162,8 @@ export function selectSubtitleTrack(streamIndex: number): void {
   native.selectSubtitleTrack(streamIndex);
 }
 
-/* Task 2.8: the ffmpeg command-line entry (D7).  Thin pass-through like the rest of this
- * file — args is the full argv including the program name, and the Promise resolves with
- * the CLI's exit code.  The queueing and the internal lock are the native side's (see the
- * .d.ts note and cyplayer/src/main/cpp/ffmain.h); the async shape is what lets two ArkTS
- * calls overlap, which is what the lock is there for. */
-export function ffmpegCommand(args: string[]): Promise<number> {
-  return native.ffmpegCommand(args);
-}
+/* Task 2.8's ffmpeg command-line entry (D7) used to sit here.  It moved to `Internal.ets` on
+ * 2026-12-05: arbitrary argv is not something a HAR can promise — see the note there. */
 
 /* Task 5.5 (spec render-pipeline 截图): the current frame as image data, both render paths
  * answering (the .d.ts states the shape).  The panel's 截图 entry calls this; the demo's

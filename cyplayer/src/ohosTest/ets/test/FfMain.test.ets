@@ -31,7 +31,8 @@ import { common } from '@kit.AbilityKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { describe, beforeAll, it, expect } from '@ohos/hypium';
-import { ffmpegCommand, PlayerCore, PlayerState, clocks } from '../../../../Index';
+import { ffmpegCommand } from '../../../../Internal';
+import { PlayerCore, PlayerState, clocks } from '../../../../Index';
 
 let ctx: common.Context;
 let sandbox: string;

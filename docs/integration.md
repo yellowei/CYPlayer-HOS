@@ -791,7 +791,10 @@ item**（视口只放得下 1 个）。10 路解码抢不到 100 ms 的 `SYNC_BU
 | `avVersion(): string` / `depsReport(): DepsReport` | FFmpeg 版本、四项依赖版本 |
 | `clocks(): ClocksResult` | 音频/视频时钟（A/V 同步自检） |
 | `smbProbe(server, share, path, user?, password?, domain?)` | SMB 探测（D3 桥）；口令不进日志 |
-| `ffmpegCommand(args): Promise<number>` | ffmpeg 命令行入口（D7），返回退出码 |
+
+`ffmpegCommand(args)` 原本在这张表里，2026-12-05 移进 `Internal.ets`：任意 argv 是能读写文件、
+能跑任意滤镜的逃生门，HAR 承诺不了它的行为空间（回归测试仍从 Internal 调它）。消费方若需要
+"截一帧""转一次码"，那是要一个具名 API，不是要一把命令行。
 
 ### 最小接入（组件形态，推荐）
 
@@ -988,3 +991,42 @@ open），滑动过程在替用户预加载一堆他看不见的画面。加 dwe
 
 **未验**：真机上的回滑恢复（1.3 时钟修复的真机那一半）。模拟器只证"边沿配对、活动集正确、
 能重新起播"，证不了真机的解码时钟重建。
+
+## HAR 体积构成与分发裁剪（2026-12-05）
+
+`.har` 是 gzip 过的 tar（magic `1f 8b`，不是 zip），拆开量了一遍：
+
+| 组成 | 大小 |
+| --- | --- |
+| `libs/x86_64/libcyplayer_native.so` | 21.66 MB |
+| `libs/arm64-v8a/libcyplayer_native.so` | 18.94 MB |
+| 其余全部（`ets/modules.abc` 0.18 MB、`.d.ets`、许可证、`Index.d.ets`） | 0.35 MB |
+| 合计（未压缩） | 40.95 MB → 打包 19.80 MB |
+
+两个 `.so` 都是**已经 strip 过的**（没有 `.debug_*`、没有 `.symtab`），arm64 那份的体积是代码本身：
+`.text` 14.03 MB、`.rodata` 3.40 MB、`.data.rel.ro` 1.13 MB。想再瘦，杠杆在"编进去多少解码器"，
+不在符号表。
+
+**消费方为此付出的代价是实测的**：fixture 的 HAP 42.08 MB，其中 `libs/x86_64` 占 21.66 MB——这段
+是模拟器用的，装到任何一台手机上都是纯负担。
+
+**裁剪**：`scripts/pack.ps1` 不解包重编，直接重打包（gunzip → 删目标不需要的 ABI 目录 → tar+gzip，
+根仍是 `package/`），不动任何受版本控制的构建文件，模拟器构建照旧。
+
+| 指标 | 全 ABI | arm64 单 ABI |
+| --- | --- | --- |
+| HAR | 19.80 MB | **9.37 MB（−52.7%）** |
+| 消费方 HAP | 42.08 MB | **20.25 MB（−51.9%）** |
+| HAP 里的 `libs/` | 两个 ABI | 只有 `libs/arm64-v8a` |
+
+用法：
+
+```powershell
+./scripts/build.ps1                    # 全 ABI（模拟器要它）
+./scripts/pack.ps1                     # dist/cyplayer-arm64.har
+cd fixture/har-consumer
+./scripts/build.ps1 ../..//dist/cyplayer-arm64.har   # 用裁剪版装一遍
+```
+
+**这条没证到的**：arm64-only 的包在 x86_64 模拟器上跑不起来，所以只在构建期验过（`ohpm install`
+与 `assembleHap` 接受它、HAP 的 `libs/` 只有一个 ABI），**运行**要在真机上验。

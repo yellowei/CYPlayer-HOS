@@ -22,6 +22,7 @@
   - [x] 合并落地：`*On` 五个动词删除，`prepare/play/pause/resume/stop` 按 handle 路由（0 → 旧默认实例，≥1 → `*H`）；顺带补实例级 `selectAudioTrack` / `selectSubtitleTrack` / `screenshot`；头注释与错误文案改成「默认实例的单一持有者」，`2.8` 那句没了
   - [ ] 验证：TestAbility 舞台日志已证同一套动词跑通实例 1–6（`idle→prepared→playing→stopped` + `unbound`，无 owner 冲突、无被拒边）；ohosTest 全绿还没跑——真机未连，模拟器本轮 `eglSwapBuffers failed` 1321 次（环境 GL，非本改动）
 - [x] 3.2 导出面收窄：`CYPLAYER_SCAFFOLD`、7 个 spike 探针、`setForceFallback` 移出公共入口（迁到 internal 或 test 专用入口）；验证：公共入口导出清单 = 文档 API 表，逐项一致
+  - 二次收窄（2026-12-05 复盘 D19 的口径）：`ffmpegCommand(args)` 也移进 `Internal.ets`——任意 argv 是能读写文件、跑任意滤镜的逃生门，HAR 承诺不了它的行为空间；`FfMain.test.ets` 改从 `Internal` import，回归照跑。留下的四个（`avVersion`/`depsReport`/`clocks`/`smbProbe`）不是探针：两个是只读元信息（工单要用），一个是 SMB 的握手本身（卖点要靠它验主机和口令），一个是 A/V 同步的诊断快照
 - [x] 3.3 API 表成文：公共 API、能力边界（内核 A 为受限/可选）、错误码与文案进 `docs/integration.md`；验证：文档示例代码按文档能编译通过
 
 ## 4. M3 组装式 PlayerView（D19）
@@ -74,6 +75,7 @@
 
 - [ ] 8.1 全套回归：ohosTest、协议回归、fixture、真机三笔账；验证：全绿或每处不绿都有记录的处置结论
 - [ ] 8.2 验收记录加"消费面"列：公共 API、组件、自包含、协议、fixture 逐项列出状态与证据；验证：记录与实测一致
+- [x] 8.3 新增（分发体检，2026-12-05）：HAR 是 gzip 过的 tar，拆开量构成——`libs/x86_64` 21.66 MB、`libs/arm64-v8a` 18.94 MB、其余 0.35 MB；两个 `.so` 都已 strip（无 `.debug_*`/`.symtab`），体积是代码本身。`scripts/pack.ps1` 重打包出 arm64 单 ABI：HAR 19.80 → **9.37 MB（−52.7%）**，消费方 HAP 42.08 → **20.25 MB（−51.9%）**，HAP 的 `libs/` 只剩一个 ABI。未证：裁剪版在 x86_64 模拟器上跑不起来，运行要真机
 
 ## Workflow follow-up
 

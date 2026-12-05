@@ -130,3 +130,11 @@ export function audioSpike(): AudioSpikeResult {
 export function setForceFallback(handle: number, on: boolean): void {
   native.setForceFallback(handle, on);
 }
+
+/* Task 2.8's ffmpeg command-line entry (D7), moved here 2026-12-05 by the sdk-consumer review:
+ * arbitrary argv is not a promise a HAR can keep — it can read and write files, run any filter,
+ * and no consumer-facing test can cover the space.  The ohosTest suites (FfMain.test.ets) keep
+ * calling it through this file; a consumer that wants a custom pass asks for a named API. */
+export function ffmpegCommand(args: string[]): Promise<number> {
+  return native.ffmpegCommand(args);
+}
