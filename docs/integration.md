@@ -585,6 +585,31 @@ pipefail` 变成 `pipefail\r`，第一步就死（`.gitattributes` 已加 `*.sh 
 SubtitleGolden 2/2、MultiInstance 6/6、Concurrency 2/2——全绿。真机 DEL-AL20 仍不在线，
 4K AV1 / 10-bit 的真机数字待补。
 
+### 真机复测（DEL-AL20，2026-12-05）
+
+设备：DEL-AL20 / API 26 / arm64-v8a / 7.0.0.111(SP12C00E111R3P5)。签名构建走 DevEco 的
+自动签名（`signingConfigs` 由 IDE 写进本机 build-profile，未入库）。阶梯 7/7 绿，数字：
+
+| 素材（真机 arm64） | drawn / dropped | 实时倍率 | 无节拍解码 |
+| --- | --- | --- | --- |
+| 1080p AV1 8-bit | 96 / 0（两次都满） | ×1.000 | 250–268 ms ≈ 358–384 fps |
+| 1080p AV1 10-bit | 94–95 / 1–2 | ×0.979–0.990 | 未测 |
+| 4K AV1 | 68–81 / 15–28 | ×0.708–0.844 | 955–979 ms ≈ 98–101 fps |
+
+4K AV1 的读法要小心：**裸解码有 ~100 fps（4 倍余量），但带节拍的播放只有 0.71–0.84 倍**。
+同期 4K H.265 / 4K VP9 都是 96/96 满帧（63–69 fps 裸解码），所以瓶颈不在 dav1d，也不在
+"4K 解码"本身，而在 4K AV1 走节拍路径时的额外开销（缩放/拷贝到 surface 缓冲、dav1d 的帧级
+线程与渲染线程抢核）。10-bit 的 94–95/96 同理：裸解码没测，节拍下差 1–2 帧，属于边缘。
+
+真机上的其它结果：FfMain 3/3（含 `-decoders` 的 libdav1d 见证）、MultiInstance 6/6。
+两处**与本次变更无关**的真机已知红，记录在案、留给后续变更：
+
+- `GoldenDecode` 3/4：`golden.mp4[2] audio frame[7].checksum` 真机 `7e404867…` vs 基线
+  `9dc8b2f4…`——基线是 x86 构建产出的 AAC 浮点校验和，NEON 的舍入不同；是基线可移植性
+  问题，不是解码错误（画面帧全过）。
+- `Screenshot` 2/3：`5.5 screenshot GL path: center diffs 1024/1024`——GL 读回路径在真机上
+  与软件路径不一致，模拟器上过；需要单独查 GPU/驱动读回。
+
 ## 消费面：动态符号表与 STL 陪跑（任务 2.1）
 
 一个 HAR 被别人装进工程时，它的 `.so` 会被加载进**对方的全局符号作用域**。默认设置下我们
