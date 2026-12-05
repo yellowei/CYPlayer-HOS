@@ -279,6 +279,17 @@ export function unbind(handle: number): void;
  * thread rules; the state machine stays ArkTS-side — D9).  prepare/play throw with the reason
  * like their legacy twins.  statusH answers the same shape as playbackStatus. */
 export function prepareH(handle: number, url: string, streamIndex?: number): void;
+
+/* Task 6.3b: the open off the JS thread.  Returns as soon as the work is STARTED; the open
+ * answers through the event bridge as 'prepared' (code 0) or 'error' (code -1, message = the
+ * reason), both carrying this handle.  Throws only when it cannot start (no such instance, an
+ * open already in flight).  While one is in flight, stop()/unbind() set a cancel and return;
+ * the answer comes as an 'error' with "open cancelled by the caller".  isPreparing answers the
+ * flag for tests; cancelPrepare is what stop() uses underneath. */
+export function prepareAsync(url: string, streamIndex?: number): void;
+export function prepareAsyncH(handle: number, url: string, streamIndex?: number): void;
+export function cancelPrepare(handle: number): void;
+export function isPreparing(handle: number): boolean;
 export function playH(handle: number): void;
 export function pauseH(handle: number): void;
 export function resumeH(handle: number): void;

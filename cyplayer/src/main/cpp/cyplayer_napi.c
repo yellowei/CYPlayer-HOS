@@ -1089,6 +1089,82 @@ static napi_value prepareH(napi_env env, napi_callback_info info) {
   return NULL;
 }
 
+/* Task 6.3b: the open off the JS thread.  Same arguments as prepare/prepareH; the ANSWER is
+ * the event bridge's ("prepared" / "error"), so only a refusal to START throws here.  A
+ * caller that wants the answer at the call site keeps using prepare/prepareH. */
+static napi_value prepareAsync(napi_env env, napi_callback_info info) {
+  char err[256];
+  size_t argc = 2;
+  napi_value argv[2];
+  char *url = NULL;
+  size_t len = 0;
+  int32_t idx = 0;
+
+  if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) != napi_ok || argc < 1 ||
+      napi_get_value_string_utf8(env, argv[0], NULL, 0, &len) != napi_ok ||
+      (argc > 1 && napi_get_value_int32(env, argv[1], &idx) != napi_ok)) {
+    napi_throw_error(env, NULL, "prepareAsync(url, streamIndex?)");
+    return NULL;
+  }
+  url = malloc(len + 1);
+  if (!url || napi_get_value_string_utf8(env, argv[0], url, len + 1, &len) != napi_ok) {
+    free(url);
+    napi_throw_error(env, NULL, "prepareAsync: url must be a string");
+    return NULL;
+  }
+  if (playback_prepare_async(0, url, (int)idx, err, sizeof err) != 0) {
+    OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, LOG_TAG, "prepareAsync: %{public}s", err);
+    napi_throw_error(env, NULL, err[0] ? err : "prepareAsync failed");
+  }
+  free(url);
+  return NULL;
+}
+
+static napi_value prepareAsyncH(napi_env env, napi_callback_info info) {
+  char err[256];
+  size_t argc = 3;
+  napi_value argv[3];
+  char *url = NULL;
+  size_t len = 0;
+  int32_t handle, idx = 0;
+
+  if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) != napi_ok || argc < 2 ||
+      napi_get_value_int32(env, argv[0], &handle) != napi_ok ||
+      napi_get_value_string_utf8(env, argv[1], NULL, 0, &len) != napi_ok ||
+      (argc > 2 && napi_get_value_int32(env, argv[2], &idx) != napi_ok)) {
+    napi_throw_error(env, NULL, "prepareAsyncH(handle: number, url: string, streamIndex?: number)");
+    return NULL;
+  }
+  url = malloc(len + 1);
+  if (!url || napi_get_value_string_utf8(env, argv[1], url, len + 1, &len) != napi_ok) {
+    free(url);
+    napi_throw_error(env, NULL, "prepareAsyncH: url must be a string");
+    return NULL;
+  }
+  if (playback_prepare_async(handle, url, (int)idx, err, sizeof err) != 0) {
+    OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, LOG_TAG, "prepareAsyncH: %{public}s", err);
+    napi_throw_error(env, NULL, err[0] ? err : "prepareAsyncH failed");
+  }
+  free(url);
+  return NULL;
+}
+
+static napi_value cancelPrepare(napi_env env, napi_callback_info info) { H_HANDLE1(playback_cancel_prepare(handle)); }
+
+static napi_value isPreparing(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1], out;
+  int32_t handle;
+
+  napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
+  if (argc < 1 || napi_get_value_int32(env, argv[0], &handle) != napi_ok) {
+    napi_throw_error(env, NULL, "isPreparing(handle: number)");
+    return NULL;
+  }
+  napi_get_boolean(env, playback_is_preparing(handle) != 0, &out);
+  return out;
+}
+
 static napi_value playH(napi_env env, napi_callback_info info) {
   size_t argc = 1;
   napi_value argv[1];
@@ -1571,6 +1647,10 @@ static napi_value Init(napi_env env, napi_value exports) {
     { "bindSurface", NULL, bindSurface, NULL, NULL, NULL, napi_default, NULL },
     { "unbind", NULL, unbind, NULL, NULL, NULL, napi_default, NULL },
     { "prepareH", NULL, prepareH, NULL, NULL, NULL, napi_default, NULL },
+    { "prepareAsync", NULL, prepareAsync, NULL, NULL, NULL, napi_default, NULL },
+    { "prepareAsyncH", NULL, prepareAsyncH, NULL, NULL, NULL, napi_default, NULL },
+    { "cancelPrepare", NULL, cancelPrepare, NULL, NULL, NULL, napi_default, NULL },
+    { "isPreparing", NULL, isPreparing, NULL, NULL, NULL, napi_default, NULL },
     { "playH", NULL, playH, NULL, NULL, NULL, napi_default, NULL },
     { "pauseH", NULL, pauseH, NULL, NULL, NULL, napi_default, NULL },
     { "resumeH", NULL, resumeH, NULL, NULL, NULL, napi_default, NULL },

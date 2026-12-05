@@ -64,6 +64,20 @@ void playback_unbind(int handle);
  * handle).  reset is the ArkTS machine's own edge (native holds no stopped-but-retained state),
  * so there is no reset_h. */
 int  playback_prepare_h(int handle, const char *url, int stream_index, char *err, size_t errlen);
+
+/* Task 6.3b: the same open, off the caller's thread.  Returns 0 once the work is started (the
+ * open then reports through the event bridge: "prepared" or "error" with the reason, both
+ * carrying this handle), or -1 with a reason immediately when it cannot start (no such
+ * instance, an open already in flight, nothing left to cancel).  The synchronous prepare above
+ * stays: the tests and the CLI-shaped callers want the answer at the call site.
+ *
+ * Thread rules while an open is in flight: play/pause/resume/seek/volume/track verbs are
+ * refused or ignored (there is no stream yet); stop()/unbind() only SET THE CANCEL and return —
+ * the opening thread performs the teardown and answers the terminal event, so nothing races
+ * avformat.  destroy() is refused until the event has been delivered. */
+int  playback_prepare_async(int handle, const char *url, int stream_index, char *err, size_t errlen);
+void playback_cancel_prepare(int handle);
+int  playback_is_preparing(int handle);
 int  playback_play_h(int handle, char *err, size_t errlen);
 void playback_pause_h(int handle);
 void playback_resume_h(int handle);

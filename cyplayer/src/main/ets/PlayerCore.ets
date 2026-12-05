@@ -7,7 +7,12 @@
  * global defaults, propagation strictly one-way: global -> instance.
  *
  * THE TRANSITION TABLE, stated exactly because "rejects illegal transitions" hides a decision:
- *   Idle      -> Prepared   prepare(url) ok
+ *   Idle      -> Preparing  prepareAsync(url) started (task 6.3b — the open is on native's thread)
+ *   Preparing -> Prepared   the native 'prepared' event
+ *   Preparing -> Error      the native 'error' event (the reason rides it)
+ *   Preparing -> Stopped    stop()/unbind() during the open: the cancel is confirmed by the
+ *                           'error' event ("open cancelled by the caller")
+ *   Idle      -> Prepared   prepare(url) ok  (the synchronous twin — tests and CLI-shaped callers)
  *   Prepared  -> Playing    play()
  *   Playing   -> Paused     pause()
  *   Paused    -> Playing    resume()  (and play() — the spec's "pause then execute play")
@@ -41,6 +46,10 @@ const TAG = 'cyplayer';
 
 export enum PlayerState {
   Idle = 0, Prepared, Playing, Paused, Completed, Error, Stopped,
+  /* Task 6.3b: the open runs on native's own thread now — this is the state the machine sits
+   * in while it waits for the "prepared"/"error" event.  Appended (not inserted) so the six
+   * numbers the panel and the tests already compare do not move. */
+  Preparing,
 }
 
 export function stateName(s: PlayerState): string {
@@ -52,6 +61,7 @@ export function stateName(s: PlayerState): string {
     case PlayerState.Completed: return 'completed';
     case PlayerState.Error: return 'error';
     case PlayerState.Stopped: return 'stopped';
+    case PlayerState.Preparing: return 'preparing';
     default: return 'unknown';
   }
 }
@@ -169,6 +179,11 @@ export class PlayerCore implements PlayerKernel {
   private eventCb: ((type: string, code: number, message: string,
                      startUs: number, endUs: number) => void) | null = null;
   private settingsCb: ((key: string, value: number | boolean | string) => void) | null = null;
+  /* Task 6.3b: what the caller asked for while an open was in flight.  The terminal event is
+   * when each becomes actionable — see settleDeferred(). */
+  private preparingStop: boolean = false;
+  private unbindPending: boolean = false;
+  private destroyPending: boolean = false;
 
   constructor() {
     liveInstances.push(this);
@@ -236,6 +251,32 @@ export class PlayerCore implements PlayerKernel {
     return true;
   }
 
+  /* Task 6.3b: the non-blocking twin of prepare().  Returns as soon as native has the work;
+   * the machine answers through onStateChange (Prepared) or onEvent ('error').  A caller that
+   * wants the failure at the call site keeps prepare(). */
+  prepareAsync(url: string, streamIndex?: number): boolean {
+    if (this.state !== PlayerState.Idle)
+      return false;
+    try {
+      if (this.handle !== 0) {
+        native.prepareAsyncH(this.handle, url, streamIndex === undefined ? 0 : streamIndex);
+      } else {
+        if (!nativeOwner)
+          nativeOwner = this;
+        if (this !== nativeOwner) {
+          this.toError('the default instance already has an owner — call bind() first for a per-instance core');
+          return true;
+        }
+        native.prepareAsync(url, streamIndex === undefined ? 0 : streamIndex);
+      }
+    } catch (e) {
+      this.toError((e as Error).message);
+      return true;
+    }
+    this.transition(PlayerState.Preparing);
+    return true;
+  }
+
   play(): boolean {
     /* The spec's pause-then-play scenario: play from Paused is the resume edge. */
     if (this.state !== PlayerState.Prepared && this.state !== PlayerState.Paused)
@@ -280,6 +321,14 @@ export class PlayerCore implements PlayerKernel {
   stop(): boolean {
     if (this.state === PlayerState.Idle)
       return false;
+    if (this.state === PlayerState.Preparing) {
+      /* The open belongs to native's thread; all this call may do is ask it to give up.  The
+       * machine moves to Stopped when that is confirmed ('open cancelled by the caller'), so a
+       * stop() can never race the opener into a half-torn-down instance. */
+      this.preparingStop = true;
+      native.cancelPrepare(this.handle);
+      return true;
+    }
     if (this.handle !== 0) {
       native.stopH(this.handle);
     } else {
@@ -297,6 +346,7 @@ export class PlayerCore implements PlayerKernel {
     if (this.state !== PlayerState.Error && this.state !== PlayerState.Stopped &&
         this.state !== PlayerState.Completed)
       return false;
+    this.preparingStop = false;   /* nothing left to intend once the machine is back at Idle */
     this.transition(PlayerState.Idle);
     return true;
   }
@@ -310,11 +360,23 @@ export class PlayerCore implements PlayerKernel {
   }
 
   unbind(): void {
+    if (this.state === PlayerState.Preparing) {
+      /* The opener still owns the struct (it reads the renderer for the shot hook); the EGL
+       * teardown must run on the thread that built the context, so it waits for the event. */
+      this.unbindPending = true;
+      native.cancelPrepare(this.handle);
+      return;
+    }
     if (this.handle !== 0)
       native.unbind(this.handle);   /* the render context does not survive; the instance does */
   }
 
   destroy(): void {
+    if (this.state === PlayerState.Preparing) {
+      this.destroyPending = true;
+      native.cancelPrepare(this.handle);
+      return;
+    }
     if (this.handle !== 0) {
       native.destroyInstance(this.handle);   /* stop FIRST (the machine's own edges) */
       this.handle = 0;
@@ -369,11 +431,46 @@ export class PlayerCore implements PlayerKernel {
      * legacy default (the single-instance rule that predates the registry). */
     if (this.handle === 0 && this !== nativeOwner)
       return;
+    if (this.state === PlayerState.Preparing && type === 'prepared') {
+      this.transition(PlayerState.Prepared);
+      if (this.preparingStop) {   /* a stop() that lost the race against the open */
+        this.preparingStop = false;
+        this.stop();
+      }
+      this.settleDeferred();
+    } else if (this.state === PlayerState.Preparing && type === 'error') {
+      /* A cancelled open is the caller's own doing — it is a stop, not a failure. */
+      if (message.indexOf('cancelled') >= 0) {
+        this.preparingStop = false;
+        this.transition(PlayerState.Stopped);
+        this.settleDeferred();
+      } else {
+        this.toError(message);
+      }
+    }
     if (type === 'completed' && this.state === PlayerState.Playing) {
       this.transition(PlayerState.Completed);   /* the table's event edge */
     }
     if (this.eventCb)
       this.eventCb(type, code, message, startUs, endUs);
+  }
+
+  /* The asks that arrived during an open become real here — after the terminal event, when
+   * native has handed the struct back.  Order is unbind then destroy, the same order the
+   * disposal path uses. */
+  private settleDeferred(): void {
+    if (this.unbindPending) {
+      this.unbindPending = false;
+      if (this.handle !== 0)
+        native.unbind(this.handle);
+    }
+    if (this.destroyPending) {
+      this.destroyPending = false;
+      if (this.handle !== 0) {
+        native.destroyInstance(this.handle);
+        this.handle = 0;
+      }
+    }
   }
 
   /* --- internals --- */

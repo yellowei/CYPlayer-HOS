@@ -69,12 +69,25 @@ struct demux_source {
    * the deadline is cleared once the open finishes — a session's reads are not a timeout. */
   int64_t open_deadline_us;
   int open_timed_out;
+  /* Task 6.3b: the caller's cancel flag (NULL = not cancellable).  stop() on an instance whose
+   * open is still in flight sets it; the same interrupt callback reads it, so the abandoning
+   * side never has to touch avformat.  `open_cancelled` is the answer, so the caller can tell
+   * "the user gave up" from "the host did not answer". */
+  volatile int *cancel_flag;
+  int open_cancelled;
 };
 
 /* Opens `url` — through the D3 bridge if it is smbp://, straight to avformat otherwise — and
  * runs avformat_find_stream_info.  On success the caller owns `src` and must close it; on
  * failure nothing is left behind.  Returns 0, or -1 with a reason in `err`. */
 int  demux_open(const char *url, struct demux_source *src, char *err, size_t errlen);
+
+/* Task 6.3b: the same open, abandonable.  `cancel_flag` is the caller's own flag (a volatile
+ * int it owns); the open's deadline callback also reads it, so an open in flight can be given
+ * up without waiting out its deadline.  Returns -1 with "open cancelled" in `err` when the
+ * flag was seen — the caller then knows the failure was its own doing. */
+int  demux_open_cancellable(const char *url, struct demux_source *src,
+                            volatile int *cancel_flag, char *err, size_t errlen);
 void demux_close(struct demux_source *src);
 
 /* Opens `url`, runs avformat_find_stream_info, and fills `out`.  Returns 0 on success, or

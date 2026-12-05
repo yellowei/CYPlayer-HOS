@@ -59,6 +59,13 @@ struct playback {
   volatile int stop;
   volatile int paused;            /* task 2.7: the pacing flag — see the pause note in pace() */
   int prepared;                   /* opened, thread not started (playback_play starts it) */
+  /* Task 6.3b: an open in flight on its own thread (prepare_async).  `cancel_prepare` is the
+   * caller's give-up flag — it is also what demux's interrupt callback reads, so stop() during
+   * an open never has to touch avformat.  `default_slot` marks the struct that will become
+   * g_pb when its open succeeds (the async default path allocates before it opens). */
+  volatile int preparing;
+  volatile int cancel_prepare;
+  int default_slot;
   int stream_index;
   AVRational tb;                  /* the stream's time base — the same conversion decode.c uses */
   int fallback_logged;            /* the spec's one log event, once per session */
@@ -113,6 +120,10 @@ static struct playback *g_pb;     /* the DEFAULT instance (handle 0) — the leg
 /* ---- task 4.1: the instance registry (D10) ---- */
 
 static struct playback *g_inst[PLAYBACK_MAX_INSTANCES];
+
+/* Task 6.3b: the default instance's struct, while its async open is in flight.  It is not g_pb
+ * yet (that assignment is the success path's), but a second default prepare must not start. */
+static struct playback *g_default_pending;
 
 /* The V-flip ask, held at file scope because the demo calls it in aboutToAppear — before the
  * default instance exists (that one is born in playback_prepare).  New instances inherit it. */
@@ -178,6 +189,8 @@ void playback_destroy(int handle) {
     return;                       /* the default instance is not a registry slot */
   if (p->prepared || p->th)
     return;                       /* not torn down — stop first (the machine's own edges) */
+  if (p->preparing)
+    return;                       /* task 6.3b: the opening thread still owns the struct */
   for (int i = 0; i < PLAYBACK_MAX_INSTANCES; i++)
     if (g_inst[i] == p)
       g_inst[i] = NULL;
@@ -214,6 +227,15 @@ void playback_unbind(int handle) {
 
   if (!p)
     return;
+  /* Task 6.3b: an open in flight is writing into this struct (and reads p->r for the shot hook).
+   * Record the ask and cancel; the ArkTS side re-issues unbind after the terminal event, so the
+   * EGL teardown still happens on the thread that built the context. */
+  if (p->preparing) {
+    p->cancel_prepare = 1;
+    OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
+                 "playback: unbind during an open — cancelling, the caller re-issues");
+    return;
+  }
   /* D10 (task 4.2): unbind tears down the MECHANISM on a playing instance — join the loop
    * first (the EGL teardown belongs to that thread and runs on its exit, before the renderer
    * is freed below), then close the audio path, the decoders, the demuxer, free the surface.
@@ -698,8 +720,8 @@ static int prepare_core(struct playback *p, const char *url, int stream_index,
     snprintf(err, errlen, "no url given");
     return -1;
   }
-  if (demux_open(url, &p->src, err, errlen) != 0) {
-    return -1;
+  if (demux_open_cancellable(url, &p->src, &p->cancel_prepare, err, errlen) != 0) {
+    return -1;   /* task 6.3b: the open was abandonable — a stop() mid-open lands here */
   }
   if (stream_index < 0 || (unsigned int)stream_index >= p->src.fmt->nb_streams) {
     snprintf(err, errlen, "no stream %d", stream_index);
@@ -772,6 +794,14 @@ static int prepare_core(struct playback *p, const char *url, int stream_index,
   p->last_drawn_pts = -1;   /* no frame of THIS session drawn yet — play_core re-seeds it on a
                              * recycle resume (task 1.3); status keeps reading the field */
   p->prepared = 1;
+  /* Task 6.3b: the async default path allocated this struct before opening (it had to — the
+   * opening thread needs something to write into and an instance number to report).  Success
+   * is what makes it THE default. */
+  if (p->default_slot) {
+    g_pb = p;
+    g_default_pending = NULL;   /* task 6.3b: the pending marker dies the moment the open lands —
+                                 * a second async default prepare must not read it as "still live" */
+  }
   OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "playback: prepared %{public}s[%{public}d]",
                url, stream_index);
   return 0;
@@ -817,6 +847,168 @@ int playback_prepare_h(int handle, const char *url, int stream_index, char *err,
     return -1;
   }
   return prepare_core(p, url, stream_index, err, errlen);   /* the struct lives through failure */
+}
+
+/* ---- task 6.3b: the open, off the caller's thread ---- */
+
+/* The opened-but-never-played teardown: what stop_core frees, minus the join and the position
+ * freeze — there is no loop and no clock yet.  The opening thread owns this call. */
+static void release_source(struct playback *p) {
+  if (p->audio) {
+    audio_close(p->audio);
+    p->audio = NULL;
+  }
+  if (p->sub_avctx)
+    avcodec_free_context(&p->sub_avctx);
+  if (p->frame)
+    av_frame_free(&p->frame);
+  if (p->avctx)
+    avcodec_free_context(&p->avctx);
+  demux_close(&p->src);
+  p->prepared = 0;
+}
+
+struct prep_job {
+  struct playback *p;
+  char *url;
+  int stream_index;
+};
+
+/* The opening thread.  Everything it touches is the instance the caller is not allowed to touch
+ * while `preparing` is set (playback.h states the rules); the ArkTS side reacts to the event.
+ *
+ * Two races are handled here, not left to timing:
+ *   - a stop()/unbind() that arrived DURING the open: `cancel_prepare` cuts the open short via
+ *     demux's interrupt callback; a stop() that lost the race (the open had just succeeded) is
+ *     caught by the second check below, and the freshly-opened source is released before the
+ *     error event — a cancelled open never leaves an instance holding a demuxer.
+ *   - the async DEFAULT path: the struct was allocated before the open, so a failure frees it
+ *     here and reports through a handle captured before the free. */
+static void *prepare_thread(void *arg) {
+  struct prep_job *j = (struct prep_job *)arg;
+  struct playback *p = j->p;
+  char err[256];
+  int ret;
+  int handle = p->handle;
+
+  memset(err, 0, sizeof err);
+  ret = prepare_core(p, j->url, j->stream_index, err, sizeof err);
+  if (ret == 0 && p->cancel_prepare) {
+    release_source(p);
+    snprintf(err, sizeof err, "open cancelled by the caller");
+    ret = -1;
+  }
+  p->preparing = 0;
+  if (ret == 0) {
+    OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
+                 "playback: async open ok (inst %{public}d) %{public}s", handle, j->url);
+    playback_emit_event("prepared", 0, "", 0, 0, handle);
+  } else {
+    if (p->default_slot) {
+      g_default_pending = NULL;
+      if (g_pb == p)
+        g_pb = NULL;
+      free(p->url);
+      free(p);
+    }
+    OH_LOG_Print(LOG_APP, LOG_WARN, LOG_DOMAIN, LOG_TAG,
+                 "playback: async open failed (inst %{public}d): %{public}s", handle, err);
+    playback_emit_event("error", -1, err, 0, 0, handle);
+  }
+  free(j->url);
+  free(j);
+  return NULL;
+}
+
+int playback_prepare_async(int handle, const char *url, int stream_index, char *err, size_t errlen) {
+  struct playback *p;
+  struct prep_job *j;
+  pthread_t th;
+
+  err[0] = '\0';
+  if (!url || !url[0]) {
+    snprintf(err, errlen, "no url given");
+    return -1;
+  }
+  if (handle == 0) {
+    if (g_pb || g_default_pending) {
+      snprintf(err, errlen, "prepare: the default instance is already live (one owner only)");
+      return -1;
+    }
+    p = calloc(1, sizeof *p);
+    if (!p) {
+      snprintf(err, errlen, "out of memory");
+      return -1;
+    }
+    p->handle = 0;
+    p->default_slot = 1;
+    init_defaults(p);
+    p->render_flip = g_pending_flip;   /* asked for before the instance existed */
+    g_default_pending = p;
+  } else {
+    p = resolve(handle);
+    if (!p) {
+      snprintf(err, errlen, "prepare: no such instance");
+      return -1;
+    }
+  }
+  if (p->preparing) {
+    snprintf(err, errlen, "prepare: an open is already in flight on this instance");
+    goto fail;
+  }
+  if (p->prepared) {
+    snprintf(err, errlen, "prepare: already prepared — stop first");
+    goto fail;
+  }
+  j = (struct prep_job *)calloc(1, sizeof *j);
+  if (!j) {
+    snprintf(err, errlen, "out of memory");
+    goto fail;
+  }
+  j->url = strdup(url);
+  if (!j->url) {
+    free(j);
+    snprintf(err, errlen, "out of memory");
+    goto fail;
+  }
+  j->p = p;
+  j->stream_index = stream_index;
+  p->cancel_prepare = 0;
+  p->preparing = 1;
+  if (pthread_create(&th, NULL, prepare_thread, j) != 0) {
+    p->preparing = 0;
+    free(j->url);
+    free(j);
+    snprintf(err, errlen, "pthread_create failed");
+    goto fail;
+  }
+  pthread_detach(th);   /* the terminal event is the join: nobody waits on this thread */
+  OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
+               "playback: async open started (inst %{public}d) %{public}s", handle, url);
+  return 0;
+
+fail:
+  if (handle == 0) {
+    g_default_pending = NULL;
+    free(p);
+  }
+  return -1;
+}
+
+void playback_cancel_prepare(int handle) {
+  struct playback *p = (handle == 0) ? g_default_pending : resolve(handle);
+
+  if (!p || !p->preparing)
+    return;
+  p->cancel_prepare = 1;
+  OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
+               "playback: cancel asked for the open in flight (inst %{public}d)", handle);
+}
+
+int playback_is_preparing(int handle) {
+  struct playback *p = (handle == 0) ? g_default_pending : resolve(handle);
+
+  return p ? p->preparing : 0;
 }
 
 /* Task 2.7's play — the prepared -> playing edge: start the audio path, start the thread.
@@ -928,6 +1120,15 @@ void playback_set_mode(int mode) {
 static void stop_core(struct playback *p) {
   if (!p)
     return;
+  /* Task 6.3b: an open in flight owns the struct.  Ask it to give up and return — the opening
+   * thread releases what it opened and answers the terminal event; racing it here is how a
+   * demuxer gets closed twice. */
+  if (p->preparing) {
+    p->cancel_prepare = 1;
+    OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
+                 "playback: stop during an open — cancelling (the opener tears down)");
+    return;
+  }
   p->stop = 1;
   if (p->th)
     pthread_join(p->th, NULL);   /* the loop sees stop and exits — join it, so the frees below
@@ -948,14 +1149,7 @@ static void stop_core(struct playback *p) {
   }
   audio_close(p->audio);   /* joins the audio thread, stops the renderer, frees the path */
   p->audio = NULL;
-  if (p->sub_avctx)
-    avcodec_free_context(&p->sub_avctx);
-  if (p->frame)
-    av_frame_free(&p->frame);
-  if (p->avctx)
-    avcodec_free_context(&p->avctx);
-  demux_close(&p->src);
-  p->prepared = 0;
+  release_source(p);       /* task 6.3b: the same frees the abandon path uses */
   OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "playback: stopped");
 }
 
@@ -964,6 +1158,15 @@ void playback_stop(void) {
 
   if (!p)
     return;
+  /* Task 6.3b: the struct belongs to the opening thread until it answers; a cancel is all this
+   * call may do.  (It is also only reachable in that window when the async default path is in
+   * flight — the sync path never sets preparing.) */
+  if (p->preparing) {
+    p->cancel_prepare = 1;
+    OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
+                 "playback: stop during an open — cancelling (the opener frees)");
+    return;
+  }
   g_pb = NULL;
   stop_core(p);
   free(p->url);   /* task 1.3: the prepared source's copy */

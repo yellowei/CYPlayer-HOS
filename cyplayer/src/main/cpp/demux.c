@@ -55,6 +55,12 @@
 static int open_interrupt(void *opaque) {
   struct demux_source *s = (struct demux_source *)opaque;
 
+  /* Task 6.3b: the caller's own give-up, checked before the deadline so a cancel answers at
+   * once rather than at the deadline. */
+  if (s->cancel_flag && *s->cancel_flag) {
+    s->open_cancelled = 1;
+    return 1;
+  }
   if (s->open_deadline_us > 0 && av_gettime_relative() >= s->open_deadline_us) {
     s->open_timed_out = 1;
     return 1;
@@ -222,12 +228,18 @@ void demux_close(struct demux_source *src) {
 }
 
 int demux_open(const char *url, struct demux_source *src, char *err, size_t errlen) {
+  return demux_open_cancellable(url, src, NULL, err, errlen);
+}
+
+int demux_open_cancellable(const char *url, struct demux_source *src,
+                           volatile int *cancel_flag, char *err, size_t errlen) {
   struct smbp_parts pp;
   struct smb_target t;
   AVDictionary *opts = NULL;
   int is_smbp, ret;
 
   memset(src, 0, sizeof *src);
+  src->cancel_flag = cancel_flag;   /* task 6.3b — the memset above made it NULL */
   err[0] = '\0';
 
   if (!url || !url[0])
@@ -295,7 +307,9 @@ int demux_open(const char *url, struct demux_source *src, char *err, size_t errl
   ret = avformat_open_input(&src->fmt, is_smbp ? NULL : url, NULL, &opts);
   av_dict_free(&opts);   /* unconsumed entries stay ours on every path */
   if (ret < 0) {
-    if (src->open_timed_out)
+    if (src->open_cancelled)
+      snprintf(err, errlen, "open cancelled by the caller");
+    else if (src->open_timed_out)
       snprintf(err, errlen, "network open timed out after %d ms (no answer from the host)",
                CYP_NET_OPEN_TIMEOUT_US / 1000);
     else
@@ -306,7 +320,9 @@ int demux_open(const char *url, struct demux_source *src, char *err, size_t errl
 
   ret = avformat_find_stream_info(src->fmt, NULL);
   if (ret < 0) {
-    if (src->open_timed_out)
+    if (src->open_cancelled)
+      snprintf(err, errlen, "open cancelled by the caller");
+    else if (src->open_timed_out)
       snprintf(err, errlen, "network open timed out after %d ms (stream info never arrived)",
                CYP_NET_OPEN_TIMEOUT_US / 1000);
     else
