@@ -27,7 +27,7 @@
 ## 4. M3 组装式 PlayerView（D19）
 
 - [ ] 4.1 抽组件：把 demo 首页那段装配（XComponent + 控制面板 + 手势 + 菜单 + loading + 字幕 + 表面生命周期）收进 `PlayerView`，对外只留片源 + 少量配置；验证：demo 首页改用组件后，基线验收表的模拟器功能面无减
-- [ ] 4.2 列表接入 + 回收契约内置：`cachedCount(0)` 与 `onLoad/onDisappear` 的回收契约进组件，`ListDemo` 改为使用组件；验证：列表回滑恢复（含 1.3 的时钟修复）在真机通过
+- [ ] 4.2 列表接入 + 回收契约内置：`cachedCount` 与 `onVisibleAreaChange` 比率回调的回收契约进组件，`ListDemo` 改为使用组件；验证：列表回滑恢复（含 1.3 的时钟修复）在真机通过
 
 ## 5. M4 协议与能力面（D16/D17）
 
@@ -49,7 +49,9 @@
   - 有界窗口（已落地）：`demux_open` 给 `AVFormatContext.interrupt_callback` 挂 2 s 截止，覆盖 open + `find_stream_info`（DNS 也算在内，原来的 socket `timeout` 从没覆盖 DNS）；socket `timeout` 同步收到 2 s；错误串 "network open timed out after 2000 ms (…)"
   - 实测：静默服务器（`scripts/silent_server.py`，accept 后不回包）点击后 +2.0 s 回 error 事件，进程存活（`ps` 计数 1），无 `THREAD_BLOCK_6S`；本机 http 片源仍 `network: playing`（无回归）
 - [ ] 6.3b 新增：`prepare()` 仍是同步调用，最坏情况下 UI 线程停 2 s。异步化（native 侧线程 + `prepared`/`error` 事件，状态机加 Preparing 态）与 4.1 的 `PlayerView` 一起设计；验证：静默源下 UI 不卡顿，事件在 2 s 内到达
-- [ ] 6.4 新增（fixture 暴露）：`LazyForEach` 项滚出视口时 `XComponent.onDisAppear` 不触发（实测五次 ENTER、零次 LEAVE，活动集只增不减）；`onVisibleAreaChange([0.0, 1.0], ratio > 0)` 才有配对边沿。`ListDemo` 仍用 onDisAppear，要按这个结论复核（4.2 的回收契约也写的是 onLoad/onDisappear）
+- [x] 6.4 新增（fixture 暴露）：`LazyForEach` 项滚出视口时 `XComponent.onDisAppear` 不触发（实测五次 ENTER、零次 LEAVE，活动集只增不减）；`onVisibleAreaChange([0.0, 1.0], ratio > 0)` 才有配对边沿
+  - `ListDemo` 已改：可见性改由 `ListItem.onVisibleAreaChange` 驱动，XComponent 只负责绑定表面；实测列表页 `item 3 ENTER → item 0 LEAVE → item 4 ENTER → item 1 LEAVE`，回滑 `item 1 ENTER → item 4 LEAVE → item 0 ENTER → item 3 LEAVE`，活动集 ~3，回滑重新起播
+  - `docs/integration.md` 的最小接入片段同步改成比率回调（不再教 `onDisAppear`）
 
 ## 7. M6 硬解面探测（D16）
 

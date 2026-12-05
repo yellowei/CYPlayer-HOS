@@ -794,17 +794,23 @@ import { PlayerCore } from '@cy/harmonyos-player';
 
 private core: PlayerCore = new PlayerCore();   // 一个 item 一个实例
 
+// 表面生命周期归 onLoad；"是否在视口里"归 onVisibleAreaChange —— 两者不是一件事
 XComponent({ id: 'item_' + i, type: XComponentType.SURFACE, controller: ctrl })
   .onLoad(() => {
     const r = ctrl.getXComponentSurfaceRect();
     this.core.bind(ctrl.getXComponentSurfaceId(), r.surfaceWidth, r.surfaceHeight);
-    this.core.prepare(path);
-    this.core.play();
   })
-  .onDisAppear(() => {
-    this.core.stop();     // 位置/倍速/音量/轨道存活
-    this.core.unbind();     // 表面资源释放，实例还在
-    this.core.destroy();    // 这次回收走完整生命周期；节点回来时 new 一个新的
+
+ListItem() { /* ... */ }
+  // 滚出视口时 onDisAppear 不保证触发（2026-12-05 实测：五次 ENTER、零次 LEAVE），
+  // 比率回调才是成员变化的信号
+  .onVisibleAreaChange([0.0, 1.0], (_expanding: boolean, ratio: number) => {
+    if (ratio > 0) {
+      this.core.prepare(path); this.core.play();
+    } else {
+      this.core.stop();     // 位置/倍速/音量/轨道存活
+      this.core.unbind();   // 表面资源释放，实例还在
+    }
   })
 ```
 
@@ -846,8 +852,9 @@ prepare；给打开加超时/中断回调，或者把 prepare 移出 UI 线程�
 **3. `XComponent.onDisAppear` 不是可靠的"滚出视口"信号。** 六项列表滚到底，日志是五次
 ENTER、零次 LEAVE——活动实例只增不减，到 8 就撞上限。换成
 `onVisibleAreaChange([0.0, 1.0], (_, ratio) => setVisible(i, ratio > 0))` 之后边沿才配对，
-滚回来时 item 0 重新 ENTER 并起播。`ListDemo` 与 4.2 的回收契约都还写着
-`onLoad/onDisAppear`，要按这条复核（tasks 6.4）。
+滚回来时 item 0 重新 ENTER 并起播。`ListDemo` 已按这条改完（比率回调驱动，实测
+`item 3 ENTER → item 0 LEAVE → item 4 ENTER → item 1 LEAVE`，回滑逆向重来一遍），
+最小接入片段也同步改了（tasks 6.4）。
 
 复现：播放器仓库 `./scripts/build.ps1` → `cd fixture/har-consumer` → `./scripts/build.ps1`
 → 装 HAP；网络断言先起 `python scripts/range_server.py 8123 entry/src/main/resources/rawfile`，

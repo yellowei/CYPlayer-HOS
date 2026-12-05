@@ -3,7 +3,9 @@
  * the library exposes the visibility events (the spec forces no policy); this page implements
  * play-on-enter / stop-on-leave through them — the VisibilityModel (the library's pure model)
  * fed by the framework's visible-item callbacks (the spec's criterion: the LazyForEach visible
- * set), the model's edge announcing to the policy below.
+ * set), the model's edge announcing to the policy below.  The callback that actually reports
+ * that set is onVisibleAreaChange's ratio (measured 2026-12-05; onDisAppear does not fire on
+ * scroll-out).
  *
  * The players are the integrator's: created on enter, destroyed on leave — the live set stays
  * bounded to the visible set (the policy the spec assigns to the integrator).  All items play
@@ -126,15 +128,16 @@ struct ListDemo {
               XComponent({ id: 'demo_item_' + i, type: XComponentType.SURFACE,
                            controller: this.ctrlFor(i) })
                 .width('100%').height(260)
-                /* The mount edges are this SDK's working visible-set mechanism for LazyForEach
-                 * items (the ListItem's onAppear compiles but never fires here — measured
-                 * 2026-10-31; the 4.1 test page's onLoad/onDisAppear is the proven path).  For
-                 * LazyForEach, mount/unmount IS the visible-set membership change the spec pins
-                 * the criterion to. */
-                .onLoad(() => this.model.setVisible(i, true))
-                .onDisAppear(() => this.model.setVisible(i, false))
             }
           }
+          /* The membership signal is the RATIO callback, not the XComponent's mount edges:
+           * measured 2026-12-05 (fixture/har-consumer) a scrolled-out LazyForEach item fired
+           * no onDisAppear at all — five ENTERs, zero LEAVEs, the live set only grew — while
+           * onVisibleAreaChange paired the edges and kept it at ~3.  The ListItem's onAppear
+           * compiles but never fires here either (measured 2026-10-31). */
+          .onVisibleAreaChange([0.0, 1.0], (_expanding: boolean, ratio: number) => {
+            this.model.setVisible(i, ratio > 0.0);
+          })
         }, (i: number) => 'demo_item_' + i)
       }
       .width('100%').layoutWeight(1)
