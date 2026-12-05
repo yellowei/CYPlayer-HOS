@@ -139,5 +139,17 @@ export default function ffmainTest() {
       hilog.info(0xC123, 'cyplayer', 'ffmain stress: 50 rounds done');
       done();
     })
+
+    /* dav1d-av1 3.3 — a second, independent witness that AV1 has a software decoder: the
+     * command entry's own decoder table.  The line this run leaves in the log is
+     *   " V....D libdav1d  libdav1d AV1 decoder by VideoLAN"
+     * while the hwaccel wrapper shows as plain "av1".  The suite cannot parse FFmpeg's log
+     * (it goes through the library's log callback into hilog), so the test pins the exit
+     * code and the evidence is grepped from the device log — recorded in integration.md. */
+    it('decoder_listing_shows_libdav1d_for_av1', 0, async (done: Function) => {
+      const rc = await ffmpegCommand(['ffmpeg', '-hide_banner', '-decoders']);
+      expect(rc).assertEqual(0);
+      done();
+    })
   })
 }

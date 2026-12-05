@@ -138,6 +138,7 @@ echo "=== configure ==="
     --enable-mbedtls \
     ${ABI_ASM} \
     --enable-zlib \
+    --enable-libdav1d \
     --enable-optimizations --disable-debug \
     --disable-doc --disable-programs --enable-ffmpeg \
     --extra-cflags=-fvisibility=hidden \
@@ -148,6 +149,18 @@ RC=$?
 tail -45 "$B/configure.log" | sed 's/^/  /'
 echo "  configure exit=$RC"
 [ "$RC" = "0" ] || exit "$RC"
+
+# Task 2.1 of dav1d-av1: --enable-libdav1d can DEGRADE SILENTLY.  If dav1d.pc is not in
+# PKG_CONFIG_PATH, configure prints "libdav1d not found" near the top of a 400-line log and
+# carries on — and the package ships with the hwaccel-only AV1 wrapper again, which is
+# exactly the hole this change exists to close.  Assert the decision, do not read the log.
+if ! grep -qE '^#define CONFIG_LIBDAV1D 1$' "$B/config.h"; then
+  echo "FATAL: CONFIG_LIBDAV1D is not 1 — dav1d was NOT found by configure."
+  echo "       pkgconf says: $("$PKGCONFIG" --libs --static dav1d 2>&1)"
+  echo "       expected dav1d.pc under: $OUT/lib/pkgconfig"
+  exit 1
+fi
+echo "  CONFIG_LIBDAV1D=1 (dav1d found)"
 echo
 
 echo "=== what it DECIDED — the lines that matter ==="
@@ -156,7 +169,7 @@ echo "  license:"
 grep -iE "^  License:|external libraries" "$B/config.h" >/dev/null 2>&1
 grep -nE "CONFIG_GPL|CONFIG_VERSION3|CONFIG_LGPL" "$B/config.h" 2>/dev/null | sed 's/^/    /'
 echo "  the components we care about (1 = built in):"
-for c in mbedtls zlib bz2 lzma iconv asm aarch64_asm neon h264_decoder hevc_decoder aac_decoder mp3_decoder ass_decoder webvtt_decoder mov_demuxer matroska_demuxer hls_demuxer mpegts_demuxer rtmp_protocol https_protocol tls_protocol; do
+for c in mbedtls zlib bz2 lzma iconv asm aarch64_asm neon h264_decoder hevc_decoder av1_decoder libdav1d aac_decoder mp3_decoder ass_decoder webvtt_decoder mov_demuxer matroska_demuxer hls_demuxer mpegts_demuxer rtmp_protocol https_protocol tls_protocol; do
   printf "    %-22s %s\n" "$c" "$(grep -E "^#define CONFIG_$(echo "$c"|tr a-z A-Z)_?(DECODER|ENCODER|DEMUXER|PROTOCOL|PROTOCOL_DEPS)*" "$B/config.h" 2>/dev/null | head -1 | awk '{print $3}')"
 done
 echo "  external libs pkgconf found:"
@@ -208,16 +221,19 @@ echo "=== verify: really aarch64, and the symbols the bridge will call ==="
 "$READELF" -h "$OUT/lib/libavcodec.a" 2>/dev/null | grep -iE 'Class|Machine' | tr -s ' ' | sed 's/^/  /'
 for s in av_version_info avformat_open_input avio_alloc_context av_read_frame \
          avcodec_open2 avcodec_send_packet avcodec_receive_frame sws_scale \
-         av_dict_get av_get_pix_fmt_name main; do
+         av_dict_get av_get_pix_fmt_name main ff_libdav1d_decoder; do
   # `|| true` is load-bearing: no-match grep returns 1, the assignment inherits it, and
   # `set -euo pipefail` then kills the script — on a check whose whole job is to REPORT
   # a miss.  Same landmine that ended the libsmb2 runs; it is here too.
-  hit=$("$NM" "$OUT/lib"/lib*.a 2>/dev/null | grep -E " T $s\$" | head -1 || true)
+  # decoders are DATA (a const FFCodec struct), not functions — `ff_libdav1d_decoder` is
+  # `D`, so the match must accept data symbols.  The first version of this check grepped
+  # ` T ` only and reported MISSING for a symbol that was right there (2026-12-05).
+  hit=$("$NM" "$OUT/lib"/lib*.a 2>/dev/null | grep -E " [TtDdRrBb] $s\$" | head -1 || true)
   if [ -n "$hit" ]; then mark=present; else mark=MISSING; fi
   printf '  %-26s %s\n' "$s" "$mark"
 done
 echo
 echo "=== and does pkgconf now answer for ffmpeg too? (the whole point of the fix) ==="
-for m in libavformat libavcodec libavutil libswscale mbedtls libsmb2; do
+for m in libavformat libavcodec libavutil libswscale mbedtls libsmb2 dav1d; do
   printf "  %-13s cflags=[%s]\n" "$m" "$("$PKGCONFIG" --cflags "$m" 2>&1)"
 done

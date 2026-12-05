@@ -17,6 +17,7 @@ Encoders come from the PyAV wheel (FFmpeg 8 build: libx265 / libvpx-vp9 / libsvt
 no system FFmpeg on this machine carries VP9 or AV1 encoders.
 """
 import os
+import sys
 
 import av
 import numpy as np
@@ -25,10 +26,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "..", "..", "cyplayer", "src", "ohosTest", "resources", "rawfile")
 
 FPS, SECONDS = 24, 4
+# (label, codec, options, pixel format) — the pixel format is the encoder's input format;
+# the 10-bit AV1 rung is the one that proves dav1d's 16-bit path, because HDR AV1 is 10-bit
+# in the wild and an 8-bit-only build would look green while failing every real HDR file.
 CASES = [
-    ("h265", "libx265", {"crf": "30", "preset": "ultrafast"}),
-    ("vp9", "libvpx-vp9", {"crf": "36", "b": "0", "deadline": "realtime", "cpu-used": "8"}),
-    ("av1", "libsvtav1", {"crf": "42", "preset": "12"}),
+    ("h265", "libx265", {"crf": "30", "preset": "ultrafast"}, "yuv420p"),
+    ("vp9", "libvpx-vp9", {"crf": "36", "b": "0", "deadline": "realtime", "cpu-used": "8"}, "yuv420p"),
+    ("av1", "libsvtav1", {"crf": "42", "preset": "12"}, "yuv420p"),
+    ("av1-10bit", "libsvtav1", {"crf": "42", "preset": "12"}, "yuv420p10le"),
 ]
 
 
@@ -47,15 +52,17 @@ def frame(w: int, h: int, i: int, n: int) -> np.ndarray:
     return img
 
 
-def encode(path: str, codec: str, w: int, h: int, options: dict) -> None:
+def encode(path: str, codec: str, w: int, h: int, options: dict, pix_fmt: str) -> None:
     container = av.open(path, "w", format="mp4")
     stream = container.add_stream(codec, rate=FPS)
     stream.width, stream.height = w, h
-    stream.pix_fmt = "yuv420p"
+    stream.pix_fmt = pix_fmt
     stream.options = options
     n = FPS * SECONDS
     for i in range(n):
         vf = av.VideoFrame.from_ndarray(frame(w, h, i, n), format="rgb24")
+        if vf.format.name != pix_fmt:
+            vf = vf.reformat(format=pix_fmt)
         vf.pts = i
         for pkt in stream.encode(vf):
             container.mux(pkt)
@@ -66,10 +73,13 @@ def encode(path: str, codec: str, w: int, h: int, options: dict) -> None:
 
 def main() -> None:
     os.makedirs(OUT, exist_ok=True)
+    only = sys.argv[1] if len(sys.argv) > 1 else None
     for label, w, h in (("1080", 1920, 1080), ("4k", 3840, 2160)):
-        for name, codec, opts in CASES:
+        for name, codec, opts, pix_fmt in CASES:
+            if only and only not in f"{label}-{name}":
+                continue
             path = os.path.join(OUT, f"ladder-{label}-{name}.mp4")
-            encode(path, codec, w, h, opts)
+            encode(path, codec, w, h, opts, pix_fmt)
             print(f"{os.path.basename(path)}  {os.path.getsize(path) / 1048576:.2f} MB")
 
 

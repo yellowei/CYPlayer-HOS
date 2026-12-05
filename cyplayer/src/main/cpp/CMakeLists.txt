@@ -56,7 +56,11 @@ set(DEP_LIBS
   "${PREBUILT}/lib/libeverest.a"
   "${PREBUILT}/lib/libp256m.a"
   "${PREBUILT}/lib/libsmb2.a"
-  "${PREBUILT}/lib/libsonic.a")
+  "${PREBUILT}/lib/libsonic.a"
+  # dav1d-av1: FFmpeg's libdav1d decoder wrapper (inside the whole-archived libavcodec.a)
+  # is the only user, so plain linking pulls exactly the objects it needs.  Linking it does
+  # not make it reachable to a consumer: --exclude-libs below hides every dav1d_* name.
+  "${PREBUILT}/lib/libdav1d.a")
 
 add_library(cyplayer_native SHARED
   cyplayer_napi.c

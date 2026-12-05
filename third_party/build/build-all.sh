@@ -16,7 +16,9 @@
 #   2. HOST TOOL — pkgconf, once.  It is a host tool and can only bake ONE default
 #      search path; paths.sh exports PKG_CONFIG_PATH per ABI and that overrides it.
 #   3. BUILD — per ABI, in dependency order.  FFmpeg goes last because it is the only
-#      component that CONSUMES another (mbedtls, via require_pkg_config).
+#      component that CONSUMES others (mbedtls via require_pkg_config, dav1d likewise) —
+#      and dav1d sits immediately before it for that reason: FFmpeg's configure must find
+#      dav1d.pc already installed or AV1 decodes to zero frames (see dav1d.sh).
 set -uo pipefail
 BUILD="$(cd "$(dirname "$0")" && pwd)"
 . "$BUILD/paths.sh"
@@ -100,6 +102,7 @@ LINKTEST='
 #include <smb2/smb2.h>
 #include <smb2/libsmb2.h>
 #include <sonic.h>
+#include <dav1d/dav1d.h>
 #include <zlib.h>
 int main(void){
   static unsigned char buf[4096];
@@ -109,6 +112,7 @@ int main(void){
   struct smb2_context *c = smb2_init_context();
   sonicStream s = sonicCreateStream(48000, 1);
   sws_getContext(1,1,AV_PIX_FMT_YUV420P,1,1,AV_PIX_FMT_YUV420P,SWS_BILINEAR,0,0,0);
+  dav1d_version();
   zlibVersion();
   sonicDestroyStream(s);
   smb2_destroy_context(c);
@@ -122,7 +126,7 @@ for abi in "${ABIS[@]}"; do
   . "$BUILD/paths.sh"                       # re-derive OUT/TARGET/ABI_ASM for this abi
   mkdir -p "$OUT/lib/pkgconfig" "$OUT/include" "$OUT/bin"
   failed=0
-  for comp in sonic mbedtls libsmb2 ffmpeg; do
+  for comp in sonic mbedtls libsmb2 dav1d ffmpeg; do
     run_step "$abi:$comp" "$comp.sh" || { failed=1; break; }
   done
   [ "$failed" = 1 ] && continue
@@ -130,7 +134,7 @@ for abi in "${ABIS[@]}"; do
   echo "  -- the proof: link everything through pkgconf --"
   T="$BLD/linktest-$abi"; mkdir -p "$T"
   printf '%s\n' "$LINKTEST" > "$T/t.c"
-  MODS="libavformat libavcodec libswscale libavutil mbedtls libsmb2 zlib sonic"
+  MODS="libavformat libavcodec libswscale libavutil mbedtls libsmb2 zlib sonic dav1d"
   CFL=$("$PKGCONFIG" --cflags $MODS 2>/dev/null)
   LIBS=$("$PKGCONFIG" --libs --static $MODS 2>/dev/null)
   if [ -z "$CFL" ]; then

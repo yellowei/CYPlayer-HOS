@@ -542,6 +542,49 @@ spec 的「硬解开关」是条件式写法：*在系统硬件解码器提供�
 复跑（2026-12-04，模拟器）：CodecLadder 6/6（H.265/VP9 四项断言"必须有帧"；AV1 两项按要求
 只记录不判红），整套 34 s。
 
+> 2026-12-05 更新：本节的 AV1 结论（"库里没有软件解码器"）由变更 `dav1d-av1` 解决，数字见
+> 下一节。保留原文是因为它记录了问题的形状——不是慢，是没有。
+
+## dav1d：AV1 软解码（变更 dav1d-av1）
+
+`third_party/build/dav1d.sh` 把 dav1d 1.5.4（BSD-2）用同一套 WSL clang 15 交叉编译进
+`third_party/prebuilt/<abi>/`，`ffmpeg.sh` 加 `--enable-libdav1d` 并在 configure 后断言
+`CONFIG_LIBDAV1D=1`（拿不到 dav1d.pc 时构建直接失败，不许静默退回只有硬解包装器的状态）。
+`libdav1d.a` 进 CMake 的 `DEP_LIBS`，plain 链接；`--exclude-libs,ALL` 让它的符号不出现在
+动态表里（仍然只有 `_init/_fini` 两个）。
+
+构建事实：
+
+- 归档体积：arm64-v8a 1.12 MB、x86_64 0.85 MB（8-bit + 16-bit 两条路径都在，`nm` 里
+  871 个 `_16bpc` 符号）；arm64 汇编走 NEON，x86_64 因本机无 nasm 关 asm。
+- `.so` 体积：arm64 21,244,616 → 22,104,704（+860,088 B）；HAR 20.02 MB → 20.74 MB
+  （20,740,028 B，含 7 份许可证文本——它们现在随 HAR 走 `resources/rawfile/licenses/`，
+  由 `scripts/build.ps1` 每次从 `cyplayer/LICENSES` 镜像进去，此前根本没进包）。
+- 第二个独立证据（把 `prebuilt/x86_64/bin/ffmpeg` 推到模拟器上跑）：
+  ` V..... libdav1d  dav1d AV1 decoder by VideoLAN (codec av1)` 与 ` V....D av1  Alliance for
+  Open Media AV1` 并存——前者是软解，后者是硬解包装器。
+
+阶梯（2026-12-05，模拟器 x86_64，24 fps、96 帧；`CodecLadder` 7/7 绿）：
+
+| 素材 | drawn / dropped | 实时倍率 | 无节拍解码 |
+| --- | --- | --- | --- |
+| 1080p AV1（8-bit） | 96 / 0 | ×1.000 | 910 ms ≈ 105.5 fps |
+| 1080p AV1 10-bit | 96 / 0 | ×1.000 | 未测（只走节拍） |
+| 4K AV1 | **53 / 43** | **×0.552** | 3.30 s ≈ 29.1 fps |
+
+4K AV1 在模拟器上**跑不满 24 fps**：x86_64 无 asm（无 nasm），解码 29 fps 只比 24 高一点，
+节拍路径再叠渲染就掉到 0.55 倍。这不是 aarch64 的结论——真机有 NEON，必须实测；在那之前
+4K AV1 的阈值只断言"有帧"（53 帧就是记录）。1080p 8-bit 断言 ≥90/96，10-bit 断言 >0。
+
+已知的坑（都写进了脚本注释）：`--enable-libdav1d` 在 pkg-config 找不到 dav1d 时会**静默降级**，
+所以断言 `CONFIG_LIBDAV1D`；`ff_libdav1d_decoder` 是数据符号（`D`），只 grep ` T ` 会误报
+MISSING（已修）；WSL 里跑 shell 脚本前先确认文件是 LF——`core.autocrlf=true` 会把 `set -euo
+pipefail` 变成 `pipefail\r`，第一步就死（`.gitattributes` 已加 `*.sh text eol=lf`）。
+
+回归（2026-12-05，模拟器，逐套）：CodecLadder 7/7、FfMain 3/3、GoldenDecode 4/4、
+SubtitleGolden 2/2、MultiInstance 6/6、Concurrency 2/2——全绿。真机 DEL-AL20 仍不在线，
+4K AV1 / 10-bit 的真机数字待补。
+
 ## 消费面：动态符号表与 STL 陪跑（任务 2.1）
 
 一个 HAR 被别人装进工程时，它的 `.so` 会被加载进**对方的全局符号作用域**。默认设置下我们

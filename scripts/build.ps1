@@ -65,6 +65,16 @@ if (Test-Path -LiteralPath $signingFile) {
 
 Push-Location $root
 try {
+    # The license texts have to travel INSIDE the HAR (build-and-package / 许可证统一:
+    # "随包附...许可证清单"), but hvigor packs only the module's own resources — a file
+    # sitting in cyplayer/LICENSES never reaches package/.  Mirror the canonical texts
+    # into resources/rawfile/licenses on every build, so the shipped copy cannot drift
+    # from the repo copy and nobody has to remember a manual step.
+    $licDir = Join-Path $root 'cyplayer\src\main\resources\rawfile\licenses'
+    New-Item -ItemType Directory -Force -Path $licDir | Out-Null
+    Copy-Item -Path (Join-Path $root 'cyplayer\LICENSES\*.txt') -Destination $licDir -Force
+    Copy-Item -Path (Join-Path $root 'cyplayer\THIRD_PARTY_LICENSES.md') -Destination $licDir -Force
+
     & $ohpm install
     if ($LASTEXITCODE -ne 0) { throw "ohpm install failed ($LASTEXITCODE)" }
 

@@ -12,3 +12,7 @@
 # back CRLF is testing something else.  Say so rather than trusting the parsers to cope.
 *.m3u8 binary
 *.vtt binary
+
+# Shell scripts are executed inside WSL: a CRLF shebang or a 'set -o pipefail' with a
+# trailing CR is an immediate hard failure there (measured 2026-12-05, sonic.sh line 7).
+*.sh text eol=lf
