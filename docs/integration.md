@@ -676,3 +676,47 @@ libace_napi.z、libz、libhilog_ndk、libnative_media_{vdec,core,codecbase}、li
 libnative_window、libace_ndk、libohaudio、libc。
 
 
+
+
+## 列表舞台"一闪一闪"：per-item teardown 把 List 整段重建 (2026-12-05, DEL-AL20)
+
+现场：test 舞台（`cyplayer_test` 的 TestAbility 页面）底部那块列表舞台，**列表区周期性整块
+变黑**——用户的原话是"画面一闪一闪"。同一台机子上的 demo 不闪，夹具也已经是 12-05 重生成的
+那份（色度正确、方向正立），所以既不是渲染通路也不是夹具。
+
+**量化**：24 s 每 2 s 采样 12 张，10 张列表区全黑（裁剪 `0,1300 1080x900` 求均值 14.3，
+有画时 129.x）；换 400 ms 间隔采 8 张，5 黑 3 亮。
+
+**日志链（一轮）**：`item N onLoad` → 播放 → `playback: EOF, holding until stop` →
+`state playing -> stopped` → `xcomp: unbound instance N` → 整段 item 重新 onLoad
+（`ctrlFor 0..9` 每轮重跑一遍）→ 下一轮。一个日志窗口 **52 次 EOF / 552 条 item 事件**，
+每轮 1–2 s。
+
+**三个对照实验**（同一份 HAP，只改页面开关）：
+
+| 实验 | 结果 | 结论 |
+| --- | --- | --- |
+| 不 bind 播放器（XComponent 照建） | 一次都不抖 | 不是 ArkUI 自己漂移 |
+| 只 bind、不 play | 3 轮后自稳 | 驱动者是"播放结束"之后的 teardown |
+| 跳过 unbind（只 stop） | 抖动停止，但画面永久黑 | unbind 销毁 OHNativeWindow → List 重排 → LazyForEach 整段重跑；框架已重建节点，旧 surface 画不上去 |
+
+**根因**：页面没给 List 设 `cachedCount`，`LazyForEach` 在 45% 视口里一次物化了 **10 个
+item**（视口只放得下 1 个）。10 路解码抢不到 100 ms 的 `SYNC_BUDGET_US`，`frames_dropped`
+一路涨，45 s 的 `listfixture.mkv` 约 **7 s** 就被快进到片尾；EOF → stop → unbind（销毁窗口）
+→ List 重排 → `LazyForEach` 重新生成整段 → 换新 surface id 重绑 → 再播 → 再 EOF。重建的那
+一两帧没有 surface，那几帧就是黑的。
+
+**修法（两条，均实测）**：
+
+1. `cyplayer/src/ohosTest/ets/testability/pages/Index.ets`：List 加 `.cachedCount(1)`
+   —— 物化 2 个（视口 1 + 预取 1）。unbind/EOF 从 58/59 降到 31/31；20 帧 × 250 ms 采样
+   **0 黑帧**，相邻帧差 0.2–1.0（画面在推进，不是冻帧）；`the surface registry is full` /
+   `bind: no such instance` 两条错误归零。
+2. `cyplayer/src/main/cpp/playback.c` 的 `pace()`：音频时钟没锚定（`< 0`）时原来直接
+   "立即画"，一路音频起不来就等于把整个文件按解码速度吞完（最早那轮一轮只有 0.3 s 就是这个）。
+   现在退回单调时钟——它不依赖音频线程，所以旧注释担心的死锁（锚点要本线程 demux）不会发生。
+
+**遗留**（都不塞进这次）：item 的 stop/unbind 本身仍会让 ArkUI 重排（31 次/窗口，肉眼已看不
+出来）。要彻底零重建，只有两条路——stop 不销毁窗口（库的 stop 语义变更，牵动 12-02 的
+"第二次播放"契约），或者列表舞台不逐项跑解码（每项只留一帧静画，`ListScene` 量的是 FD/RSS，
+不需要连续播放）。两条都该单开变更。

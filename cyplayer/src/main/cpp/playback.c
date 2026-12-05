@@ -340,18 +340,24 @@ static int pace(struct playback *p, long long pts_us, int *have_t0, struct times
     return 1;   /* no pts — draw immediately (there is nothing to pace against) */
   if (p->audio) {
     long long clock = audio_clock_us(p->audio);
-    if (clock < 0)
-      return 1;   /* not anchored yet — draw.  Waiting here would deadlock: the clock
-                   * anchors when the audio thread decodes its first packet, and that
-                   * needs THIS thread — the demux loop — to read past the first frames. */
-    for (;;) {
-      if (p->stop)
-        return 0;
-      if (clock >= pts_us)
-        return (clock - pts_us <= SYNC_BUDGET_US) ? 1 : 0;
-      long long wait_us = pts_us - clock;
-      usleep((unsigned)(wait_us > 20000 ? 20000 : wait_us));
-      clock = audio_clock_us(p->audio);
+    /* An unanchored clock used to mean "draw now".  That is right for the first frames of a
+     * healthy stream and catastrophic when the stream never anchors (a refused or dead
+     * output): the loop then runs at demux speed and consumes the whole file in a fraction
+     * of a second — the list stage's ~1.6 s teardown loop started exactly there (2026-12-05:
+     * EOF -> stop -> surface unbound -> LazyForEach re-runs -> rebind -> EOF).  Falling
+     * through to the monotonic clock below is safe: it never waits on the audio thread, so
+     * the deadlock the old shortcut feared — the anchor needs THIS thread to demux — cannot
+     * happen. */
+    if (clock >= 0) {
+      for (;;) {
+        if (p->stop)
+          return 0;
+        if (clock >= pts_us)
+          return (clock - pts_us <= SYNC_BUDGET_US) ? 1 : 0;
+        long long wait_us = pts_us - clock;
+        usleep((unsigned)(wait_us > 20000 ? 20000 : wait_us));
+        clock = audio_clock_us(p->audio);
+      }
     }
   }
   if (!*have_t0) {

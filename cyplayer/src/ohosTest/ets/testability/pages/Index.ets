@@ -405,6 +405,7 @@ struct Index {
         }, (i: number) => 'item_' + i)
       }
       .width('100%').height('45%')
+      .cachedCount(1)   /* the viewport holds one item: one kept ahead is the whole live set */
     }
     .width('100%').height('100%')
   }

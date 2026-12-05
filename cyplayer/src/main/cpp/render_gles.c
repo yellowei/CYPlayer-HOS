@@ -612,7 +612,11 @@ int renderer_draw(struct renderer *r, const unsigned char *y, int ystride,
     if (r->shot_hook)
       r->shot_hook(r, r->shot_hook_arg);
     swapped = eglSwapBuffers(r->dpy, r->surf);
-    if (draw_n <= 5 || draw_n % 50 == 0 || r->shot_hook)   /* the hook-renderer logs every draw — task 6.2 diag */
+    if (draw_n <= 5 || draw_n % 50 == 0)   /* the first frames and an every-50th heartbeat —
+                                            * NOT every draw: a hook renderer used to print all of
+                                            * them, and eight players at 25 fps rolled the device
+                                            * log buffer (~10 k lines) in eight seconds, which made
+                                            * every other log line unreadable (measured 2026-12-05). */
       OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
                    "render draw #%{public}lu mode %{public}d scale %{public}f x %{public}f swap %{public}d hook %{public}d",
                    draw_n, mode, sx, sy, swapped, r->shot_hook ? 1 : 0);
