@@ -852,3 +852,34 @@ ENTER、零次 LEAVE——活动实例只增不减，到 8 就撞上限。换成
 复现：播放器仓库 `./scripts/build.ps1` → `cd fixture/har-consumer` → `./scripts/build.ps1`
 → 装 HAP；网络断言先起 `python scripts/range_server.py 8123 entry/src/main/resources/rawfile`，
 URL 用 `http://10.0.2.2:8123/golden.mp4`（真机换宿主 LAN 地址）。
+
+## 网络打开的有界窗口（2026-12-05，模拟器，task 6.3）
+
+**症状**：`prepare()` 打一个"名字能解析、主机不回包"的地址，JS 线程卡 5.6 s，系统按
+`THREAD_BLOCK_6S` 直接把应用杀掉——不是转圈，是进程没了。
+
+**原来为什么不够**：`demux_open` 早就给 http/rtmp/rtsp 设了 socket `timeout`（5 s），但
+①它不覆盖 DNS 解析；②5 s 加上后续开销已经越过平台的 6 s 看门狗。
+
+**改法**（`demux.c`）：给 `AVFormatContext.interrupt_callback` 挂一个 2 s 截止，覆盖
+`avformat_open_input` + `avformat_find_stream_info` 全程（DNS 在内）；socket `timeout`
+同步收到 2 s。打开成功后立刻摘掉回调——会话期间的读取不该有 deadline。失败时的错误串
+区分形态：
+
+```
+network open timed out after 2000 ms (no answer from the host)
+network open timed out after 2000 ms (stream info never arrived)
+```
+
+**实测**（`fixture/har-consumer/scripts/silent_server.py`：accept 连接后一个字节都不回）：
+
+| 指标 | 数值 |
+| --- | --- |
+| 点击 → error 事件 | +2.0 s（`event error (-1): network open timed out after 2000 ms`） |
+| 进程 | 存活（`ps` 计数 1），无 `THREAD_BLOCK_6S` |
+| 正常 http 片源 | 仍 `network: playing`，无回归 |
+
+**还没解决的**：`prepare()` 依然是同步调用，最坏情况 UI 线程停 2 s——不崩，但会顿。
+真正的解法是把打开挪到 native 线程、用 `prepared`/`error` 事件回来（状态机加 Preparing
+态），和 4.1 的 `PlayerView` 一起做（tasks 6.3b）。在此之前，消费方该把网络 `prepare()`
+放在非 UI 上下文的初始化阶段，别放在点击回调里。

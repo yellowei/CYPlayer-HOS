@@ -38,8 +38,35 @@
 #include <libavutil/mathematics.h> /* av_rescale_q */
 #include <libavutil/pixdesc.h>
 #include <libavutil/rational.h>
+#include <libavutil/time.h>        /* av_gettime_relative — the open deadline's clock */
 
 #define SMBP_PREFIX "smbp://"
+
+/* Task 6.3: a network open has to answer inside the platform's main-thread watchdog.
+ * Measured 2026-12-05 (fixture/har-consumer): a host whose name resolves to a blackholed
+ * address held prepare() 5.6 s, and the system killed the process with THREAD_BLOCK_6S.
+ * The socket option bounds the connect; this deadline bounds open + find_stream_info
+ * together — DNS resolution included, which the option never covered. */
+#define CYP_NET_OPEN_TIMEOUT_US (2000 * 1000)
+
+/* The deadline test, handed to libavformat as AVFormatContext.interrupt_callback.  It is
+ * called from wherever libavformat blocks, so it must stay branch-free and allocation-free;
+ * the opaque pointer is the demux_source itself (its lifetime outlives the open). */
+static int open_interrupt(void *opaque) {
+  struct demux_source *s = (struct demux_source *)opaque;
+
+  if (s->open_deadline_us > 0 && av_gettime_relative() >= s->open_deadline_us) {
+    s->open_timed_out = 1;
+    return 1;
+  }
+  return 0;
+}
+
+/* file paths and the smbp bridge have their own bounds; everything else that names a
+ * protocol gets the deadline. */
+static int is_network_url(const char *url) {
+  return strstr(url, "://") != NULL;
+}
 
 /* Fixed buffers, no allocation on the path under test — the smoke test should be failing
  * for reasons to do with demuxing, not with our bookkeeping. */
@@ -220,6 +247,13 @@ int demux_open(const char *url, struct demux_source *src, char *err, size_t errl
   if (!src->fmt)
     FAIL("out of memory");
 
+  /* Task 6.3: arm the deadline before the first blocking call.  The callback's opaque is
+   * this struct, whose lifetime already outlives the open (the caller closes it). */
+  src->fmt->interrupt_callback.callback = open_interrupt;
+  src->fmt->interrupt_callback.opaque = src;
+  if (!is_smbp && is_network_url(url))
+    src->open_deadline_us = av_gettime_relative() + CYP_NET_OPEN_TIMEOUT_US;
+
   if (is_smbp) {
     if (parse_smbp(url, &pp, err, errlen) != 0) {   /* parse wrote the reason */
       avformat_free_context(src->fmt);
@@ -250,26 +284,41 @@ int demux_open(const char *url, struct demux_source *src, char *err, size_t errl
    * VM — a hung RTSP connect blocked the main thread ~9 s and the system's main-thread
    * freeze threshold (~6 s) killed the process mid-run.  Network opens get a bounded socket
    * timeout (µs — the tcp/tls/rtsp layers all honour "timeout") so every case reports inside
-   * the window.  Local paths and the smbp bridge (its own 10 s) are untouched. */
+   * the window.  Local paths and the smbp bridge (its own 10 s) are untouched.
+   * Task 6.3 dropped it to 2 s, the same window as the deadline above: the option alone
+   * never covered DNS, and a 5 s connect already outlived the watchdog. */
   if (!is_smbp && (strncmp(url, "http", 4) == 0 || strncmp(url, "rtmp", 4) == 0 ||
                    strncmp(url, "rtsp", 4) == 0))
-    av_dict_set(&opts, "timeout", "5000000", 0);
+    av_dict_set(&opts, "timeout", "2000000", 0);
 
   /* url is NULL on the bridge path: the input is already open, it is just not a URL. */
   ret = avformat_open_input(&src->fmt, is_smbp ? NULL : url, NULL, &opts);
   av_dict_free(&opts);   /* unconsumed entries stay ours on every path */
   if (ret < 0) {
-    snprintf(err, errlen, "avformat_open_input failed (%d)", ret);
+    if (src->open_timed_out)
+      snprintf(err, errlen, "network open timed out after %d ms (no answer from the host)",
+               CYP_NET_OPEN_TIMEOUT_US / 1000);
+    else
+      snprintf(err, errlen, "avformat_open_input failed (%d)", ret);
     demux_close(src);
     return -1;
   }
 
   ret = avformat_find_stream_info(src->fmt, NULL);
   if (ret < 0) {
-    snprintf(err, errlen, "avformat_find_stream_info failed (%d)", ret);
+    if (src->open_timed_out)
+      snprintf(err, errlen, "network open timed out after %d ms (stream info never arrived)",
+               CYP_NET_OPEN_TIMEOUT_US / 1000);
+    else
+      snprintf(err, errlen, "avformat_find_stream_info failed (%d)", ret);
     demux_close(src);
     return -1;
   }
+
+  /* The open is done; the session's reads belong to the caller's loop, not to a deadline. */
+  src->open_deadline_us = 0;
+  src->fmt->interrupt_callback.callback = NULL;
+  src->fmt->interrupt_callback.opaque = NULL;
 
   return 0;
 

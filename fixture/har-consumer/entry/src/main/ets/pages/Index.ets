@@ -63,6 +63,7 @@ struct Index {
 
   aboutToAppear(): void {
     this.single.onEvent((type: string, code: number, message: string) => {
+      hilog.info(DOMAIN, TAG, 'event %{public}s (%{public}d): %{public}s', type, code, message);
       /* buffered/progress fire constantly; only the edges are worth a status line */
       if (type === 'buffered' || type === 'progress')
         return;

@@ -45,7 +45,10 @@
   - 本地：`local -> local: playing` + 画面正立配色正确（scratch/f4.jpeg）
   - 网络：`network -> network: playing`，帧在推进（scratch/f6.jpeg）；片源是本机 `range_server.py` 的 http
   - 列表：ENTER/LEAVE 成对，item 0 离开后再进入重新起播（`item 0 LEAVE` 22:03:34 → `item 0 ENTER` 22:04:36，scratch/g6.jpeg）
-- [ ] 6.3 新增（fixture 暴露）：网络源的 `prepare()` 在 JS 线程上同步阻塞——DNS 黑洞（googleapis → 198.18.0.251）时卡满 6 s，被系统按 `THREAD_BLOCK_6S` 杀掉。要么给打开加超时/中断回调，要么把 prepare 移出 UI 线程；验证：黑洞源下页面不冻结，错误在 1–2 s 内以事件返回
+- [x] 6.3 新增（fixture 暴露）：网络源的 `prepare()` 在 JS 线程上同步阻塞——DNS 黑洞（googleapis → 198.18.0.251）时卡满 6 s，被系统按 `THREAD_BLOCK_6S` 杀掉
+  - 有界窗口（已落地）：`demux_open` 给 `AVFormatContext.interrupt_callback` 挂 2 s 截止，覆盖 open + `find_stream_info`（DNS 也算在内，原来的 socket `timeout` 从没覆盖 DNS）；socket `timeout` 同步收到 2 s；错误串 "network open timed out after 2000 ms (…)"
+  - 实测：静默服务器（`scripts/silent_server.py`，accept 后不回包）点击后 +2.0 s 回 error 事件，进程存活（`ps` 计数 1），无 `THREAD_BLOCK_6S`；本机 http 片源仍 `network: playing`（无回归）
+- [ ] 6.3b 新增：`prepare()` 仍是同步调用，最坏情况下 UI 线程停 2 s。异步化（native 侧线程 + `prepared`/`error` 事件，状态机加 Preparing 态）与 4.1 的 `PlayerView` 一起设计；验证：静默源下 UI 不卡顿，事件在 2 s 内到达
 - [ ] 6.4 新增（fixture 暴露）：`LazyForEach` 项滚出视口时 `XComponent.onDisAppear` 不触发（实测五次 ENTER、零次 LEAVE，活动集只增不减）；`onVisibleAreaChange([0.0, 1.0], ratio > 0)` 才有配对边沿。`ListDemo` 仍用 onDisAppear，要按这个结论复核（4.2 的回收契约也写的是 onLoad/onDisappear）
 
 ## 7. M6 硬解面探测（D16）

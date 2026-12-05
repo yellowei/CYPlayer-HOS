@@ -17,6 +17,7 @@
 #define CYPLAYER_DEMUX_H
 
 #include <stddef.h>
+#include <stdint.h>   /* int64_t — the open deadline in struct demux_source */
 
 /* Headroom, not a limit we expect to hit — the golden files carry five streams each.
  * Fixed-size because the smoke test wants no allocation on the path being tested. */
@@ -63,6 +64,11 @@ struct demux_info {
 struct demux_source {
   struct AVFormatContext *fmt;
   struct AVIOContext *bridge;   /* NULL unless the url was smbp:// */
+  /* Task 6.3: the network-open deadline (av_gettime_relative, 0 = none) and its hit flag.
+   * They live in the struct because libavformat's interrupt_callback holds this address;
+   * the deadline is cleared once the open finishes — a session's reads are not a timeout. */
+  int64_t open_deadline_us;
+  int open_timed_out;
 };
 
 /* Opens `url` — through the D3 bridge if it is smbp://, straight to avformat otherwise — and

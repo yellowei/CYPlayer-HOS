@@ -56,3 +56,5 @@ then use `http://10.0.2.2:8123/golden.mp4` on the emulator
   LEAVEs; the live set only grew. `onVisibleAreaChange([0.0, 1.0], ratio > 0)` is the
   signal that actually reports membership — with it the edges pair up and the live set
   stays at ~3.
+
+- The bounded window is 2 s: a silent server now reports `network open timed out after 2000 ms` at +2.0 s and the app survives (`scripts/silent_server.py`). prepare() is still synchronous, so the UI stalls for those 2 s — the async open is tasks 6.3b.
