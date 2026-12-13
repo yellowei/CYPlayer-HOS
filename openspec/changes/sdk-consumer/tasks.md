@@ -68,7 +68,7 @@
 - [x] 5.4 能力清单成文：509 解码器 / 355 解封装器 / 39 协议的清单由 `llvm-nm` 输出生成并进集成文档，补齐后的 DASH/SFTP 状态与已知不支持项一并写明；验证：清单与产物逐项对得上
   - 清单从产物数出来（`llvm-nm --defined-only` 扫 `ff_*_decoder/_demuxer/_protocol` 数据符号），两个 ABI 数字一致：**506 解码器 / 357 解封装器 / 41 协议**（另 183 编码器，播放器不承诺），全表落 `docs/capabilities.txt`
   - `docs/integration.md` 新增「能力清单（5.4）」：41 个协议符号原样列出并点明两处符号≠URL 名的坑（`ff_libssh_protocol` = `sftp://`、`ffrtmpcrypt/ffrtmphttp` = `rtmpe/rtmpt`），再加一张"能负责的协议 + 状态 + 证据"的表
-  - 已知缺口写明：AV1 只有实验性 `ff_av1_decoder`（1.5 实测 drawn=0，主力软解要引 dav1d）、`smb://` 按设计不支持、硬件解码取帧是平台约束、主机密钥无首次信任 API、无 DRM
+  - 已知缺口写明：4K AV1 不能实时（1080p 96/96 帧、1.000×，10-bit 96/96，4K 46/96；dav1d 在包里，`ff_libdav1d_decoder`）、`smb://` 按设计不支持、硬件解码取帧是平台约束、主机密钥无首次信任 API、无 DRM
 
 ## 6. M5 消费方 fixture（D19）
 
