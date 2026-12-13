@@ -12,6 +12,131 @@ JOBS=4
 
 [ -f "$D/CMakeLists.txt" ] || { echo "FATAL: no CMakeLists.txt in $D (run get-libssh.sh first)"; exit 1; }
 
+echo
+echo "=== sandbox patch: an app uid has no NSS entry ==="
+# ssh_options_apply() — called from ssh_connect, i.e. before ffmpeg sets the URL's user —
+# asks ssh_get_local_username() for a default.  That is getpwuid_r(getuid()), and an
+# OpenHarmony app uid has no /etc/passwd entry, so it returns NULL and libssh answers
+# "Couldn't apply options" (a bare -5 upstream) before one packet leaves the process.
+# Fall back to USER/LOGNAME, then a placeholder; ffmpeg overwrites the name from the URL
+# before authenticating, so it never reaches a server.  The home-directory expansion gets
+# the same treatment (HOME may be unset in an app process).  Idempotent.
+PATCHED=0
+if ! grep -q CY_PLAYER_NO_NSS "$D/src/misc.c"; then
+  python3 - "$D/src/misc.c" <<'PY'
+import io, sys
+p = sys.argv[1]
+s = io.open(p, encoding='utf-8').read()
+old_user = """    rc = getpwuid_r(getuid(), &pwd, buf, NSS_BUFLEN_PASSWD, &pwdbuf);
+    if (rc != 0 || pwdbuf == NULL) {
+        return NULL;
+    }
+"""
+new_user = """    rc = getpwuid_r(getuid(), &pwd, buf, NSS_BUFLEN_PASSWD, &pwdbuf);
+    if (rc != 0 || pwdbuf == NULL) {
+        /* CY_PLAYER_NO_NSS: an OpenHarmony app uid has no passwd entry. */
+        const char *env = getenv("USER");
+        if (env == NULL || env[0] == '\\0')
+            env = getenv("LOGNAME");
+        if (env == NULL || env[0] == '\\0')
+            env = "player";
+        return strdup(env);
+    }
+"""
+old_home = """    rc = getpwuid_r(getuid(), &pwd, buf, NSS_BUFLEN_PASSWD, &pwdbuf);
+    if (rc != 0 || pwdbuf == NULL ) {
+        szPath = getenv("HOME");
+        if (szPath == NULL) {
+            return NULL;
+        }
+"""
+new_home = """    rc = getpwuid_r(getuid(), &pwd, buf, NSS_BUFLEN_PASSWD, &pwdbuf);
+    if (rc != 0 || pwdbuf == NULL ) {
+        szPath = getenv("HOME");
+        if (szPath == NULL) {
+            return strdup("/");   /* CY_PLAYER_NO_NSS: only used to expand "~/.ssh" */
+        }
+"""
+assert old_user in s, "ssh_get_local_username block moved — revisit the patch"
+assert old_home in s, "ssh_get_user_home_dir block moved — revisit the patch"
+s = s.replace(old_user, new_user, 1).replace(old_home, new_home, 1)
+io.open(p, 'w', encoding='utf-8').write(s)
+print("  patched src/misc.c (username + home dir)")
+PY
+  PATCHED=1
+fi
+if [ "$PATCHED" = 0 ]; then echo "  already patched — skipped"; fi
+grep -n "CY_PLAYER_NO_NSS" "$D/src/misc.c" | sed 's/^/  /'
+
+# Second patch: init.c.  libssh carries a constructor that runs _ssh_init() at .so load and
+# CACHES its result; once that load-time attempt fails, every later ssh_init() answers the
+# cached failure without retrying, and ssh_get_random then runs on a zeroed DRBG (the NULL
+# call the handshake crashed on, measured 2026-12-13).  Make a failure non-sticky and make
+# the step visible in the return code: -11 threads, -12 crypto, -13 dh, -14 socket.
+if ! grep -q CY_PLAYER_INIT_RETRY "$D/src/init.c"; then
+  python3 - "$D/src/init.c" <<'PY'
+import io, sys
+p = sys.argv[1]
+s = io.open(p, encoding='utf-8').read()
+old = """    _ssh_initialized++;
+
+    if (_ssh_initialized > 1) {
+        rc = _ssh_init_ret;
+        goto _ret;
+    }
+
+    rc = ssh_threads_init();
+    if (rc) {
+        goto _ret;
+    }
+
+    rc = ssh_crypto_init();
+    if (rc) {
+        goto _ret;
+    }
+
+    rc = ssh_dh_init();
+    if (rc) {
+        goto _ret;
+    }
+"""
+new = """    /* CY_PLAYER_INIT_RETRY: a load-time failure must not be permanent. */
+    if (_ssh_init_ret < 0)
+        _ssh_initialized = 0;
+
+    _ssh_initialized++;
+
+    if (_ssh_initialized > 1) {
+        rc = _ssh_init_ret;
+        goto _ret;
+    }
+
+    rc = ssh_threads_init();
+    if (rc) {
+        rc = -11;
+        goto _ret;
+    }
+
+    rc = ssh_crypto_init();
+    if (rc) {
+        rc = -12;
+        goto _ret;
+    }
+
+    rc = ssh_dh_init();
+    if (rc) {
+        rc = -13;
+        goto _ret;
+    }
+"""
+assert old in s, "init.c block moved — revisit the patch"
+io.open(p, 'w', encoding='utf-8').write(s.replace(old, new, 1))
+print("  patched src/init.c (retry + step codes)")
+PY
+fi
+grep -n "CY_PLAYER_INIT_RETRY" "$D/src/init.c" | sed 's/^/  /'
+
+echo
 echo "=== source ==="
 echo "  $D"
 grep -m1 -E '^project\(libssh VERSION' "$D/CMakeLists.txt" 2>/dev/null | sed 's/^/  /' || true

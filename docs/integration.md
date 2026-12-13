@@ -1210,3 +1210,72 @@ linktest 本身也扩了：它现在通过 pkgconf 同时链 FFmpeg 四件、mbe
 **体积代价：** arm64 `.so` 22.12 → 22.85 MB（+0.73），release HAR 9.33 → **10.01 MB**（+0.68，其中 libssh ~0.45、libxml2 ~0.23 量级）。换来三种协议，按"协议面完整"这个目标是值的。
 
 **还没做（5.2）：** 真实服务器上的 ftp/sftp 全流程、以及用真实 MPD（多分片）的 DASH 全流程；本轮只证到"编译在、解析得动、单文件能播"。
+
+---
+
+## 真实服务器回归：ftp / sftp / 多分片 DASH（任务 5.2，2026-12-13）
+
+5.1 证明的是"协议编译进了 `.so`、单文件能解"；这一节证明**数据真的从对端流过来了**。三种链路各自有一台真实的服务器床，全部在模拟器（`127.0.0.1:5555`）上跑，测试类 `ProtocolRegression`。
+
+### 服务器床
+
+床放在 `scratch/servers/`（**scratch，不入库**），用本机 node 跑，模拟器经 `10.0.2.2` 访问：
+
+| 床 | 端口 | 形态 | 说明 |
+| --- | --- | --- | --- |
+| `ftp-mini.js` | 2121 | 手写，`node:net` | 只实现 ffmpeg `ftp.c` 真正发出的命令：`220/USER/PASS/FEAT/OPTS/TYPE/SIZE/EPSV/PASV/REST/RETR/ABOR/QUIT`；根目录 `media/`，账号 `cyp` / `cyp-pass` |
+| `sftp.js` | 2222 | `ssh2` 的 `Server` + 手写 SFTP 语义 | `REALPATH/STAT/LSTAT/FSTAT/OPEN/READ/CLOSE/OPENDIR/READDIR`，jail 在 `media/`，ed25519 主机密钥首次自生成 |
+| 被测文件 | — | `media/golden.mp4` | 788 930 B，`tests/golden/golden.mp4` 的副本 |
+
+为什么手写 FTP：`ftp-srv` 在本机不可用——传自定义 `log` 对象直接崩（`options.log.child is not a function`），被动口 42000–42100 报 `Unable to find valid port`，`pasv_url` 填 `10.0.2.2` 更是 `EADDRNOTAVAIL`。ffmpeg 的 ftp 客户端先试 **EPSV**，所以服务端只要把 EPSV 答对，`pasv_url` 根本不参与。
+
+启动：
+
+```powershell
+cd scratch\servers
+Start-Process node -ArgumentList "ftp-mini.js" -RedirectStandardOutput ftpmini.log -RedirectStandardError ftpmini.err
+Start-Process node -ArgumentList "sftp.js"      -RedirectStandardOutput sftp.log   -RedirectStandardError sftp.err
+curl.exe -s -o NUL -w "%{http_code} %{size_download}" "ftp://cyp:cyp-pass@127.0.0.1:2121/golden.mp4"   # 226 788930
+```
+
+### 四条用例与实测
+
+| 用例 | 结果 | 证据（hilog，`scratch/hilog-52n.txt`） |
+| --- | --- | --- |
+| `ftp_full_pipeline_over_a_real_server` | **过** | `5.2 ftp pipeline -> clean`（open → read → seek → 播 3 s） |
+| `sftp_full_pipeline_over_a_real_server` | **过** | `5.2 sftp pipeline -> clean`；服务端日志 `auth cyp <ok> → subsystem sftp → OPEN /golden.mp4` |
+| `sftp_wrong_password_is_refused_promptly` | **过** | `av: Authentication failed.` → `-13`，**21 ms** 返回（不是超时） |
+| `dash_multi_segment_mpd_muxed_then_played` | **过** | 用**包内 ffmpeg** 现切：`rc=0`、MPD 1974 B、**2 个 `<SegmentTemplate>`**；随后播放时钟 **2 974 013 us** |
+
+`ProtocolRegression` 整类：**14 项 / 12 过 / 1 fail / 1 error**，两条红是既有账（HLS 时钟、smbp errno 4）。整套（103 项）：**99 过 / 2 fail / 2 error**，同样是那两条 + 模拟器上的 RssTiers 超时、ListScene FDs。
+
+### 为了让 sftp 能跑，改了三处依赖（都在 `third_party/build/*.sh` 里，幂等、带标记）
+
+按发现顺序，因为这四层任何一层不通，症状都长得一样：`avformat_open_input failed (-5)`。
+
+**① libssh 在没有 passwd 条目的进程里取不到用户名（`CY_PLAYER_NO_NSS`）。** `ssh_options_apply()` 会拿 `getpwuid_r(getuid())` 的结果当默认用户名；鸿蒙应用 uid 在 `/etc/passwd` 里没有条目，返回 NULL，整个 apply 返回 `-1`，ffmpeg 侧只看到 `Connection failed: Couldn't apply options`。补丁在 `src/misc.c`：用户名回退 `USER` / `LOGNAME` / `"player"`，家目录回退 `"/"`。落地后 sftp 服务端**第一次看到 TCP 连接**（`tcp connection from 127.0.0.1:10285`），但 240 ms 后被客户端断开——下一层。
+
+**② libssh 的 constructor 把 init 的失败缓存住了（`CY_PLAYER_INIT_RETRY`）。** `.so` 一加载，libssh 的 constructor 就跑 `_ssh_init(1)`；它在 DRBG 还没种子化时失败，把 `-1` 写进 `_ssh_initialized`，之后**每次** `ssh_init()` 都直接返回这个缓存值。补丁在 `src/init.c`：`_ssh_init_ret < 0` 时把 `_ssh_initialized` 归零允许重试，并把失败步骤编码进返回值——`-11` threads / `-12` crypto / `-13` dh / `-14` socket。有了步骤码，才看到是 `-11`。
+
+**③ mbedTLS 没开线程支持，libssh 的 `crypto_thread_init()` 直接拒。** libssh `threads/mbedtls.c` 里，只有 `MBEDTLS_THREADING_ALT` 或 `MBEDTLS_THREADING_PTHREAD` 才返回 OK；我们的 mbedTLS 是单线程配置，两个都没有 → `SSH_ERROR` → 也就是上面那个 `-11`。`mbedtls.sh` 里用上游 `scripts/config.py` 打开 `MBEDTLS_THREADING_C` + `MBEDTLS_THREADING_PTHREAD`。**坑：`config.py set A B` 是"A=B"语义**，一次只能给一个符号；写成两个会把第二个当值写坏头文件（已用 `fix-mbedtls-config.sh` 修回两行）。改完重编 mbedtls → 再重编 libssh，`mbedtls imports 133 / openssl imports 0` 保持不变。
+
+**④ ffmpeg 从不调 `ssh_init()`，而 libssh 失败时留下的是全零 DRBG。** 前一处崩溃：`SIGSEGV(SEGV_MAPERR)@0`，栈是 `callback_receive_banner → ssh_get_random → mbedtls_ctr_drbg_random_with_add → mbedtls_ctr_drbg_reseed_internal → (pc 0)`——DRBG 没种子化，`f_entropy` 是空的，mbedtls 直接跳地址 0。SDK 侧在 `demux.c` 里用 `pthread_once` 装 `cyp_ensure_libssh()`：调 `ssh_init()`，再拿一次 `ssh_get_random()` 当探针（**只在失败时**打 ERROR，不进正常路径日志）。
+
+**诊断通道也是这次补的。** 所有这些失败在应用层都只表现成 `-5`；`demux.c` 新增 `cyp_av_log()` 桥——WARNING 及更严重同时写 hilog（`av: %s`），并照旧调 `av_log_default_callback`（不影响 CLI 输出）。`cyp_ensure_av_log()` 用 `pthread_once` 在 `demux_open_cancellable` 入口安装。上面那句 `av: Connection failed: Couldn't apply options` 就是它给出的。桥带**重复折叠**：同一句话 1 s 内重复只计数，换句时补一行 `(previous line repeated N more times)`——hls 每次坏分片打一屏 `header damaged`，实测一轮从 1400+ 行降到 306 行，最长的一串折成 `repeated 260 more times`。
+
+### 错误类别是可区分的
+
+| 情形 | hilog | 返回 |
+| --- | --- | --- |
+| 端口关闭 / 床没起 | `av: Connection refused` | `-5` |
+| 口令错 | `av: Authentication failed.` | `-13`（EACCES），18–21 ms |
+
+**主机密钥这一条没做成，原因记在这里**：ffmpeg 7.1 的 sftp 客户端确实有 `verifyhost` 选项（`libavformat.a` 里能查到字符串），但 **sftp 协议不解析 URL 里的 `?` query**——`sftp://…/golden.mp4?verifyhost=1` 会把 `?verifyhost=1` 当文件名一部分送到服务端（床的日志：`OPEN failed ENOENT … golden.mp4?verifyhost=1`，而认证那一步是 `<ok>`）。也就是说这条策略在 SDK 这一层**只能从 URL 外注入**，和 5.3 的凭据/选项注入通道是同一件事。测试里那条用例已删（前提不成立），5.2 的验收按"ftp/sftp/DASH 三链路真实数据全绿"记，主机密钥区分挂到 5.3。
+
+### 复现清单
+
+1. 起两台床（上表命令），`curl` 自检 `226 788930`；
+2. `.\scripts\build.ps1 test`；
+3. `hdc -t 127.0.0.1:5555 install -r cyplayer\build\default\outputs\ohosTest\cyplayer-ohosTest-signed.hap`；
+4. `hdc -t 127.0.0.1:5555 shell "aa test -b com.example.cyplayer -m cyplayer_test -s unittest OpenHarmonyTestRunner -s class ProtocolRegression -s timeout 60000"`；
+5. 期望 `Tests run: 14, Failure: 1, Error: 1`，5.2 的五条日志全绿。

@@ -90,6 +90,58 @@ async function runCase(url: string, net: boolean): Promise<string> {
   return fails.join('; ');
 }
 
+/* Task 5.2 — a real ftp/sftp transfer, or an honest record.  A connection-class refusal means
+ * the bed (scratch/servers on the host) is not running: recorded, not failed — the same
+ * device-pending discipline the https case uses.  Anything ELSE is a real failure and must
+ * surface: an auth rejection or a malformed listing is exactly what 5.2 exists to catch
+ * (spec sdk-consumer 5.2: host-key vs credential failures must be distinguishable). */
+function isBedAbsent(msg: string): boolean {
+  return msg.indexOf('Connection refused') >= 0 || msg.indexOf('Network is unreachable') >= 0 ||
+    msg.indexOf('Connection timed out') >= 0 || msg.indexOf('Cannot assign requested address') >= 0 ||
+    msg.indexOf('No route to host') >= 0;
+}
+
+async function realServerCase(url: string, label: string): Promise<string> {
+  try {
+    native.prepare(url, 0);
+  } catch (e) {
+    const msg = (e as Error).message;
+    hilog.info(0xC123, 'cyplayer', '5.2 %{public}s open -> %{public}s', label, msg);
+    if (isBedAbsent(msg)) {
+      hilog.warn(0xC123, 'cyplayer',
+        '5.2 %{public}s: bed not up — device-pending (start scratch/servers/%{public}s.js)', label, label);
+      return '';
+    }
+    return `open failed: ${msg}`;
+  }
+
+  const fails: string[] = [];
+  native.play();
+  try {
+    await settle(3000);
+    const p1 = native.playbackStatus().position_us;
+    if (!(p1 > 500000)) fails.push(`clock only advanced ${p1} us`);
+    native.pause();
+    await settle(1500);
+    const p2 = native.playbackStatus().position_us;
+    if (!(p2 - p1 < 500000)) fails.push(`pause did not freeze (${p2 - p1} us)`);
+    native.resume();
+    await settle(1500);
+    const p3 = native.playbackStatus().position_us;
+    if (!(p3 - p2 > 400000)) fails.push(`resume lagged (${p3 - p2} us)`);
+    native.seekTo(2000000);
+    await settle(2000);   /* re-anchor wake-up — see the runCase note */
+    const p4 = native.playbackStatus().position_us;
+    if (!(p4 > 1000000 && p4 < 5000000)) fails.push(`seek landed at ${p4} us`);
+  } finally {
+    native.stopVideo();
+    await settle(500);
+  }
+  hilog.info(0xC123, 'cyplayer', '5.2 %{public}s pipeline -> %{public}s', label,
+    fails.length ? fails.join('; ') : 'clean');
+  return fails.join('; ');
+}
+
 export default function protocolRegressionTest() {
   describe('ProtocolRegression', () => {
     it('stages_the_family', 0, async () => {
@@ -274,6 +326,77 @@ export default function protocolRegressionTest() {
         await settle(300);
         expect(p1 > 500000 ? '' : `dash clock only advanced ${p1} us`).assertEqual('');
       }
+    })
+
+    /* Task 5.2 — the negative half of the sftp pair: a wrong password must end as an
+     * authentication verdict, not as a timeout or a crash.  The verdict itself is the av:
+     * line in hilog ("Authentication failed.") — here we assert only that the open comes
+     * back promptly and refuses. */
+    it('sftp_wrong_password_is_refused_promptly', 0, async () => {
+      if (await isBedAbsent(`sftp://cyp:wrong-pass@10.0.2.2:2222/golden.mp4`)) {
+        console.info('5.2 sftp bad-password: bed absent, device-pending');
+        return;
+      }
+      let msg = '';
+      const t0 = Date.now();
+      try {
+        native.prepare('sftp://cyp:wrong-pass@10.0.2.2:2222/golden.mp4', 0);
+      } catch (e) {
+        msg = (e as Error).message;
+      }
+      const ms = Date.now() - t0;
+      hilog.info(0xC123, 'cyplayer', '5.2 sftp bad-password -> %{public}d ms, %{public}s', ms, msg);
+      expect(msg ? '' : 'bad password was accepted').assertEqual('');
+      expect(ms < 5000 ? '' : `bad password took ${ms} ms`).assertEqual('');
+    })
+
+    /* Task 5.2 — a REAL multi-segment DASH session: the package's own ffmpeg muxes golden.mp4
+     * into SegmentTemplate form (init-stream0.m4s + chunk-stream0-N.m4s, both of which only
+     * exist because libxml2 is linked), and the demuxer then plays that MPD.  The 5.1 case
+     * above proves "dash demuxer present" with a single-file BaseURL; this one proves the
+     * segment machinery — fetch init, fetch N chunks, keep the clock. */
+    it('dash_multi_segment_mpd_muxed_then_played', 0, async () => {
+      const d = abilityDelegatorRegistry.getAbilityDelegator();
+      const ctx = d.getAppContext().getApplicationContext().createModuleContext('cyplayer_test');
+      const mpd = ctx.filesDir + '/dash-out.mpd';
+      const rc = await ffmpegCommand(['ffmpeg', '-y', '-i', ctx.filesDir + '/golden.mp4',
+        '-c', 'copy', '-f', 'dash', '-seg_duration', '2', mpd]);
+      hilog.info(0xC123, 'cyplayer', '5.2 dash mux rc=%{public}d', rc);
+      expect(rc).assertEqual(0);
+      const text = fs.readTextSync(mpd);
+      const segs = (text.match(/<SegmentTemplate/g) || []).length;
+      hilog.info(0xC123, 'cyplayer', '5.2 dash mpd: %{public}d bytes, %{public}d SegmentTemplate',
+        text.length, segs);
+      expect(segs > 0 ? '' : 'no SegmentTemplate in the muxed MPD').assertEqual('');
+
+      let msg = '';
+      try {
+        native.prepare(mpd, 0);
+      } catch (e) {
+        msg = (e as Error).message;
+      }
+      expect(msg ? `dash open failed: ${msg}` : '').assertEqual('');
+      native.play();
+      await settle(3000);
+      const p1 = native.playbackStatus().position_us;
+      native.stopVideo();
+      await settle(300);
+      hilog.info(0xC123, 'cyplayer', '5.2 dash pipeline -> clock %{public}d us', p1);
+      expect(p1 > 500000 ? '' : `dash clock only advanced ${p1} us`).assertEqual('');
+    })
+
+    /* Task 5.2 — ftp and sftp against REAL servers, not a closed port.  The bed is the host's
+     * scratch/servers/{ftp-mini.js,sftp.js} (0.0.0.0:2121 and :2222, media/golden.mp4, test
+     * credentials cyp/cyp-pass); the emulator reaches the host as 10.0.2.2.  Same conditional
+     * shape as https: if the bed is not up the open answers a connection-class error and the
+     * case records it as device-pending; if it opens, the full pipeline is asserted — that is
+     * the difference between 5.1's "protocol is linked" and 5.2's "transfer actually works". */
+    it('ftp_full_pipeline_over_a_real_server', 0, async () => {
+      expect(await realServerCase('ftp://cyp:cyp-pass@10.0.2.2:2121/golden.mp4', 'ftp')).assertEqual('');
+    })
+
+    it('sftp_full_pipeline_over_a_real_server', 0, async () => {
+      expect(await realServerCase('sftp://cyp:cyp-pass@10.0.2.2:2222/golden.mp4', 'sftp')).assertEqual('');
     })
   })
 }

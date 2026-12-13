@@ -22,6 +22,10 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <stdarg.h>
+#include <pthread.h>
+
+#include <hilog/log.h>
 
 #include <libavformat/avformat.h>
 #include <libavformat/avio.h>
@@ -35,12 +39,113 @@
 #include <libavutil/channel_layout.h>
 #include <libavutil/dict.h>
 #include <libavutil/error.h>
+#include <libavutil/log.h>         /* av_log_set_callback — the bridge below */
 #include <libavutil/mathematics.h> /* av_rescale_q */
 #include <libavutil/pixdesc.h>
 #include <libavutil/rational.h>
 #include <libavutil/time.h>        /* av_gettime_relative — the open deadline's clock */
 
+#include <libssh/libssh.h>         /* ssh_init — the DRBG seed the libssh protocol needs */
+
+#undef LOG_DOMAIN
+#undef LOG_TAG
+#define LOG_DOMAIN 0xC123
+#define LOG_TAG    "cyplayer"
+
 #define SMBP_PREFIX "smbp://"
+
+/* Task 5.2: libavformat's own diagnosis — libssh's ssh_get_error text, the socket errno
+ * strings — only ever went to stderr, and an app process has no stderr anyone can read.
+ * That is why a failed sftp:// open used to be a bare "-5".  WARNING and worse now also go
+ * to hilog; everything is still handed to the default callback, so the CLI's own output
+ * (ffmpegCommand) behaves exactly as before.
+ *
+ * Repeats are collapsed: the hls demuxer answers one bad segment with a "header damaged"
+ * per packet, and 300 identical lines a second bury the line that matters.  Same text
+ * within a second is counted, and the count is reported when the text changes. */
+static pthread_mutex_t g_avlog_lock = PTHREAD_MUTEX_INITIALIZER;
+static char g_avlog_last[256];
+static char g_avlog_prev[256];
+static int g_avlog_repeat;
+static int64_t g_avlog_last_us;
+
+static void cyp_av_log(void *avcl, int level, const char *fmt, va_list vl) {
+  if (level <= AV_LOG_WARNING) {
+    char line[1024];
+    va_list copy;
+    va_copy(copy, vl);
+    vsnprintf(line, sizeof line, fmt, copy);
+    va_end(copy);
+    for (char *p = line; *p; p++)
+      if (*p == '\n' || *p == '\r')
+        *p = ' ';
+
+    const int64_t now = av_gettime_relative();
+    int repeats = 0;
+
+    pthread_mutex_lock(&g_avlog_lock);
+    if (line[0] && strcmp(line, g_avlog_last) == 0 && now - g_avlog_last_us < 1000000) {
+      g_avlog_repeat++;
+      g_avlog_last_us = now;
+      pthread_mutex_unlock(&g_avlog_lock);
+      av_log_default_callback(avcl, level, fmt, vl);
+      return;
+    }
+    if (g_avlog_repeat > 0) {
+      repeats = g_avlog_repeat;
+      memcpy(g_avlog_prev, g_avlog_last, sizeof g_avlog_prev);
+    }
+    snprintf(g_avlog_last, sizeof g_avlog_last, "%s", line);
+    g_avlog_repeat = 0;
+    g_avlog_last_us = now;
+    pthread_mutex_unlock(&g_avlog_lock);
+
+    if (repeats > 0)
+      OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
+                   "av: (previous line repeated %{public}d more times) %{public}s",
+                   repeats, g_avlog_prev);
+    OH_LOG_Print(LOG_APP, level <= AV_LOG_ERROR ? LOG_ERROR : LOG_WARN,
+                 LOG_DOMAIN, LOG_TAG, "av: %{public}s", line);
+  }
+  av_log_default_callback(avcl, level, fmt, vl);
+}
+
+static void cyp_av_log_install(void) {
+  av_log_set_callback(cyp_av_log);
+}
+
+static void cyp_ensure_av_log(void) {
+  static pthread_once_t once = PTHREAD_ONCE_INIT;
+
+  pthread_once(&once, cyp_av_log_install);
+}
+
+/* Task 5.2: FFmpeg's libssh.c never calls ssh_init(), and libssh's mbedTLS backend keeps its
+ * CTR_DRBG in a static that only ssh_init() seeds.  An unseeded DRBG has a NULL entropy
+ * callback, so the FIRST ssh_get_random — sent from callback_receive_banner, i.e. one packet
+ * into the handshake — jumps to address 0 (measured on the emulator 2026-12-13: SIGSEGV
+ * SEGV_MAPERR at 0, frame mbedtls_ctr_drbg_reseed_internal).  One init, process lifetime;
+ * ssh_finalize is deliberately not called — the DRBG stays valid for every later session. */
+static void cyp_libssh_install(void) {
+  unsigned char probe[8] = {0};
+  int rc = ssh_init();
+
+  /* ssh_get_random is the exact call that jumped to NULL before the mbedTLS threading
+   * define landed, so the init also proves the DRBG answers — a failed init is reported
+   * here instead of as a crash two frames into a handshake. */
+  int rr = ssh_get_random(probe, sizeof probe, 0);
+
+  if (rc != SSH_OK || rr != 1)
+    OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, LOG_TAG,
+                 "libssh init rc=%{public}d random rc=%{public}d — sftp:// will fail",
+                 rc, rr);
+}
+
+static void cyp_ensure_libssh(void) {
+  static pthread_once_t once = PTHREAD_ONCE_INIT;
+
+  pthread_once(&once, cyp_libssh_install);
+}
 
 /* Task 6.3: a network open has to answer inside the platform's main-thread watchdog.
  * Measured 2026-12-05 (fixture/har-consumer): a host whose name resolves to a blackholed
@@ -241,6 +346,9 @@ int demux_open_cancellable(const char *url, struct demux_source *src,
   memset(src, 0, sizeof *src);
   src->cancel_flag = cancel_flag;   /* task 6.3b — the memset above made it NULL */
   err[0] = '\0';
+
+  cyp_ensure_av_log();              /* task 5.2 — libavformat's warnings/errors into hilog */
+  cyp_ensure_libssh();              /* task 5.2 — seed libssh's DRBG before its first handshake */
 
   if (!url || !url[0])
     FAIL("no url given");

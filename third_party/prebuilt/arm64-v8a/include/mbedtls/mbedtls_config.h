@@ -3255,7 +3255,7 @@
  *
  * Requires: MBEDTLS_PKCS7_C
  */
-// #define MBEDTLS_PKCS7_ALLOW_WEAK_SIGNATURES
+//#define MBEDTLS_PKCS7_ALLOW_WEAK_SIGNATURES
 
 /**
  * \def MBEDTLS_PKCS12_C
@@ -3784,7 +3784,8 @@
  *
  * Enable this layer to allow use of mutexes within Mbed TLS
  */
-//#define MBEDTLS_THREADING_C
+#define MBEDTLS_THREADING_C
+#define MBEDTLS_THREADING_PTHREAD
 
 /**
  * \def MBEDTLS_TIMING_C

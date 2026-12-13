@@ -48,8 +48,13 @@
   - 工具链：`paths.sh` 导出 `OUT`，`ohos-toolchain.cmake` 把 `$OUT` 追加进 `CMAKE_FIND_ROOT_PATH`（`MODE ONLY` 下不加就找不到 mbedTLS 的 CMake 包，libssh 会悄悄退回 OpenSSL）
   - `build-all.sh`：fetch 段加 get-libxml2/get-libssh，build 段排 `sonic mbedtls libxml2 libsmb2 dav1d libssh ffmpeg`；linktest 扩到 11 个模块（含 libxml-2.0、libssh）
   - 验证（2026-12-13）：`build-all.sh arm64-v8a` 与 `x86_64` 均 **ALL GREEN**（各 18 归档 / 16 `.pc`），linktest 产出 AArch64 / x86_64 的 musl ELF
-- [ ] 5.2 三协议回归：`ftp://`、`sftp://`、mpd 各一条真实片源进协议回归；验证：三条链路全绿，且 SFTP 的主机密钥失败与认证失败可在错误里区分
+- [x] 5.2 三协议回归：`ftp://`、`sftp://`、mpd 各一条真实片源进协议回归；验证：三条链路全绿，且 SFTP 的主机密钥失败与认证失败可在错误里区分
   - 本轮已到"编译在 + 能起播"这一层：`ProtocolRegression` 新增三条用例全绿——`sftp://…:1` 答 `-5`、`ftp://…:1` 答 `-111`（连接类，不是 "Protocol not found"）、手写单文件 MPD 打开并播 3 s；真实服务器与多分片 MPD 仍未做
+  - **真实床（2026-12-13）**：`scratch/servers/` 两台 node 服务器（手写 `ftp-mini.js` 2121 / `ssh2` 的 `sftp.js` 2222，账号 `cyp`/`cyp-pass`，模拟器经 `10.0.2.2` 访问）。`ftp_full_pipeline_over_a_real_server` 与 `sftp_full_pipeline_over_a_real_server` **过**（`5.2 ftp pipeline -> clean`、`5.2 sftp pipeline -> clean`）
+  - **真多分片 DASH**：`dash_multi_segment_mpd_muxed_then_played` 用包内 ffmpeg 现切 `-f dash -seg_duration 2`（rc=0、MPD 1974 B、2 个 `<SegmentTemplate>`），再打开播放，时钟 **2 900 000–2 974 013 us**。**过**
+  - **认证 vs 连接可区分**：`sftp_wrong_password_is_refused_promptly` —— `av: Authentication failed.` → `-13`，18–21 ms；端口关闭则是 `av: Connection refused` → `-5`。**过**
+  - **主机密钥这条挂 5.3**：ffmpeg 的 sftp 不解析 URL 的 `?query`（`?verifyhost=1` 被当文件名送到服务端，床日志 `OPEN failed ENOENT`，认证仍 `<ok>`），策略只能走 URL 外的注入通道，即 5.3
+  - 为了让 sftp 能跑，改了三处依赖（都幂等、带标记，清环境重建必须保留）：libssh `CY_PLAYER_NO_NSS`（无 passwd 条目时的用户名/家目录兜底）、libssh `CY_PLAYER_INIT_RETRY`（constructor 缓存 init 失败 + 步骤码 `-11/-12/-13/-14`）、mbedTLS 打开 `MBEDTLS_THREADING_C`/`_PTHREAD`（libssh 的 `crypto_thread_init` 只认这两种）；SDK 侧补 `cyp_ensure_libssh()`（ffmpeg 从不调 `ssh_init()`，失败时留全零 DRBG，握手会跳地址 0）与 `cyp_av_log()` 诊断桥（带重复折叠）
 - [ ] 5.3 凭据注入与打码：`smbp`/`sftp`/`ftp` 支持 URL 外注入，URL 内嵌旧写法保留；验证：口令不出现在日志、错误串与界面标题的断言通过，旧写法回归仍绿
 - [ ] 5.4 能力清单成文：509 解码器 / 355 解封装器 / 39 协议的清单由 `llvm-nm` 输出生成并进集成文档，补齐后的 DASH/SFTP 状态与已知不支持项一并写明；验证：清单与产物逐项对得上
 

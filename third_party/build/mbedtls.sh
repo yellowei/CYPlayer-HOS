@@ -20,6 +20,18 @@ grep -m1 'MBEDTLS_VERSION_STRING ' "$D/include/mbedtls/build_info.h" | sed 's/^/
 echo "  licence: $(head -1 "$D/LICENSE" 2>/dev/null)"
 
 echo
+echo "=== config: threading on (task 5.2) ==="
+# libssh's mbedTLS backend refuses to initialise against a single-threaded mbedTLS:
+# crypto_thread_init() returns SSH_ERROR unless MBEDTLS_THREADING_ALT or _PTHREAD is
+# defined, and ssh_init() then answers -11 forever (measured on the emulator 2026-12-13,
+# first as a NULL-call crash in the handshake, then as the bare -11 once the retry patch
+# let the failure show).  The SDK supports eight concurrent instances, so the TLS stack
+# has to be the threaded one anyway.  config.py is mbedTLS's own switch; it is idempotent.
+python3 "$D/scripts/config.py" set MBEDTLS_THREADING_C
+python3 "$D/scripts/config.py" set MBEDTLS_THREADING_PTHREAD
+grep -nE '^#define MBEDTLS_THREADING_(C|PTHREAD)' "$D/include/mbedtls/mbedtls_config.h" | sed 's/^/  /'
+
+echo
 echo "=== configure ==="
 rm -rf "$B/cmake-out"; mkdir -p "$B/cmake-out"
 cmake -S "$D" -B "$B/cmake-out" \
