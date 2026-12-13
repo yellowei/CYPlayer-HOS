@@ -954,7 +954,8 @@ item——`docs/integration.md` 的「列表舞台"一闪一闪"」一节是这�
 一条依赖是 `"@cy/harmonyos-player": "file:../libs/cyplayer.har"`，没有源路径、没有本仓库
 的模块、没有 `Internal.ets`。它回答的问题不是"库能不能跑"，而是"别人装进去能不能用"。
 
-数字：HAR 19.78 MB → 消费方 HAP 42.00 MB；`ohpm install` 一次通过，`assembleHap`
+数字：全 ABI 时 HAR 19.78 MB → 消费方 HAP 42.00 MB；`pack.ps1` 裁成 arm64 单 ABI 后
+**HAR 9.33 MB → 消费方 HAP 20.06 MB（−51.9%）**，`ohpm install` 一次通过，`assembleHap`
 一次通过，装到模拟器起播。包名沿用 `com.example.cyplayer`，因为本机调试证书是按包名 +
 三台 UDID 绑定的（换包名要重签，是证书的性质，不是 SDK 的）。
 
@@ -986,9 +987,11 @@ ENTER、零次 LEAVE——活动实例只增不减，到 8 就撞上限。换成
 `item 3 ENTER → item 0 LEAVE → item 4 ENTER → item 1 LEAVE`，回滑逆向重来一遍），
 最小接入片段也同步改了（tasks 6.4）。
 
-复现：播放器仓库 `./scripts/build.ps1` → `cd fixture/har-consumer` → `./scripts/build.ps1`
-→ 装 HAP；网络断言先起 `python scripts/range_server.py 8123 entry/src/main/resources/rawfile`，
-URL 用 `http://10.0.2.2:8123/golden.mp4`（真机换宿主 LAN 地址）。
+复现（真机 arm64 单 ABI）：播放器仓库 `./scripts/build.ps1 release` → `./scripts/pack.ps1`
+出 `dist/cyplayer-arm64.har` → `cd fixture/har-consumer` → `./scripts/build.ps1 ..\..\dist\cyplayer-arm64.har`
+→ `hdc -t <serial> install -r` 装出的 HAP；网络断言先起 `python scripts/range_server.py 8123
+entry/src/main/resources/rawfile`，URL 用 `http://192.168.50.220:8123/golden.mp4`（模拟器换
+`10.0.2.2`）。模拟器走全 ABI：`./scripts/build.ps1` → `cd fixture/har-consumer` → `./scripts/build.ps1`。
 
 ## 网络打开的有界窗口（2026-12-05，模拟器，task 6.3）
 
