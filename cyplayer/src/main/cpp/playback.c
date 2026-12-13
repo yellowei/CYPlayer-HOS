@@ -710,7 +710,7 @@ out:
  * the registry path's create did).  On failure the core closes what it opened and leaves the
  * struct alone — the caller decides whether the struct dies (legacy) or lives (registry). */
 static int prepare_core(struct playback *p, const char *url, int stream_index,
-                        char *err, size_t errlen) {
+                        const struct demux_media_options *mo, char *err, size_t errlen) {
   const AVStream *st;
   const AVCodec *codec;
   int ret;
@@ -720,7 +720,7 @@ static int prepare_core(struct playback *p, const char *url, int stream_index,
     snprintf(err, errlen, "no url given");
     return -1;
   }
-  if (demux_open_cancellable(url, &p->src, &p->cancel_prepare, err, errlen) != 0) {
+  if (demux_open_cancellable_opts(url, mo, &p->src, &p->cancel_prepare, err, errlen) != 0) {
     return -1;   /* task 6.3b: the open was abandonable — a stop() mid-open lands here */
   }
   if (stream_index < 0 || (unsigned int)stream_index >= p->src.fmt->nb_streams) {
@@ -802,8 +802,14 @@ static int prepare_core(struct playback *p, const char *url, int stream_index,
     g_default_pending = NULL;   /* task 6.3b: the pending marker dies the moment the open lands —
                                  * a second async default prepare must not read it as "still live" */
   }
-  OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "playback: prepared %{public}s[%{public}d]",
-               url, stream_index);
+  {
+    /* Task 5.3: what gets logged is the redacted form.  A caller that still puts the password
+     * in the URL is not punished for it by finding it in hilog. */
+    char safe[512];
+    demux_redact_url(url, safe, sizeof safe);
+    OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "playback: prepared %{public}s[%{public}d]",
+                 safe, stream_index);
+  }
   return 0;
 
 fail_src:
@@ -815,7 +821,8 @@ fail_src:
   return -1;
 }
 
-int playback_prepare(const char *url, int stream_index, char *err, size_t errlen) {
+int playback_prepare(const char *url, int stream_index,
+                    const struct demux_media_options *mo, char *err, size_t errlen) {
   struct playback *p;
   int ret;
 
@@ -830,7 +837,7 @@ int playback_prepare(const char *url, int stream_index, char *err, size_t errlen
   }
   init_defaults(p);
   p->render_flip = g_pending_flip;   /* asked for before the default instance existed */
-  ret = prepare_core(p, url, stream_index, err, errlen);
+  ret = prepare_core(p, url, stream_index, mo, err, errlen);
   if (ret != 0) {
     free(p);
     return -1;
@@ -839,14 +846,15 @@ int playback_prepare(const char *url, int stream_index, char *err, size_t errlen
   return 0;
 }
 
-int playback_prepare_h(int handle, const char *url, int stream_index, char *err, size_t errlen) {
+int playback_prepare_h(int handle, const char *url, int stream_index,
+                      const struct demux_media_options *mo, char *err, size_t errlen) {
   struct playback *p = resolve(handle);
 
   if (!p || p == g_pb) {
     snprintf(err, errlen, "prepare_h: no such registry instance");
     return -1;
   }
-  return prepare_core(p, url, stream_index, err, errlen);   /* the struct lives through failure */
+  return prepare_core(p, url, stream_index, mo, err, errlen);   /* the struct lives through failure */
 }
 
 /* ---- task 6.3b: the open, off the caller's thread ---- */
@@ -872,6 +880,11 @@ struct prep_job {
   struct playback *p;
   char *url;
   int stream_index;
+  /* Task 5.3: the job OWNS these — the caller's strings die with its stack frame, and this
+   * struct outlives it on the opening thread.  Empty when nothing was injected. */
+  struct demux_media_options mo;
+  char *user;
+  char *password;
 };
 
 /* The opening thread.  Everything it touches is the instance the caller is not allowed to touch
@@ -892,7 +905,8 @@ static void *prepare_thread(void *arg) {
   int handle = p->handle;
 
   memset(err, 0, sizeof err);
-  ret = prepare_core(p, j->url, j->stream_index, err, sizeof err);
+  ret = prepare_core(p, j->url, j->stream_index,
+                     (j->user || j->password || j->mo.verify_host) ? &j->mo : NULL, err, sizeof err);
   if (ret == 0 && p->cancel_prepare) {
     release_source(p);
     snprintf(err, sizeof err, "open cancelled by the caller");
@@ -900,8 +914,10 @@ static void *prepare_thread(void *arg) {
   }
   p->preparing = 0;
   if (ret == 0) {
+    char safe[512];
+    demux_redact_url(j->url, safe, sizeof safe);
     OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
-                 "playback: async open ok (inst %{public}d) %{public}s", handle, j->url);
+                 "playback: async open ok (inst %{public}d) %{public}s", handle, safe);
     playback_emit_event("prepared", 0, "", 0, 0, handle);
   } else {
     if (p->default_slot) {
@@ -916,11 +932,14 @@ static void *prepare_thread(void *arg) {
     playback_emit_event("error", -1, err, 0, 0, handle);
   }
   free(j->url);
+  free(j->user);
+  free(j->password);
   free(j);
   return NULL;
 }
 
-int playback_prepare_async(int handle, const char *url, int stream_index, char *err, size_t errlen) {
+int playback_prepare_async(int handle, const char *url, int stream_index,
+                            const struct demux_media_options *mo, char *err, size_t errlen) {
   struct playback *p;
   struct prep_job *j;
   pthread_t th;
@@ -973,18 +992,39 @@ int playback_prepare_async(int handle, const char *url, int stream_index, char *
   }
   j->p = p;
   j->stream_index = stream_index;
+  /* Task 5.3: copy what was injected; the caller's buffers are gone by the time the thread
+   * runs, and the password must not outlive the job either — it is freed with it. */
+  if (mo) {
+    j->mo.verify_host = mo->verify_host;
+    if (mo->user && mo->user[0]) {
+      j->user = strdup(mo->user);
+      if (!j->user) { free(j->url); free(j); snprintf(err, errlen, "out of memory"); goto fail; }
+      j->mo.user = j->user;
+    }
+    if (mo->password && mo->password[0]) {
+      j->password = strdup(mo->password);
+      if (!j->password) { free(j->url); free(j->user); free(j); snprintf(err, errlen, "out of memory"); goto fail; }
+      j->mo.password = j->password;
+    }
+  }
   p->cancel_prepare = 0;
   p->preparing = 1;
   if (pthread_create(&th, NULL, prepare_thread, j) != 0) {
     p->preparing = 0;
     free(j->url);
+    free(j->user);
+    free(j->password);
     free(j);
     snprintf(err, errlen, "pthread_create failed");
     goto fail;
   }
   pthread_detach(th);   /* the terminal event is the join: nobody waits on this thread */
-  OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
-               "playback: async open started (inst %{public}d) %{public}s", handle, url);
+  {
+    char safe[512];
+    demux_redact_url(url, safe, sizeof safe);
+    OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
+                 "playback: async open started (inst %{public}d) %{public}s", handle, safe);
+  }
   return 0;
 
 fail:
@@ -1074,7 +1114,7 @@ int playback_start(const char *url, int stream_index, int mode, char *err, size_
     snprintf(err, errlen, "no renderer — registerXComponent must run first");
     return -1;
   }
-  if (playback_prepare(url, stream_index, err, errlen) != 0)
+  if (playback_prepare(url, stream_index, NULL, err, errlen) != 0)
     return -1;
   renderer_set_mode(r, mode);
   return playback_play(err, errlen);

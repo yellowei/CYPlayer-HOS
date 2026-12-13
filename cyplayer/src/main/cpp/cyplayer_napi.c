@@ -1069,23 +1069,121 @@ static napi_value resumeH(napi_env env, napi_callback_info info) { H_HANDLE1(pla
 static napi_value stopH(napi_env env, napi_callback_info info) { H_HANDLE1(playback_stop_h(handle)); }
 static napi_value destroyH(napi_env env, napi_callback_info info) { H_HANDLE1(playback_destroy(handle)); }
 
+/* Task 5.3: the optional last argument every prepare entry takes —
+ * { user?: string, password?: string, verifyHost?: boolean }.
+ *
+ * Why an object and not a set of extra positional strings: a caller that gets the order wrong
+ * would silently send the password as the user name.  An unknown shape is a thrown error, and
+ * a typo in a key name must not quietly mean "anonymous" either — that is why a non-object
+ * here is refused instead of ignored. */
+struct napi_media_opts {
+  struct demux_media_options mo;
+  char user[128];
+  char password[128];
+  char known_hosts[512];
+};
+
+static int read_opt_string(napi_env env, napi_value obj, const char *key,
+                           char *dst, size_t n, char *err, size_t errlen) {
+  napi_value v;
+  napi_valuetype t = napi_undefined;
+  bool has = false;
+  size_t len = 0;
+
+  dst[0] = '\0';
+  if (napi_has_named_property(env, obj, key, &has) != napi_ok || !has)
+    return 0;
+  if (napi_get_named_property(env, obj, key, &v) != napi_ok ||
+      napi_typeof(env, v, &t) != napi_ok)
+    return 0;
+  if (t == napi_undefined || t == napi_null)
+    return 0;
+  if (t != napi_string) {
+    snprintf(err, errlen, "options.%s must be a string", key);
+    return -1;
+  }
+  if (napi_get_value_string_utf8(env, v, dst, n, &len) != napi_ok) {
+    snprintf(err, errlen, "options.%s is not a readable string", key);
+    return -1;
+  }
+  if (len >= n) {
+    snprintf(err, errlen, "options.%s is longer than %d bytes", key, (int)n - 1);
+    return -1;
+  }
+  return 1;
+}
+
+/* 1 = something to inject (pass &o->mo down), 0 = nothing (pass NULL),
+ * -1 = refused, reason in err. */
+static int read_media_opts(napi_env env, napi_value v, struct napi_media_opts *o,
+                           char *err, size_t errlen) {
+  napi_valuetype t = napi_undefined;
+  napi_value hv;
+  bool has = false;
+  int r;
+
+  memset(o, 0, sizeof *o);
+  if (!v || napi_typeof(env, v, &t) != napi_ok || t == napi_undefined || t == napi_null)
+    return 0;
+  if (t != napi_object) {
+    snprintf(err, errlen, "options must be { user?, password?, verifyHost? }");
+    return -1;
+  }
+  if ((r = read_opt_string(env, v, "user", o->user, sizeof o->user, err, errlen)) < 0 ||
+      (r = read_opt_string(env, v, "password", o->password, sizeof o->password, err, errlen)) < 0 ||
+      (r = read_opt_string(env, v, "knownHosts", o->known_hosts, sizeof o->known_hosts, err, errlen)) < 0)
+    return r;
+
+  if (napi_has_named_property(env, v, "verifyHost", &has) == napi_ok && has &&
+      napi_get_named_property(env, v, "verifyHost", &hv) == napi_ok) {
+    napi_valuetype ht = napi_undefined;
+    napi_typeof(env, hv, &ht);
+    if (ht == napi_boolean) {
+      bool b = false;
+      napi_get_value_bool(env, hv, &b);
+      o->mo.verify_host = b ? 1 : 0;
+    } else if (ht != napi_undefined && ht != napi_null) {
+      snprintf(err, errlen, "options.verifyHost must be a boolean");
+      return -1;
+    }
+  }
+
+  if (o->password[0] && !o->user[0]) {
+    snprintf(err, errlen, "options.password was given without options.user");
+    return -1;
+  }
+  o->mo.user = o->user[0] ? o->user : NULL;
+  o->mo.password = o->password[0] ? o->password : NULL;
+  o->mo.known_hosts = o->known_hosts[0] ? o->known_hosts : NULL;
+  if (!o->mo.user && !o->mo.verify_host)
+    return 0;
+  return 1;
+}
+
 static napi_value prepareH(napi_env env, napi_callback_info info) {
-  size_t argc = 3;
-  napi_value argv[3];
+  size_t argc = 4;
+  napi_value argv[4];
   int32_t handle, idx = 0;
   char url[512];
   size_t got = 0;
   char err[256];
+  struct napi_media_opts opts;
+  int with_opts;
 
   napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
   if (argc < 2 || napi_get_value_int32(env, argv[0], &handle) != napi_ok ||
       napi_get_value_string_utf8(env, argv[1], url, sizeof url, &got) != napi_ok || !got) {
-    napi_throw_error(env, NULL, "prepareH(handle: number, url: string, streamIndex?: number)");
+    napi_throw_error(env, NULL, "prepareH(handle: number, url: string, streamIndex?: number, options?: MediaOptions)");
     return NULL;
   }
   if (argc > 2)
     napi_get_value_int32(env, argv[2], &idx);
-  if (playback_prepare_h(handle, url, idx, err, sizeof err) != 0) {
+  with_opts = read_media_opts(env, argc > 3 ? argv[3] : NULL, &opts, err, sizeof err);
+  if (with_opts < 0) {
+    napi_throw_error(env, NULL, err);
+    return NULL;
+  }
+  if (playback_prepare_h(handle, url, idx, with_opts ? &opts.mo : NULL, err, sizeof err) != 0) {
     napi_throw_error(env, NULL, err);
     return NULL;
   }
@@ -1097,16 +1195,23 @@ static napi_value prepareH(napi_env env, napi_callback_info info) {
  * caller that wants the answer at the call site keeps using prepare/prepareH. */
 static napi_value prepareAsync(napi_env env, napi_callback_info info) {
   char err[256];
-  size_t argc = 2;
-  napi_value argv[2];
+  size_t argc = 3;
+  napi_value argv[3];
   char *url = NULL;
   size_t len = 0;
   int32_t idx = 0;
+  struct napi_media_opts opts;
+  int with_opts;
 
   if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) != napi_ok || argc < 1 ||
       napi_get_value_string_utf8(env, argv[0], NULL, 0, &len) != napi_ok ||
       (argc > 1 && napi_get_value_int32(env, argv[1], &idx) != napi_ok)) {
-    napi_throw_error(env, NULL, "prepareAsync(url, streamIndex?)");
+    napi_throw_error(env, NULL, "prepareAsync(url, streamIndex?, options?)");
+    return NULL;
+  }
+  with_opts = read_media_opts(env, argc > 2 ? argv[2] : NULL, &opts, err, sizeof err);
+  if (with_opts < 0) {
+    napi_throw_error(env, NULL, err);
     return NULL;
   }
   url = malloc(len + 1);
@@ -1115,7 +1220,7 @@ static napi_value prepareAsync(napi_env env, napi_callback_info info) {
     napi_throw_error(env, NULL, "prepareAsync: url must be a string");
     return NULL;
   }
-  if (playback_prepare_async(0, url, (int)idx, err, sizeof err) != 0) {
+  if (playback_prepare_async(0, url, (int)idx, with_opts ? &opts.mo : NULL, err, sizeof err) != 0) {
     OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, LOG_TAG, "prepareAsync: %{public}s", err);
     napi_throw_error(env, NULL, err[0] ? err : "prepareAsync failed");
   }
@@ -1125,17 +1230,24 @@ static napi_value prepareAsync(napi_env env, napi_callback_info info) {
 
 static napi_value prepareAsyncH(napi_env env, napi_callback_info info) {
   char err[256];
-  size_t argc = 3;
-  napi_value argv[3];
+  size_t argc = 4;
+  napi_value argv[4];
   char *url = NULL;
   size_t len = 0;
   int32_t handle, idx = 0;
+  struct napi_media_opts opts;
+  int with_opts;
 
   if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) != napi_ok || argc < 2 ||
       napi_get_value_int32(env, argv[0], &handle) != napi_ok ||
       napi_get_value_string_utf8(env, argv[1], NULL, 0, &len) != napi_ok ||
       (argc > 2 && napi_get_value_int32(env, argv[2], &idx) != napi_ok)) {
-    napi_throw_error(env, NULL, "prepareAsyncH(handle: number, url: string, streamIndex?: number)");
+    napi_throw_error(env, NULL, "prepareAsyncH(handle: number, url: string, streamIndex?: number, options?: MediaOptions)");
+    return NULL;
+  }
+  with_opts = read_media_opts(env, argc > 3 ? argv[3] : NULL, &opts, err, sizeof err);
+  if (with_opts < 0) {
+    napi_throw_error(env, NULL, err);
     return NULL;
   }
   url = malloc(len + 1);
@@ -1144,7 +1256,7 @@ static napi_value prepareAsyncH(napi_env env, napi_callback_info info) {
     napi_throw_error(env, NULL, "prepareAsyncH: url must be a string");
     return NULL;
   }
-  if (playback_prepare_async(handle, url, (int)idx, err, sizeof err) != 0) {
+  if (playback_prepare_async(handle, url, (int)idx, with_opts ? &opts.mo : NULL, err, sizeof err) != 0) {
     OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, LOG_TAG, "prepareAsyncH: %{public}s", err);
     napi_throw_error(env, NULL, err[0] ? err : "prepareAsyncH failed");
   }
@@ -1386,16 +1498,23 @@ static napi_value setEventCallback(napi_env env, napi_callback_info info) {
  * there is nothing to report on them. */
 static napi_value napi_prepare(napi_env env, napi_callback_info info) {
   char err[256];
-  size_t argc = 2;
-  napi_value argv[2];
+  size_t argc = 3;
+  napi_value argv[3];
   const char *url;
   int32_t idx = 0;
   size_t len;
+  struct napi_media_opts opts;
+  int with_opts;
 
   if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) != napi_ok || argc < 1 ||
       napi_get_value_string_utf8(env, argv[0], NULL, 0, &len) != napi_ok ||
       (argc > 1 && napi_get_value_int32(env, argv[1], &idx) != napi_ok)) {
-    napi_throw_error(env, NULL, "prepare(url, streamIndex?)");
+    napi_throw_error(env, NULL, "prepare(url, streamIndex?, options?)");
+    return NULL;
+  }
+  with_opts = read_media_opts(env, argc > 2 ? argv[2] : NULL, &opts, err, sizeof err);
+  if (with_opts < 0) {
+    napi_throw_error(env, NULL, err);
     return NULL;
   }
   url = malloc(len + 1);
@@ -1404,7 +1523,7 @@ static napi_value napi_prepare(napi_env env, napi_callback_info info) {
     free((void *)url);
     return NULL;
   }
-  if (playback_prepare(url, (int)idx, err, sizeof err) != 0) {
+  if (playback_prepare(url, (int)idx, with_opts ? &opts.mo : NULL, err, sizeof err) != 0) {
     OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, LOG_TAG, "prepare: %{public}s", err);
     napi_throw_error(env, NULL, err[0] ? err : "prepare failed");
   }

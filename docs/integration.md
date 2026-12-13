@@ -837,6 +837,8 @@ hdc shell "aa test -b com.example.cyplayer -m cyplayer_test -s unittest OpenHarm
 | `cancelPrepare(handle?)` / `isPreparing(handle?)` | 取消一次在途的异步打开 / 查询是否在打开中；`stop()`/`unbind()`/`destroy()` 在 Preparing 时内部就调它 |
 | `selectAudioTrack` / `selectSubtitleTrack` / `screenshot` | 实例级换轨与取帧（3.1 补齐）：handle 0 也解析到默认实例，所以单实例调用方用同一组名字 |
 | `PlayerState` / `stateName` | 状态机取值与可读名（idle/**preparing**/prepared/playing/paused/stopped/completed）；`Preparing` 追加在末尾，前六个数值不动 |
+| `MediaOptions` | 第 3 参数：`{ user?, password?, verifyHost?, knownHosts? }`。口令走这里就不必写进 URL；见下文「凭据注入与打码（5.3）」 |
+| `redactUrl(url)` | 把 `scheme://u:secret@host/…` 变成 `scheme://u:***@host/…`；宿主在标题/列表/错误行显示片源前先过它。native 侧的日志已内置同一规则 |
 | `PlayerSettings` / `getGlobalDefaults` / `setGlobalDefault` | 新实例继承的默认设置（音量、倍速、渲染模式、已选轨道） |
 | `AVPlayerCore` / `PlayerKernel` / `KernelCaps` | 系统内核 A 的适配器与内核接口；能力是子集，**不作为"万能播放"的默认档**（DRM 与系统级功耗是它不可替代处） |
 
@@ -1263,6 +1265,8 @@ curl.exe -s -o NUL -w "%{http_code} %{size_download}" "ftp://cyp:cyp-pass@127.0.
 
 **诊断通道也是这次补的。** 所有这些失败在应用层都只表现成 `-5`；`demux.c` 新增 `cyp_av_log()` 桥——WARNING 及更严重同时写 hilog（`av: %s`），并照旧调 `av_log_default_callback`（不影响 CLI 输出）。`cyp_ensure_av_log()` 用 `pthread_once` 在 `demux_open_cancellable` 入口安装。上面那句 `av: Connection failed: Couldn't apply options` 就是它给出的。桥带**重复折叠**：同一句话 1 s 内重复只计数，换句时补一行 `(previous line repeated N more times)`——hls 每次坏分片打一屏 `header damaged`，实测一轮从 1400+ 行降到 306 行，最长的一串折成 `repeated 260 more times`。
 
+**⑤ 模拟器锁屏时 `TestAbility` 会被系统销毁，整套跑到一半就断——不是回归。** 症状：`aa test` 只吐几十行就 `user test finished.`，中间夹一句 `TestFinished-ResultMsg: TestAbility onDestroy unexpectedly!`；hilog 里能看到 `TestAbility onWindowStageDestroy` / `onDestroy`（能力被系统收走），而**换一类单独跑又全绿**，死亡点每次都不一样（13:44 死在 `eof_fires_completed_after_the_drain`，13:49 死在 CodecLadder）。`hdc target boot` 之后更容易踩到（重启后屏是灭的/锁的）。解法只有一步：跑之前 `hdc -t 127.0.0.1:5555 shell "power-shell wakeup"`，必要时 `uitest uiInput swipe 640 2200 640 700 300` 解开锁屏，再跑 `aa test`——同一条命令随即回到 109 项全量（105 过，4 条既有环境红）。这条记在这里，是因为它长得像"代码把应用搞崩了"。
+
 ### 错误类别是可区分的
 
 | 情形 | hilog | 返回 |
@@ -1277,5 +1281,122 @@ curl.exe -s -o NUL -w "%{http_code} %{size_download}" "ftp://cyp:cyp-pass@127.0.
 1. 起两台床（上表命令），`curl` 自检 `226 788930`；
 2. `.\scripts\build.ps1 test`；
 3. `hdc -t 127.0.0.1:5555 install -r cyplayer\build\default\outputs\ohosTest\cyplayer-ohosTest-signed.hap`；
-4. `hdc -t 127.0.0.1:5555 shell "aa test -b com.example.cyplayer -m cyplayer_test -s unittest OpenHarmonyTestRunner -s class ProtocolRegression -s timeout 60000"`；
-5. 期望 `Tests run: 14, Failure: 1, Error: 1`，5.2 的五条日志全绿。
+4. **先 `hdc -t 127.0.0.1:5555 shell "power-shell wakeup"`**（见下面的坑⑤）；
+5. `hdc -t 127.0.0.1:5555 shell "aa test -b com.example.cyplayer -m cyplayer_test -s unittest OpenHarmonyTestRunner -s class ProtocolRegression -s timeout 60000"`；
+6. 期望 `Tests run: 19, Failure: 1, Error: 1`（17 过；两条红是既有账：HLS 时钟、smbp errno 4），5.2/5.3 的日志逐条在；
+7. 整套：去掉 `-s class …`，期望 `Tests run: 109, Failure: 2, Error: 2, Pass: 105`——四条红全是既有环境账（`three_tier_slope_is_measurable` 60 s 超时、`recycle_cycles_come_back_to_baseline` FDs 116、`hls_full_pipeline_like_local` 时钟、`smbp_…` errno 4），不是回归。
+---
+
+## 凭据注入与打码（任务 5.3，2026-12-13）
+
+5.2 让 sftp 真的能传数据，代价是口令只能写在 URL 里：`sftp://cyp:cyp-pass@host/x.mp4`。URL 是那种会自己长脚的东西——进日志、进错误提示、进界面标题、进崩溃转储。这一节把口令从 URL 里拿出来，并把"已经写在 URL 里"的老写法在输出侧打掉。
+
+### 对外形状
+
+```ts
+import { PlayerCore, PlayerView, redactUrl } from '@cy/harmonyos-player';
+
+const core = new PlayerCore();
+core.prepareAsync('sftp://10.0.2.2:2222/golden.mp4', 0, {
+  user: 'cyp',
+  password: 'cyp-pass',
+  verifyHost: true,                 // sftp 专用：先用主机密钥判一次，再谈口令
+  knownHosts: '/data/.../known_hosts',
+});
+```
+
+`MediaOptions` 四个字段全部可选；不传就是老行为（只认 URL 里的 userinfo）。`PlayerView` 加了 `sourceOptions`，与 `src` 并排放。`redactUrl(url)` 是给宿主用的：任何要把片源显示出来的地方（标题、列表项、错误行）先过它一遍。
+
+### 口令是怎么进去的，又是怎么保证不出来的
+
+- **进去**：native 在 `demux_open_cancellable_opts()` 里把 `user[:password]@` 拼到 URL 的 authority 前面，拼进一个**栈上的副本**（`effective[1400]`）。这个副本只活在那一帧里：不进 `p->url`、不进 `err`、不进任何日志。
+- **为什么是逐字节、不是百分号编码**：ffmpeg 的协议客户端把 userinfo 原样交给服务端（它不解码）。编码过的口令到了服务端就是个不存在的口令，等于悄悄改密码。所以遇到 `@ / ? #` 或空格直接拒绝，报"这种口令无法放进 URL，不会被改写后发出去"——错在明处。
+- **出来**：`p->url` 存的永远是调用方给的原串；所有日志点先用 `demux_redact_url()` 过一遍。老写法（URL 里带口令）因此也不会漏：实测 hilog 里是 `playback: prepared sftp://cyp:***@10.0.2.2:2222/golden.mp4[0]`。
+
+### 主机密钥：ffmpeg 根本没有这个开关
+
+5.2 留的尾巴是"主机密钥失败与认证失败要能分开"。这一轮量清楚了：**分不开的原因不是没配置，是 ffmpeg 没有这个能力**。
+
+- `libavformat.a` 里的 `verifyhost`（"Verify against a specific hostname"）属于 **TLS** 协议，旁边的选项是 `ca_file` / `tls_verify` / `cert_file`；
+- libssh 协议自己的选项只有 `timeout` / `truncate` / `private_key` 三个。
+
+所以 `verifyHost` 由 **SDK 自己做**：一次短连接（`ssh_new` → `ssh_connect` → `ssh_session_is_known_server`）→ 立刻 `ssh_disconnect`，在任何口令发出之前、在 avformat 拿到 URL 之前。代价是多一次握手，只在显式要求时付。判词是独立的一句话：
+
+```
+sftp host key: 10.0.2.2:2222 is not in known_hosts (the default) — refusing before any password is sent; add the key, or pass options.knownHosts
+```
+
+### 实测（模拟器，`scratch/hilog-53c.txt`）
+
+| 用例 | 结果 | 证据 |
+| --- | --- | --- |
+| `sftp_credentials_injected_out_of_the_url` | **过** | URL 无 userinfo，口令走 options：`5.3 sftp (injected) pipeline -> clean`；日志只有 `sftp://10.0.2.2:2222/golden.mp4` |
+| `sftp_injected_wrong_password_is_refused_and_not_echoed` | **过** | `-13`；消息里不含 `definitely-wrong` |
+| `sftp_verify_host_is_its_own_verdict` | **过** | 判词含 `host key`、不含口令（见上）；不是 `-13` 那条认证路径 |
+| `sftp_verify_host_passes_when_the_key_is_known` | **过** | 测试自己把床的 ed25519 公钥写进 `filesDir/known_hosts`，再传 `knownHosts`：`5.3 sftp (verifyHost, key known) pipeline -> clean`——证明这个开关不是"一律拒绝" |
+| `redact_url_hides_only_the_password` | **过** | 四个形状：带口令 → `cyp:***@`；只有 user、无 `@`、本地路径 → 原样 |
+| 日志泄漏检查 | **0 命中** | 整轮 hilog 搜 `cyp-pass`：0 条；`definitely-wrong`：0 条 |
+
+`ProtocolRegression` 整类：**19 项 / 17 过 / 1 fail / 1 error**（两条红仍是既有 HLS 时钟与 smbp errno 4）。
+
+### 没做的
+
+- **known_hosts 的写入 API**：现在只支持"宿主自己准备文件"，没有 `addHostKey`。真要给终端用户做首次信任，那是产品决定（TOFU 提示长什么样），不该由 SDK 猜。
+- **界面标题**：`PlayerView` 的 `title` 一直是宿主给的，组件不自己从 `src` 生成——所以这里没有可泄漏的点；导出 `redactUrl` 是给宿主生成标题时用的。
+- **口令的内存擦除**：`p->url`（老写法）与 prep_job 里的口令副本在释放前没有显式清零。属"进程内已被攻破"的范畴，记为已知缺口而不是假装做了。
+
+---
+
+## 能力清单（任务 5.4，2026-12-13）
+
+清单不是抄 FFmpeg 的 `-formats` 输出，而是**从产物里数出来的**：`llvm-nm --defined-only` 扫 `libavcodec.a` / `libavformat.a` 里的 `ff_*_decoder` / `ff_*_demuxer` / `ff_*_protocol` 数据符号。两个 ABI 配置相同，数字一致。
+
+```powershell
+$nm = "C:\Program Files\Huawei\DevEco Studio\sdk\default\openharmony\native\llvm\bin\llvm-nm.exe"
+& $nm --defined-only third_party/prebuilt/arm64-v8a/lib/libavcodec.a |
+  Select-String "^[0-9a-f]+ [Dd] ff_\w+_decoder$"
+```
+
+完整清单在 [`docs/capabilities.txt`](./capabilities.txt)（两个 ABI 各三张表，一行一类，用 `Sort-Object -Unique` 去过重）。下面是arm64 的数字：
+
+| 类别 | 数量 | 备注 |
+| --- | --- | --- |
+| 解码器 | **506** | `ff_*_decoder` 数据符号；含硬件包装器（`h264_ohos` / `hevc_ohos` 等由 OH_AVCodec 桥接的那几条另计在 `decode_hw.c`，不在符号表） |
+| 解封装器 | **357** | 含 `dash`、`hls`、`mov/mp4`、`matroska/webm`、`mpegts`、`flv/live_flv`、`rtsp/rtp/sdp`、`ogg`、`wav`、`flac`、`mp3`、`aac`、`av1`、`h264`、`hevc`、`vvc`、`mxf`、`image2` 与整套 `image_*_pipe`、字幕族（`webvtt`/`srt`/`ass`/`subviewer`…） |
+| 协议 | **41** | 见下 |
+| 编码器 | 183 | 本包是播放器，编码器不承诺可用性；只是 FFmpeg 默认编进来的那批 |
+
+### 41 个协议（符号名原样）
+
+```
+async cache concat concatf crypto data fd ffrtmpcrypt ffrtmphttp file ftp gopher
+gophers hls http httpproxy https icecast ipfs_gateway ipns_gateway libssh md5
+mmsh mmst pipe prompeg rtmp rtmpe rtmps rtmpt rtmpte rtmpts rtp srtp subfile
+tcp tee tls udp udplite unix
+```
+
+符号名与 URL 名不总是一一对应，读清单时要注意这两处：**`ff_libssh_protocol` 就是 `sftp://`**（libssh 的 URLProtocol 名叫 sftp），`ffrtmpcrypt` / `ffrtmphttp` 分别是 `rtmpe` / `rtmpt`（加密与隧道变体）。
+
+### 我们能负责的协议与状态
+
+| 协议 | 状态 | 证据 |
+| --- | --- | --- |
+| `file` / 本地路径 | 可用 | 全套像素与解码基线 |
+| `https` + `tls` | 可用（TLS 是 mbedTLS，D14） | 模拟器出网 443 不通，端到端记为 device-pending；协议与 TLS 栈在表里 |
+| `hls`（`.m3u8`，含 fMP4、字幕轨） | 可用 | `ProtocolRegression` 的 `hls_full_pipeline_like_local`（模拟器上时钟账是既有问题） |
+| `dash`（`.mpd`） | 可用 | 5.2：包内 ffmpeg 现切多分片 MPD 播放，时钟 2.9 s |
+| `ftp` | 可用 | 5.2：真实服务器全流程 clean |
+| `sftp`（= `ff_libssh_protocol`） | 可用 | 5.2/5.3：真实服务器全流程 clean；口令可走 options；`verifyHost` 由 SDK 自检 known_hosts |
+| `rtmp` / `rtmpe` / `rtmpt` | 编译在，端到端未验 | 连接类错误正确（`-111`），无直播服务器 |
+| `rtsp` / `rtp` / `sdp` | 编译在，端到端未验 | 同上；无 RTSP 服务器 |
+| `smbp://` | 可用（自研 libsmb2 桥，不是 FFmpeg 的 `smb://`） | `smbp_plays_with_the_tester_credential_or_records`：模拟器到不了 SMB 主机（errno 4），真机过 |
+| `smb://` | **不支持，按设计** | 报错点名 `smbp://`（区别于 FFmpeg 的 "Protocol not found"） |
+
+### 已知不支持 / 有缺口
+
+- **4K AV1 不能实时**：AV1 的软解是 libdav1d（`ff_libdav1d_decoder` 在符号表里，不是那个实验性的 `ff_av1_decoder`）。模拟器阶梯实测 1080p AV1 **96/96 帧、1.000× 实时**，10-bit 同样 96/96；4K AV1 只有 **46/96（0.479×）**——4K 的节拍路径贴线，按软解预算排，别承诺。
+- **`smb://`**：见上，是 BREAKING 的改名，不是缺失。
+- **硬件解码的取帧**：平台约束——缓冲不可应用寻址，`HwDecode` 用例里是 `fell_back 1`（1.4 的结论）。
+- **主机密钥的首次信任**：5.3 只提供"拿 known_hosts 去校验"，没有 `addHostKey`。
+- **DASH 的 DRM / Widevine**：没有，也不在本变更的承诺面内。
+

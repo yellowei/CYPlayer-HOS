@@ -33,6 +33,7 @@ import { abilityDelegatorRegistry } from '@kit.TestKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ffmpegCommand } from '../../../../Internal';
+import { MediaOptions, redactUrl } from '../../../../Index';
 import native from 'libcyplayer_native.so';
 
 function settle(ms: number): Promise<void> {
@@ -142,6 +143,48 @@ async function realServerCase(url: string, label: string): Promise<string> {
   return fails.join('; ');
 }
 
+
+/* Task 5.3: the same full pipeline, but the credentials ride options instead of the URL —
+ * the shape a host keeps when it wants `src` clean enough to log and display. */
+async function realServerCaseOpts(url: string, opts: MediaOptions, label: string): Promise<string> {
+  try {
+    native.prepare(url, 0, opts);
+  } catch (e) {
+    const msg = (e as Error).message;
+    hilog.info(0xC123, 'cyplayer', '5.3 %{public}s open -> %{public}s', label, msg);
+    if (isBedAbsent(msg)) {
+      hilog.warn(0xC123, 'cyplayer', '5.3 %{public}s: bed not up — device-pending', label);
+      return '';
+    }
+    return `open failed: ${msg}`;
+  }
+
+  const fails: string[] = [];
+  native.play();
+  try {
+    await settle(3000);
+    const p1 = native.playbackStatus().position_us;
+    if (!(p1 > 500000)) fails.push(`clock only advanced ${p1} us`);
+    native.pause();
+    await settle(1500);
+    const p2 = native.playbackStatus().position_us;
+    if (!(p2 - p1 < 500000)) fails.push(`pause did not freeze (${p2 - p1} us)`);
+    native.resume();
+    await settle(1500);
+    const p3 = native.playbackStatus().position_us;
+    if (!(p3 - p2 > 400000)) fails.push(`resume lagged (${p3 - p2} us)`);
+    native.seekTo(2000000);
+    await settle(2000);
+    const p4 = native.playbackStatus().position_us;
+    if (!(p4 > 1000000 && p4 < 5000000)) fails.push(`seek landed at ${p4} us`);
+  } finally {
+    native.stopVideo();
+    await settle(500);
+  }
+  hilog.info(0xC123, 'cyplayer', '5.3 %{public}s pipeline -> %{public}s', label,
+    fails.length ? fails.join('; ') : 'clean');
+  return fails.join('; ');
+}
 export default function protocolRegressionTest() {
   describe('ProtocolRegression', () => {
     it('stages_the_family', 0, async () => {
@@ -348,6 +391,102 @@ export default function protocolRegressionTest() {
       hilog.info(0xC123, 'cyplayer', '5.2 sftp bad-password -> %{public}d ms, %{public}s', ms, msg);
       expect(msg ? '' : 'bad password was accepted').assertEqual('');
       expect(ms < 5000 ? '' : `bad password took ${ms} ms`).assertEqual('');
+    })
+
+    /* Task 5.3 — the same sftp transfer, with the credentials supplied OUT OF THE URL.  The URL
+     * a host would log or show is credential-free; the password travels in options and is
+     * spliced into a frame-local copy inside demux. */
+    it('sftp_credentials_injected_out_of_the_url', 0, async () => {
+      const bare = 'sftp://10.0.2.2:2222/golden.mp4';
+      if (await isBedAbsent(`sftp://10.0.2.2:2222/`)) {
+        console.info('5.3 sftp injected: bed absent, device-pending');
+        return;
+      }
+      expect(await realServerCaseOpts(bare, { user: 'cyp', password: 'cyp-pass' },
+        'sftp (injected)')).assertEqual('');
+    })
+
+    /* Task 5.3 — a wrong password supplied through options must be refused, and the reason must
+     * not carry the password back into a log/UI. */
+    it('sftp_injected_wrong_password_is_refused_and_not_echoed', 0, async () => {
+      const url = 'sftp://10.0.2.2:2222/golden.mp4';
+      if (await isBedAbsent(`sftp://10.0.2.2:2222/`)) {
+        console.info('5.3 sftp wrong-pass: bed absent, device-pending');
+        return;
+      }
+      let msg = '';
+      try {
+        native.prepare(url, 0, { user: 'cyp', password: 'definitely-wrong' });
+      } catch (e) {
+        msg = (e as Error).message;
+      }
+      hilog.info(0xC123, 'cyplayer', '5.3 sftp wrong-pass -> %{public}s', msg);
+      expect(msg ? '' : 'a wrong password was accepted').assertEqual('');
+      expect(msg.indexOf('definitely-wrong') < 0 ? '' : 'the error echoed the password').assertEqual('');
+    })
+
+    /* Task 5.3 — the ask 5.2 could not express: verify the host key BEFORE any credential is
+     * used.  ffmpeg's sftp has no switch for this (its `verifyhost` option belongs to TLS), so
+     * the SDK runs one libssh connect + ssh_session_is_known_server() itself and then hangs up.
+     * With no known_hosts to check against the verdict must be a HOST KEY sentence — a
+     * different thing from the -13 a wrong password gets — and neither may echo the secret. */
+    it('sftp_verify_host_is_its_own_verdict', 0, async () => {
+      const url = 'sftp://10.0.2.2:2222/golden.mp4';
+      if (await isBedAbsent(`sftp://10.0.2.2:2222/`)) {
+        console.info('5.3 sftp verifyhost: bed absent, device-pending');
+        return;
+      }
+      let msg = '';
+      try {
+        native.prepare(url, 0, { user: 'cyp', password: 'cyp-pass', verifyHost: true });
+        native.stopVideo();   /* only if it somehow opened — never leave the default live */
+      } catch (e) {
+        msg = (e as Error).message;
+      }
+      hilog.info(0xC123, 'cyplayer', '5.3 sftp verifyhost -> %{public}s', msg);
+      expect(msg ? '' : 'verifyHost was ignored').assertEqual('');
+      expect(msg.indexOf('host key') >= 0 ? '' : `not a host-key verdict: ${msg}`).assertEqual('');
+      expect(msg.indexOf('cyp-pass') < 0 ? '' : 'the error echoed the password').assertEqual('');
+    })
+
+    /* Task 5.3 — the positive half: with the bed's key written into a known_hosts the test
+     * stages itself, verifyHost has to PASS and the session has to play.  Without this, the
+     * negative case above would also pass on a check that simply refuses everything.
+     *
+     * The key is the scratch/servers bed's own ed25519 public key (a throwaway test key —
+     * regenerated with the bed, see docs/integration.md; it is not a secret). */
+    it('sftp_verify_host_passes_when_the_key_is_known', 0, async () => {
+      const bed = 'sftp://10.0.2.2:2222/golden.mp4';
+      if (await isBedAbsent(`sftp://10.0.2.2:2222/`)) {
+        console.info('5.3 sftp verifyhost ok: bed absent, device-pending');
+        return;
+      }
+      const d = abilityDelegatorRegistry.getAbilityDelegator();
+      const ctx = d.getAppContext().getApplicationContext().createModuleContext('cyplayer_test');
+      const known = ctx.filesDir + '/known_hosts';
+      const key = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPn02OkMldoA93WcfC5xHG2AE2aj/b2hgIEzWGKGHB7G';
+      const f = fs.openSync(known, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+      fs.writeSync(f.fd, `[10.0.2.2]:2222 ${key}\n`);
+      fs.closeSync(f.fd);
+
+      const fails = await realServerCaseOpts(bed,
+        { user: 'cyp', password: 'cyp-pass', verifyHost: true, knownHosts: known },
+        'sftp (verifyHost, key known)');
+      hilog.info(0xC123, 'cyplayer', '5.3 sftp verifyhost ok -> %{public}s', fails ? fails : 'clean');
+      expect(fails).assertEqual('');
+    })
+
+    /* Task 5.3 — the redaction rule itself, no device involved: whatever a host displays goes
+     * through redactUrl, and the password stops at the '@'. */
+    it('redact_url_hides_only_the_password', 0, () => {
+      expect(redactUrl('sftp://cyp:cyp-pass@10.0.2.2:2222/golden.mp4'))
+        .assertEqual('sftp://cyp:***@10.0.2.2:2222/golden.mp4');
+      /* no password, no '@', or a local path — untouched (a redaction that changes these only
+       * makes the log less true) */
+      expect(redactUrl('sftp://cyp@host/x.mp4')).assertEqual('sftp://cyp@host/x.mp4');
+      expect(redactUrl('http://host/a/b?c=d')).assertEqual('http://host/a/b?c=d');
+      expect(redactUrl('/data/storage/el2/base/haps/x/golden.mp4'))
+        .assertEqual('/data/storage/el2/base/haps/x/golden.mp4');
     })
 
     /* Task 5.2 — a REAL multi-segment DASH session: the package's own ffmpeg muxes golden.mp4

@@ -248,7 +248,17 @@ export function selectAudioTrack(streamIndex: number): void;
  * pause/resume freeze and unfreeze, stop tears down (the instance is ready to prepare
  * anew).  prepare/play THROW with the reason — the ArkTS state machine catches and takes
  * the error edge with it.  Single instance until 4.1 (the bind/unbind decoupling). */
-export function prepare(url: string, streamIndex?: number): void;
+/* Task 5.3: credentials and protocol switches can be supplied WITHOUT putting them in the URL.
+ * Everything optional; omitting it is the old behaviour (URL userinfo only).  The password is
+ * never echoed back: native redacts it out of every log line, and the ArkTS side exposes
+ * redactUrl() for whatever a host chooses to display. */
+export interface MediaOptions {
+  user?: string;        /* userinfo to inject in front of the host; replaces any in the URL */
+  password?: string;    /* free of @ / ? # and spaces — those cannot ride a URL (throws if not) */
+  verifyHost?: boolean; /* sftp only: check the host key against known_hosts before credentials */
+  knownHosts?: string;  /* sftp + verifyHost: the file to check against */
+}
+export function prepare(url: string, streamIndex?: number, options?: MediaOptions): void;
 export function play(): void;
 export function pause(): void;
 export function resume(): void;
@@ -282,7 +292,7 @@ export function unbind(handle: number): void;
 /* Task 4.1: the per-instance lifecycle + the survival-boundary verbs (playback.h states the
  * thread rules; the state machine stays ArkTS-side — D9).  prepare/play throw with the reason
  * like their legacy twins.  statusH answers the same shape as playbackStatus. */
-export function prepareH(handle: number, url: string, streamIndex?: number): void;
+export function prepareH(handle: number, url: string, streamIndex?: number, options?: MediaOptions): void;
 
 /* Task 6.3b: the open off the JS thread.  Returns as soon as the work is STARTED; the open
  * answers through the event bridge as 'prepared' (code 0) or 'error' (code -1, message = the
@@ -290,8 +300,8 @@ export function prepareH(handle: number, url: string, streamIndex?: number): voi
  * open already in flight).  While one is in flight, stop()/unbind() set a cancel and return;
  * the answer comes as an 'error' with "open cancelled by the caller".  isPreparing answers the
  * flag for tests; cancelPrepare is what stop() uses underneath. */
-export function prepareAsync(url: string, streamIndex?: number): void;
-export function prepareAsyncH(handle: number, url: string, streamIndex?: number): void;
+export function prepareAsync(url: string, streamIndex?: number, options?: MediaOptions): void;
+export function prepareAsyncH(handle: number, url: string, streamIndex?: number, options?: MediaOptions): void;
 export function cancelPrepare(handle: number): void;
 export function isPreparing(handle: number): boolean;
 export function playH(handle: number): void;

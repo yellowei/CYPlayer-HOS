@@ -17,6 +17,8 @@
 | 消费方工程可构建、可起播 | 绿 | `fixture/har-consumer`：`ohpm install` + `assembleHap` 一次通过；真机（arm64-only HAP）跑通本地片、网络片（`http://192.168.50.220:8123/golden.mp4`）、列表回滑续播（scratch/r1–r4、s9/s10） |
 | 协议：本地 / http(s) / HLS / rtmp / rtsp / SMB2 | 绿 | 本地与 HLS 全流程、rtmp/rtsp 编译进（错误分类可证）、`smbp` 在模拟器可达（真机 socket `Operation not permitted`，环境限制）；`ProtocolRegression` 真机 5/7，两条红是 HLS 时钟与 SMB socket |
 | 协议：ftp / sftp / mpd(DASH) | **可用** | 2026-12-13 对**真实服务器**跑通：`ftp://` 与 `sftp://` 全流程（open→读→seek→播放）在模拟器上 clean，`sftp` 认证失败 `-13`（18–21 ms）与连接失败 `-5` 可分；DASH 用包内 ffmpeg 现切多分片 MPD（2 个 `SegmentTemplate`）播放时钟 2.9 s。`ProtocolRegression` 14/12 过（两条红为既有 HLS/SMB 账），整套 103/99 过。**未覆盖**：主机密钥校验（ffmpeg 的 sftp 不吃 URL query，挂 5.3 注入通道）；真机未复测（设备掉线） |
+| 凭据：URL 外注入 + 打码 | **可用** | `prepare(url, i, {user,password,verifyHost,knownHosts})`；口令不进 URL，native 栈上副本只活一帧、不进 `p->url`/错误串/日志；`redactUrl()` 导出，三处 URL 日志内置打码，整轮 hilog 搜口令 **0 命中**（`playback: prepared ftp://cyp:***@…`）。`verifyHost` 是 SDK 自起的 libssh 短连接查 `known_hosts`：未知键在发口令前就拒绝，判词 `sftp host key: …`，与认证失败 `-13` 可分；键写进 `knownHosts` 后正过。**没做**：known_hosts 的写入/首次信任 API、口令内存清零 |
+edactUrl() 供宿主显示；erifyHost 由 SDK 自己查 known_hosts，判词与认证失败可区分（正/反两向实测） |
 | 硬解 | 有缺口（平台） | 真机 AVC/HEVC/AV1/VP9 四条阶梯全 PASS，但框架不交应用可寻址缓冲（`GetAddr` NULL），全部回退软解；`HwDecode` 3/3（真机 2026-12-06） |
 | 编码支持 | 有缺口 | H.264/H.265/VP9/AV1 软解可用（AV1 由 dav1d 1.5.4 承担，1080p 实时、4K 节拍路径贴线）；4K 高码率按软解预算 |
 | 实例上限 | 有缺口 | 8 实例 / 8 表面槽，超了报 `the surface registry is full`；列表页用 `active` 契约把活动集压到屏上那几项 |

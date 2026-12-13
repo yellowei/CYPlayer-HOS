@@ -5,28 +5,34 @@
 
 ## 1.1.0 — 2026-12-13（未发布，协议面补齐）
 
-协议面补齐：`ftp://`、`sftp://`、DASH(`.mpd`) 都能用了。
+`ftp://`、`sftp://`、DASH(`.mpd`) 都能用，并且都有真实数据流过的证据。
 
 **接入面**
 
 - 新增 `sftp://`（libssh 0.11.5，crypto 后端 mbedTLS——不引入第二套 TLS）与 `ftp://`（FFmpeg 原生）。
-- 新增 DASH `.mpd`（libxml2 2.12.10 解析 MPD；单文件 Representation 已验证能起播）。
-- 体积：arm64 `.so` +0.73 MB，release HAR 9.33 → **10.01 MB**。
+- 新增 DASH `.mpd`（libxml2 2.12.10 解析 MPD）。
+- 体积：arm64 `.so` +0.73 MB，release HAR 9.33 → **10.02 MB**。
+
+**凭据**
+
+- `prepare(url, streamIndex?, { user?, password?, verifyHost?, knownHosts? })`：口令可以不出现在 URL 里，`PlayerView` 用 `sourceOptions` 传同一份。
+- `redactUrl()` 导出：任何要显示的片源先过它（`sftp://u:***@host/x.mp4`）；native 每个 URL 日志点已内置同一规则，URL 内嵌的老写法也不会漏——实测整轮 hilog 搜口令 **0 命中**。
+- `verifyHost` 是真检查：ffmpeg 的 sftp 没有这个开关（`verifyhost` 属于 TLS），SDK 自己起一次 libssh 短连接查 `known_hosts`，判词独立于认证失败；把主机公钥写进 `knownHosts` 后正过。
+
+**实测**
+
+- `ftp://` 与 `sftp://` 对真实服务器跑通 open → 读 → seek → 播放；`sftp` 的错口令是 `-13`（18–21 ms），连接失败是 `-5`。
+- DASH 用包内 ffmpeg 现切的多分片 MPD（2 个 `SegmentTemplate`）播放，时钟正常推进。
+- 模拟器 `ProtocolRegression` **19 项 / 17 过**（两条红为既有账：HLS 时钟、smbp errno 4）。
+
+**能力清单**
+
+- 从产物数出来（`llvm-nm` 扫 `ff_*_decoder/_demuxer/_protocol` 数据符号，两个 ABI 一致）：**506 解码器 / 357 解封装器 / 41 协议**（另 183 编码器，播放器不承诺）。全表 `docs/capabilities.txt`，读法、符号与 URL 名的差异（`ff_libssh_protocol` 就是 `sftp://`）以及各协议"能负责/只在编译里"的状态写在 `docs/integration.md` 的同名章节。
 
 **还没做**
 
-- 真实 ftp/sftp 服务器上的全流程（本轮只证到"协议在、连接类错误正确"）；真实多分片 MPD 的回归。
-
-**回归（2026-12-13 晚补）**
-
-- `ftp://` 与 `sftp://` 对**真实服务器**跑通全流程（open → 读 → seek → 播放），`sftp` 的认证失败与连接失败在错误里可区分（`-13` vs `-5`，18–21 ms 给出结论）。
-- DASH 用**包内 ffmpeg 现切**的多分片 MPD 验证（2 个 `SegmentTemplate`），播放时钟正常推进。
-- 为让 `sftp` 在应用进程里可用，修了三处依赖：libssh 无 passwd 条目时的用户名兜底、libssh 初始化失败可重试、mbedTLS 打开线程支持；SDK 侧补 `ssh_init()` 与 av_log→hilog 诊断桥（重复日志折叠）。模拟器 `ProtocolRegression` 14 项 / 12 过（两条红为既有账），整套 103 项 / 99 过。
-
-**还没做**
-
-- 主机密钥校验（ffmpeg 的 sftp 不解析 URL query，需 5.3 的注入通道）。
-- 凭据打码（5.3）与能力清单成文（5.4）。
+- known_hosts 的写入/首次信任 API；口令的内存清零（记为已知缺口）。
+- 4K AV1 实时：dav1d 已在包里（1080p AV1 96/96 帧 1.000×、10-bit 同样 96/96），4K AV1 模拟器只有 46/96（0.479×），按软解预算排。
 
 ## 1.0.0 — 2026-12-05
 

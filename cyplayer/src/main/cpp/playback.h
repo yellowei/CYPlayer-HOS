@@ -32,7 +32,12 @@
  * The spec's "instance can be reset and used again" is stop-then-prepare; native holds no
  * stopped-but-retained state.  Single instance until 2.8's multi-instance shape (the header
  * note at the top of this file). */
-int playback_prepare(const char *url, int stream_index, char *err, size_t errlen);
+/* Task 5.3: mo carries credentials and protocol switches that must not live in the URL
+ * (NULL = the old behaviour, URL userinfo only).  Every entry point keeps the extra argument
+ * at the same position so a caller cannot silently pass credentials to the wrong slot. */
+struct demux_media_options;
+int playback_prepare(const char *url, int stream_index,
+                     const struct demux_media_options *mo, char *err, size_t errlen);
 int playback_play(char *err, size_t errlen);
 void playback_pause(void);
 void playback_resume(void);
@@ -63,7 +68,8 @@ void playback_unbind(int handle);
 /* The lifecycle, per instance (the legacy entry points below delegate here with the default
  * handle).  reset is the ArkTS machine's own edge (native holds no stopped-but-retained state),
  * so there is no reset_h. */
-int  playback_prepare_h(int handle, const char *url, int stream_index, char *err, size_t errlen);
+int  playback_prepare_h(int handle, const char *url, int stream_index,
+                        const struct demux_media_options *mo, char *err, size_t errlen);
 
 /* Task 6.3b: the same open, off the caller's thread.  Returns 0 once the work is started (the
  * open then reports through the event bridge: "prepared" or "error" with the reason, both
@@ -75,7 +81,8 @@ int  playback_prepare_h(int handle, const char *url, int stream_index, char *err
  * refused or ignored (there is no stream yet); stop()/unbind() only SET THE CANCEL and return —
  * the opening thread performs the teardown and answers the terminal event, so nothing races
  * avformat.  destroy() is refused until the event has been delivered. */
-int  playback_prepare_async(int handle, const char *url, int stream_index, char *err, size_t errlen);
+int  playback_prepare_async(int handle, const char *url, int stream_index,
+                            const struct demux_media_options *mo, char *err, size_t errlen);
 void playback_cancel_prepare(int handle);
 int  playback_is_preparing(int handle);
 int  playback_play_h(int handle, char *err, size_t errlen);

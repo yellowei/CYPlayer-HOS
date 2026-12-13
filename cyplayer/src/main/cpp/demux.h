@@ -77,6 +77,22 @@ struct demux_source {
   int open_cancelled;
 };
 
+/* Task 5.3: the things a caller must be able to supply WITHOUT putting them in the URL.
+ * The URL spelling keeps working (old callers pass NULL here); what changes is that a
+ * password no longer has to travel as part of the string that gets logged, shown in a
+ * title, or echoed in an error. */
+struct demux_media_options {
+  const char *user;      /* NULL or "" = keep whatever the URL's userinfo says */
+  const char *password;  /* NULL or "" = no password (anonymous, or the URL's) */
+  /* sftp: 1 asks libssh to check the host key against known_hosts before any credential is
+   * used, which is the only way a host-key failure can be told apart from a wrong password.
+   * 0 leaves ffmpeg's default (no verification) — the behaviour every existing caller has. */
+  int verify_host;
+  /* sftp + verify_host: the known_hosts file to check against.  NULL or empty means libssh's
+   * default — $HOME/.ssh/known_hosts, and HOME is "/" inside this process. */
+  const char *known_hosts;
+};
+
 /* Opens `url` — through the D3 bridge if it is smbp://, straight to avformat otherwise — and
  * runs avformat_find_stream_info.  On success the caller owns `src` and must close it; on
  * failure nothing is left behind.  Returns 0, or -1 with a reason in `err`. */
@@ -88,6 +104,19 @@ int  demux_open(const char *url, struct demux_source *src, char *err, size_t err
  * flag was seen — the caller then knows the failure was its own doing. */
 int  demux_open_cancellable(const char *url, struct demux_source *src,
                             volatile int *cancel_flag, char *err, size_t errlen);
+
+/* Task 5.3: the same open with credentials/switch injection.  `mo` may be NULL (identical to
+ * demux_open_cancellable).  The URL is left untouched: the userinfo is spliced into a local
+ * copy, which never leaves this file — that is what keeps the password out of every log. */
+int  demux_open_cancellable_opts(const char *url, const struct demux_media_options *mo,
+                                 struct demux_source *src, volatile int *cancel_flag,
+                                 char *err, size_t errlen);
+
+/* Task 5.3: `scheme://user:secret@host/path` -> `scheme://user:***@host/path`.  Anything that
+ * logs, displays or returns a URL it did not compose itself goes through here first; `out`
+ * may be `in` (the rewrite is never longer than the original). */
+void demux_redact_url(const char *in, char *out, size_t outlen);
+
 void demux_close(struct demux_source *src);
 
 /* Opens `url`, runs avformat_find_stream_info, and fills `out`.  Returns 0 on success, or

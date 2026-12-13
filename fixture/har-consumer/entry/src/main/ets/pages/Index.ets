@@ -17,7 +17,7 @@
 import { common } from '@kit.AbilityKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { PlayerView, PlayerViewController, PlayerState, stateName } from '@cy/harmonyos-player';
+import { PlayerView, PlayerViewController, PlayerState, stateName, redactUrl } from '@cy/harmonyos-player';
 
 const DOMAIN = 0xC0DE;
 const TAG = 'har-consumer';
@@ -72,6 +72,10 @@ struct Index {
       this.localPath = dst;
     }
     this.status = 'local fixture: ' + (this.localPath ? 'ok' : 'MISSING');
+    /* The 5.3 export, exercised from a real consumer: a URL with a password must come back
+     * masked.  If the packed HAR lost redactUrl, this file does not compile. */
+    hilog.info(DOMAIN, TAG, 'redactUrl %{public}s',
+      redactUrl('sftp://cyp:cyp-pass@10.0.2.2:2222/golden.mp4'));
   }
 
   private setVisible(i: number, v: boolean): void {

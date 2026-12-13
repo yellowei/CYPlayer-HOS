@@ -55,8 +55,17 @@
   - **认证 vs 连接可区分**：`sftp_wrong_password_is_refused_promptly` —— `av: Authentication failed.` → `-13`，18–21 ms；端口关闭则是 `av: Connection refused` → `-5`。**过**
   - **主机密钥这条挂 5.3**：ffmpeg 的 sftp 不解析 URL 的 `?query`（`?verifyhost=1` 被当文件名送到服务端，床日志 `OPEN failed ENOENT`，认证仍 `<ok>`），策略只能走 URL 外的注入通道，即 5.3
   - 为了让 sftp 能跑，改了三处依赖（都幂等、带标记，清环境重建必须保留）：libssh `CY_PLAYER_NO_NSS`（无 passwd 条目时的用户名/家目录兜底）、libssh `CY_PLAYER_INIT_RETRY`（constructor 缓存 init 失败 + 步骤码 `-11/-12/-13/-14`）、mbedTLS 打开 `MBEDTLS_THREADING_C`/`_PTHREAD`（libssh 的 `crypto_thread_init` 只认这两种）；SDK 侧补 `cyp_ensure_libssh()`（ffmpeg 从不调 `ssh_init()`，失败时留全零 DRBG，握手会跳地址 0）与 `cyp_av_log()` 诊断桥（带重复折叠）
-- [ ] 5.3 凭据注入与打码：`smbp`/`sftp`/`ftp` 支持 URL 外注入，URL 内嵌旧写法保留；验证：口令不出现在日志、错误串与界面标题的断言通过，旧写法回归仍绿
-- [ ] 5.4 能力清单成文：509 解码器 / 355 解封装器 / 39 协议的清单由 `llvm-nm` 输出生成并进集成文档，补齐后的 DASH/SFTP 状态与已知不支持项一并写明；验证：清单与产物逐项对得上
+- [x] 5.3 凭据注入与打码：`smbp`/`sftp`/`ftp` 支持 URL 外注入，URL 内嵌旧写法保留；验证：口令不出现在日志、错误串与界面标题的断言通过，旧写法回归仍绿
+  - 对外：`prepare(url, streamIndex?, { user?, password?, verifyHost?, knownHosts? })`、`PlayerView.sourceOptions`、导出 `redactUrl()`；`MediaOptions` 在 `PlayerCore.ets` 定义、`Index.ets` 再导出（5.4 的清单也读这里）
+  - 机制：口令拼进 `demux_open_cancellable_opts()` 的**栈上 URL 副本**，不进 `p->url`/`err`/日志；逐字节不编码（ffmpeg 不解码 userinfo），含 `@ / ? #` 或空格直接拒绝而不是改写后发出去
+  - 打码：native 每个 URL 日志点过 `demux_redact_url()`（老写法的 `sftp://cyp:cyp-pass@…` 现在打出来是 `cyp:***@`）；ETS 侧 `redactUrl()` 给宿主显示用，`PlayerView` 的错误行也过一遍
+  - **主机密钥**：量清 ffmpeg 的 `verifyhost` 属 TLS 协议（libssh 协议只有 timeout/truncate/private_key），所以 `verifyHost` 由 SDK 自己起一次短连接跑 `ssh_session_is_known_server()`，判词是独立一句 `sftp host key: … is not in known_hosts …`
+  - 实测（模拟器，`scratch/hilog-53c.txt`）：注入凭据 clean、错口令 `-13` 不含口令、verifyHost 否定判词正确、**把床的公钥写进 known_hosts 后 verifyHost 正过并 clean**、`redactUrl` 四形状过；整轮 hilog 搜 `cyp-pass` **0 命中**。`ProtocolRegression` 19 项 / 17 过（两条红为既有账）
+  - 没做：known_hosts 的写入/首次信任 API（产品决定，不猜）、口令内存清零（记为已知缺口）；smbp 的注入走同一机制但 SMB 床不在线，未单独测
+- [x] 5.4 能力清单成文：509 解码器 / 355 解封装器 / 39 协议的清单由 `llvm-nm` 输出生成并进集成文档，补齐后的 DASH/SFTP 状态与已知不支持项一并写明；验证：清单与产物逐项对得上
+  - 清单从产物数出来（`llvm-nm --defined-only` 扫 `ff_*_decoder/_demuxer/_protocol` 数据符号），两个 ABI 数字一致：**506 解码器 / 357 解封装器 / 41 协议**（另 183 编码器，播放器不承诺），全表落 `docs/capabilities.txt`
+  - `docs/integration.md` 新增「能力清单（5.4）」：41 个协议符号原样列出并点明两处符号≠URL 名的坑（`ff_libssh_protocol` = `sftp://`、`ffrtmpcrypt/ffrtmphttp` = `rtmpe/rtmpt`），再加一张"能负责的协议 + 状态 + 证据"的表
+  - 已知缺口写明：AV1 只有实验性 `ff_av1_decoder`（1.5 实测 drawn=0，主力软解要引 dav1d）、`smb://` 按设计不支持、硬件解码取帧是平台约束、主机密钥无首次信任 API、无 DRM
 
 ## 6. M5 消费方 fixture（D19）
 

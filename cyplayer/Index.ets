@@ -202,8 +202,9 @@ export function subtitleEvents(url: string, streamIndex: number,
  * in src/main/ets/PlayerCore.ets — re-exported here rather than mirrored, because unlike the
  * .d.ts shapes above, this one has behavior and duplicating behavior is duplicating bugs.
  * The transition table and the one-way propagation rule are stated in that file's header. */
-export { PlayerCore, PlayerState, stateName, getGlobalDefaults, setGlobalDefault } from './src/main/ets/PlayerCore';
-export type { PlayerSettings } from './src/main/ets/PlayerCore';
+export { PlayerCore, PlayerState, stateName, getGlobalDefaults, setGlobalDefault,
+  redactUrl } from './src/main/ets/PlayerCore';
+export type { PlayerSettings, MediaOptions } from './src/main/ets/PlayerCore';
 
 /* Task 3.1's control panel (ui-layer 控制面板) — the component and its testable model,
  * re-exported rather than mirrored (the rule the PlayerCore block above states). */

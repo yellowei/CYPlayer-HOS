@@ -18,7 +18,7 @@ import * as sdk from '../../../../Index';
 /* docs/integration.md's six tables, flattened.  Keep the order the doc uses. */
 const EXPECTED: string[] = [
   /* 播放核心与控制 */
-  'PlayerCore', 'PlayerState', 'stateName', 'getGlobalDefaults', 'setGlobalDefault',
+  'PlayerCore', 'PlayerState', 'stateName', 'getGlobalDefaults', 'setGlobalDefault', 'redactUrl',
   /* 实例与表面 */
   'createInstance', 'bindSurface', 'unbind', 'rendererCount', 'instanceStatus',
   /* 单实例渲染动词 */

@@ -44,6 +44,46 @@ import { PlayerKernel, KernelCaps } from './PlayerKernel';   /* task 5.1 (D13): 
 const DOMAIN = 0xC123;
 const TAG = 'cyplayer';
 
+/* Task 5.3: credentials and protocol switches that do not have to travel in the URL.
+ *
+ * Why it exists: a URL with a password in it leaks by construction — it ends up in a log line,
+ * an error toast, a window title, a crash dump.  Passing the password here means the string the
+ * host composes, stores, logs and displays can stay credential-free, and native splices the
+ * userinfo into a frame-local copy that never escapes the open.
+ *
+ * The old in-URL spelling keeps working; `verifyHost` is the one thing it could never express
+ * (ffmpeg's sftp client does not parse a '?' query — measured, see docs/integration.md). */
+export interface MediaOptions {
+  user?: string;
+  password?: string;
+  verifyHost?: boolean;
+  /* sftp + verifyHost: the known_hosts file to check against.  Undefined means libssh's
+   * default ($HOME/.ssh/known_hosts, i.e. /.ssh/known_hosts in this process — which is why a
+   * host that wants verification working passes this explicitly, typically a file it staged
+   * into its own sandbox). */
+  knownHosts?: string;
+}
+
+/* `scheme://user:secret@host/path` -> `scheme://user:***@host/path`, mirroring native's
+ * demux_redact_url.  Hosts displaying a source anywhere (title, list item, error line) should
+ * pass it through here first; PlayerView does that for the title it derives itself. */
+export function redactUrl(url: string): string {
+  const scheme = url.indexOf('://');
+  if (scheme < 0)
+    return url;
+  const authStart = scheme + 3;
+  const slash = url.indexOf('/', authStart);
+  const authEnd = slash < 0 ? url.length : slash;
+  const auth = url.substring(authStart, authEnd);
+  const at = auth.lastIndexOf('@');
+  if (at < 0)
+    return url;
+  const colon = auth.substring(0, at).indexOf(':');
+  if (colon < 0)
+    return url;   /* user only — nothing secret to hide */
+  return url.substring(0, authStart) + auth.substring(0, colon) + ':***' + url.substring(authStart + at);
+}
+
 export enum PlayerState {
   Idle = 0, Prepared, Playing, Paused, Completed, Error, Stopped,
   /* Task 6.3b: the open runs on native's own thread now — this is the state the machine sits
@@ -227,12 +267,12 @@ export class PlayerCore implements PlayerKernel {
   /* The transitions.  Legal -> do it, notify.  Illegal -> return false, change nothing.
    * The native calls throw on failure; the error edge is taken HERE (the spec's "callback
    * carries distinguishable error info" — the reason string rides the event). */
-  prepare(url: string, streamIndex?: number): boolean {
+  prepare(url: string, streamIndex?: number, options?: MediaOptions): boolean {
     if (this.state !== PlayerState.Idle)
       return false;
     try {
       if (this.handle !== 0) {
-        native.prepareH(this.handle, url, streamIndex === undefined ? 0 : streamIndex);
+        native.prepareH(this.handle, url, streamIndex === undefined ? 0 : streamIndex, options);
       } else {
         /* The default instance is the one singleton the native default player allows. */
         if (!nativeOwner)
@@ -241,7 +281,7 @@ export class PlayerCore implements PlayerKernel {
           this.toError('the default instance already has an owner — call bind() first for a per-instance core');
           return true;   /* the error edge IS a transition, so the call was not rejected */
         }
-        native.prepare(url, streamIndex === undefined ? 0 : streamIndex);
+        native.prepare(url, streamIndex === undefined ? 0 : streamIndex, options);
       }
     } catch (e) {
       this.toError((e as Error).message);
@@ -254,12 +294,12 @@ export class PlayerCore implements PlayerKernel {
   /* Task 6.3b: the non-blocking twin of prepare().  Returns as soon as native has the work;
    * the machine answers through onStateChange (Prepared) or onEvent ('error').  A caller that
    * wants the failure at the call site keeps prepare(). */
-  prepareAsync(url: string, streamIndex?: number): boolean {
+  prepareAsync(url: string, streamIndex?: number, options?: MediaOptions): boolean {
     if (this.state !== PlayerState.Idle)
       return false;
     try {
       if (this.handle !== 0) {
-        native.prepareAsyncH(this.handle, url, streamIndex === undefined ? 0 : streamIndex);
+        native.prepareAsyncH(this.handle, url, streamIndex === undefined ? 0 : streamIndex, options);
       } else {
         if (!nativeOwner)
           nativeOwner = this;
@@ -267,7 +307,7 @@ export class PlayerCore implements PlayerKernel {
           this.toError('the default instance already has an owner — call bind() first for a per-instance core');
           return true;
         }
-        native.prepareAsync(url, streamIndex === undefined ? 0 : streamIndex);
+        native.prepareAsync(url, streamIndex === undefined ? 0 : streamIndex, options);
       }
     } catch (e) {
       this.toError((e as Error).message);

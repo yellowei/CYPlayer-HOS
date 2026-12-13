@@ -32,7 +32,7 @@
 import native from 'libcyplayer_native.so';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { image } from '@kit.ImageKit';
-import { PlayerCore, PlayerState } from './PlayerCore';
+import { MediaOptions, PlayerCore, PlayerState, redactUrl } from './PlayerCore';
 import { PanelModel, ControlPanel, ControlPanelCallbacks } from './ControlPanel';
 import { GestureModel, GestureLayer } from './GestureLayer';
 import { LoadingModel } from './UiSettings';
@@ -73,6 +73,9 @@ let nextViewId: number = 0;
 export struct PlayerView {
   @Prop @Watch('onSrcChanged') src: string = '';
   @Prop streamIndex: number = 0;
+  /* Task 5.3: credentials/switch injection for this source, so src can stay clean enough to
+   * log and display.  Plain (not @Prop): a host sets it once, next to src. */
+  sourceOptions: MediaOptions = {};
   @Prop title: string = '';
   @Prop autoplay: boolean = true;
   @Prop showControls: boolean = true;
@@ -124,7 +127,7 @@ export struct PlayerView {
           this.core.play();
       } else if (type === 'error') {
         this.loading.setStarting(false);
-        this.errLine = message;
+        this.errLine = redactUrl(message);
       } else if (type === 'buffering') {
         this.loading.setBuffering(true);
       } else if (type === 'buffered') {
@@ -213,7 +216,7 @@ export struct PlayerView {
     this.errLine = '';
     this.openedSrc = this.src;
     this.loading.setStarting(true);
-    if (!this.core.prepareAsync(this.src, this.streamIndex))
+    if (!this.core.prepareAsync(this.src, this.streamIndex, this.sourceOptions))
       this.loading.setStarting(false);
   }
 

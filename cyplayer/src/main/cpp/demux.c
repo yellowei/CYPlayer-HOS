@@ -332,16 +332,211 @@ void demux_close(struct demux_source *src) {
   }
 }
 
+/* Task 5.3: `scheme://user:secret@host/path` -> `scheme://user:***@host/path`.
+ *
+ * Everything that logs, displays or returns a URL it did not compose goes through here.  The
+ * rewrite only ever shortens, so in-place use is safe.  A URL with no userinfo, no '@' in the
+ * authority, or no "://" at all is copied unchanged — a local path cannot carry a password,
+ * and inventing a redaction for it would only make the log less true. */
+void demux_redact_url(const char *in, char *out, size_t outlen) {
+  const char *scheme, *auth, *slash, *at, *colon;
+  size_t before, after;
+
+  if (!in || !out || outlen == 0)
+    return;
+  scheme = strstr(in, "://");
+  if (!scheme) {
+    put(out, outlen, in);
+    return;
+  }
+  auth = scheme + 3;
+  slash = strchr(auth, '/');
+  at = NULL;
+  for (const char *p = auth; *p && (!slash || p < slash); p++)
+    if (*p == '@')
+      at = p;
+  colon = at ? memchr(auth, ':', (size_t)(at - auth)) : NULL;
+  if (!at || !colon) {   /* no userinfo, or user-only — nothing secret to hide */
+    put(out, outlen, in);
+    return;
+  }
+
+  before = (size_t)(colon - in);
+  after = (size_t)(at - in);   /* resume at the '@' so the delimiter itself is kept */
+  if (before >= outlen)
+    before = outlen - 1;
+  memcpy(out, in, before);
+  out[before] = '\0';
+  strncat(out, ":***", outlen - strlen(out) - 1);
+  strncat(out, in + after, outlen - strlen(out) - 1);
+}
+
+/* Task 5.3: host-key verification, done by US rather than by ffmpeg.
+ *
+ * Measured 2026-12-13: ffmpeg 7.1's sftp client has no host-key switch at all — the
+ * `verifyhost` AVOption in libavformat belongs to the TLS protocol ("Verify against a
+ * specific hostname", next to ca_file/tls_verify); libssh's own option list is only
+ * timeout/truncate/private_key.  So there is nothing to set on the ffmpeg side, and a
+ * "verifyHost" that silently did nothing would be worse than none.
+ *
+ * What this does instead: one short libssh connect, `ssh_session_is_known_server()`, then
+ * hang up — before any credential is offered and before avformat sees the URL.  The verdict
+ * is a different sentence from a password failure, which is the whole point (5.2's
+ * acceptance line).  The cost is one extra TCP+TLS handshake, paid only when asked for. */
+static int parse_host_port(const char *url, char *host, size_t hostlen, int *port, int defport) {
+  const char *p = strstr(url, "://");
+  const char *auth, *slash, *at = NULL, *colon;
+
+  if (!p)
+    return -1;
+  auth = p + 3;
+  slash = strchr(auth, '/');
+  for (const char *q = auth; *q && (!slash || q < slash); q++)
+    if (*q == '@')
+      at = q;
+  if (at)
+    auth = at + 1;
+  colon = NULL;
+  for (const char *q = auth; *q && (!slash || q < slash); q++)
+    if (*q == ':')
+      colon = q;
+
+  *port = defport;
+  if (colon) {
+    if ((size_t)(colon - auth) >= hostlen)
+      return -1;
+    memcpy(host, auth, (size_t)(colon - auth));
+    host[colon - auth] = '\0';
+    *port = atoi(colon + 1);
+  } else {
+    size_t n = slash ? (size_t)(slash - auth) : strlen(auth);
+    if (n >= hostlen)
+      return -1;
+    memcpy(host, auth, n);
+    host[n] = '\0';
+  }
+  return host[0] ? 0 : -1;
+}
+
+static int verify_host_key(const char *url, const char *known_hosts,
+                           char *err, size_t errlen) {
+  ssh_session s = ssh_new();
+  enum ssh_known_hosts_e st;
+  char host[128];
+  int port = 22;
+
+  if (!s) {
+    snprintf(err, errlen, "sftp host key: out of memory");
+    return -1;
+  }
+  if (parse_host_port(url, host, sizeof host, &port, 22) != 0) {
+    snprintf(err, errlen, "sftp host key: cannot read the host from the url");
+    ssh_free(s);
+    return -1;
+  }
+  ssh_options_set(s, SSH_OPTIONS_HOST, host);
+  ssh_options_set(s, SSH_OPTIONS_PORT, &port);
+  if (known_hosts && known_hosts[0])
+    ssh_options_set(s, SSH_OPTIONS_KNOWNHOSTS, known_hosts);
+
+  if (ssh_connect(s) != SSH_OK) {
+    /* Unreachable is not a key verdict — say what happened, so the caller can tell "the bed
+     * is down" from "the key is wrong". */
+    snprintf(err, errlen, "sftp host key: cannot reach %s:%d (%s)", host, port, ssh_get_error(s));
+    ssh_disconnect(s);
+    ssh_free(s);
+    return -1;
+  }
+  st = ssh_session_is_known_server(s);
+  ssh_disconnect(s);
+  ssh_free(s);
+
+  switch (st) {
+    case SSH_KNOWN_HOSTS_OK:
+      return 0;
+    case SSH_KNOWN_HOSTS_NOT_FOUND:
+    case SSH_KNOWN_HOSTS_UNKNOWN:
+      snprintf(err, errlen,
+               "sftp host key: %s:%d is not in known_hosts (%s) — refusing before any "
+               "password is sent; add the key, or pass options.knownHosts",
+               host, port, known_hosts && known_hosts[0] ? known_hosts : "the default");
+      return -1;
+    case SSH_KNOWN_HOSTS_CHANGED:
+      snprintf(err, errlen, "sftp host key: %s:%d CHANGED since it was recorded — refusing", host, port);
+      return -1;
+    default:
+      snprintf(err, errlen, "sftp host key: %s:%d could not be verified (status %d)", host, port, (int)st);
+      return -1;
+  }
+}
+
+/* Task 5.3: splice `user[:password]@` into a COPY of the URL, in front of the authority.
+ *
+ * Verbatim, deliberately: ffmpeg's protocol clients hand the userinfo to the server as-is (it
+ * does not unescape), so percent-encoding here would send a password the server never had.
+ * What it does mean is that a credential containing a delimiter cannot be expressed this way,
+ * and that is a refusal rather than a silent corruption.  A URL that already carries a
+ * userinfo has it replaced — that is the point of injection, not an accident. */
+static int splice_userinfo(const char *url, const struct demux_media_options *mo,
+                           char *out, size_t outlen, char *err, size_t errlen) {
+  const char *scheme, *auth, *slash, *at = NULL, *tail, *pass;
+  size_t prefix;
+  int n;
+
+  if (!mo || !mo->user || !mo->user[0]) {   /* nothing injected */
+    put(out, outlen, url);
+    return 0;
+  }
+  if (strpbrk(mo->user, "@/?# ") || (mo->password && strpbrk(mo->password, "@/?# "))) {
+    snprintf(err, errlen,
+             "credential contains a URL delimiter (@ / ? # or space) — such a password "
+             "cannot be carried in a URL; not sending it in a mangled form");
+    return -1;
+  }
+  scheme = strstr(url, "://");
+  if (!scheme) {
+    snprintf(err, errlen, "credentials were given but the source is not a URL");
+    return -1;
+  }
+  auth = scheme + 3;
+  slash = strchr(auth, '/');
+  for (const char *p = auth; *p && (!slash || p < slash); p++)
+    if (*p == '@')
+      at = p;
+
+  prefix = (size_t)(auth - url);            /* "scheme://", kept verbatim */
+  tail = at ? at + 1 : auth;                /* the authority, without any old userinfo */
+  pass = (mo->password && mo->password[0]) ? mo->password : NULL;
+
+  n = snprintf(out, outlen, "%.*s%s%s%s@%s",
+               (int)prefix, url, mo->user, pass ? ":" : "", pass ? pass : "", tail);
+  if (n < 0 || (size_t)n >= outlen) {
+    snprintf(err, errlen, "url too long for the credential injection buffer");
+    return -1;
+  }
+  return 0;
+}
+
 int demux_open(const char *url, struct demux_source *src, char *err, size_t errlen) {
   return demux_open_cancellable(url, src, NULL, err, errlen);
 }
 
 int demux_open_cancellable(const char *url, struct demux_source *src,
                            volatile int *cancel_flag, char *err, size_t errlen) {
+  return demux_open_cancellable_opts(url, NULL, src, cancel_flag, err, errlen);
+}
+
+int demux_open_cancellable_opts(const char *url, const struct demux_media_options *mo,
+                                struct demux_source *src, volatile int *cancel_flag,
+                                char *err, size_t errlen) {
   struct smbp_parts pp;
   struct smb_target t;
   AVDictionary *opts = NULL;
   int is_smbp, ret;
+  /* The injected-URL copy.  It exists only in this frame: nothing logs it, nothing stores it,
+   * and it is what keeps the password out of p->url and out of every message above. */
+  char effective[1400];
+  const char *open_url = url;
 
   memset(src, 0, sizeof *src);
   src->cancel_flag = cancel_flag;   /* task 6.3b — the memset above made it NULL */
@@ -353,13 +548,21 @@ int demux_open_cancellable(const char *url, struct demux_source *src,
   if (!url || !url[0])
     FAIL("no url given");
 
-  is_smbp = (strncmp(url, SMBP_PREFIX, strlen(SMBP_PREFIX)) == 0);
+  /* Task 5.3: credentials are spliced into a frame-local copy, so from here down the URL
+   * that reaches libavformat carries them while every string that can escape this function
+   * (p->url, err, the logs) still has the caller's original. */
+  if (splice_userinfo(url, mo, effective, sizeof effective, err, errlen) != 0)
+    return -1;   /* the reason is already in err — nothing was opened */
+  if (mo && mo->user && mo->user[0])
+    open_url = effective;
+
+  is_smbp = (strncmp(open_url, SMBP_PREFIX, strlen(SMBP_PREFIX)) == 0);
 
   /* Task 5.3 (spec SMB 共享协议): the OLD smb:// prefix (the source project's libsmbclient
    * spelling — the BREAKING change to smbp://) must answer a DISTINGUISHABLE error that
    * NAMES the replacement, not FFmpeg's generic "Protocol not found".  The check lands
    * before the open, so it costs no round-trip. */
-  if (!is_smbp && strncmp(url, "smb://", 6) == 0)
+  if (!is_smbp && strncmp(open_url, "smb://", 6) == 0)
     FAIL("protocol smb:// is not supported (the source project's libsmbclient spelling) — "
          "use smbp:// (the libsmb2 bridge) instead");
 
@@ -371,11 +574,11 @@ int demux_open_cancellable(const char *url, struct demux_source *src,
    * this struct, whose lifetime already outlives the open (the caller closes it). */
   src->fmt->interrupt_callback.callback = open_interrupt;
   src->fmt->interrupt_callback.opaque = src;
-  if (!is_smbp && is_network_url(url))
+  if (!is_smbp && is_network_url(open_url))
     src->open_deadline_us = av_gettime_relative() + CYP_NET_OPEN_TIMEOUT_US;
 
   if (is_smbp) {
-    if (parse_smbp(url, &pp, err, errlen) != 0) {   /* parse wrote the reason */
+    if (parse_smbp(open_url, &pp, err, errlen) != 0) {   /* parse wrote the reason */
       avformat_free_context(src->fmt);
       src->fmt = NULL;
       return -1;
@@ -407,12 +610,21 @@ int demux_open_cancellable(const char *url, struct demux_source *src,
    * the window.  Local paths and the smbp bridge (its own 10 s) are untouched.
    * Task 6.3 dropped it to 2 s, the same window as the deadline above: the option alone
    * never covered DNS, and a 5 s connect already outlived the watchdog. */
-  if (!is_smbp && (strncmp(url, "http", 4) == 0 || strncmp(url, "rtmp", 4) == 0 ||
-                   strncmp(url, "rtsp", 4) == 0))
+  if (!is_smbp && (strncmp(open_url, "http", 4) == 0 || strncmp(open_url, "rtmp", 4) == 0 ||
+                   strncmp(open_url, "rtsp", 4) == 0))
     av_dict_set(&opts, "timeout", "2000000", 0);
 
+  /* Task 5.3: host-key verification is ours (see verify_host_key) — ffmpeg's sftp has no
+   * switch for it, so it runs before avformat is handed the URL at all. */
+  if (mo && mo->verify_host && strncmp(open_url, "sftp://", 7) == 0) {
+    if (verify_host_key(open_url, mo->known_hosts, err, errlen) != 0) {
+      demux_close(src);
+      return -1;
+    }
+  }
+
   /* url is NULL on the bridge path: the input is already open, it is just not a URL. */
-  ret = avformat_open_input(&src->fmt, is_smbp ? NULL : url, NULL, &opts);
+  ret = avformat_open_input(&src->fmt, is_smbp ? NULL : open_url, NULL, &opts);
   av_dict_free(&opts);   /* unconsumed entries stay ours on every path */
   if (ret < 0) {
     if (src->open_cancelled)
