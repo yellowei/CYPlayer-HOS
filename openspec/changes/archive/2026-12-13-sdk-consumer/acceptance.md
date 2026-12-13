@@ -21,7 +21,7 @@
 | 硬解 | 有缺口（平台） | 真机 AVC/HEVC/AV1/VP9 四条阶梯全 PASS，但框架不交应用可寻址缓冲（`GetAddr` NULL），全部回退软解；`HwDecode` 3/3（真机 2026-12-06） |
 | 编码支持 | 有缺口 | H.264/H.265/VP9/AV1 软解可用（AV1 由 dav1d 1.5.4 承担，1080p 实时、4K 节拍路径贴线）；4K 高码率按软解预算 |
 | 实例上限 | 有缺口 | 8 实例 / 8 表面槽，超了报 `the surface registry is full`；列表页用 `active` 契约把活动集压到屏上那几项 |
-| 发布到 registry | 未完成 | `ohpm publish` 已走到"上传"前一步（本地校验通过、sha512 算出），被 `.ohpmrc` 的 `key_path/publish_id` 挡住；包里 `app.bundleName` 仍是 demo 的 `com.example.cyplayer`，是否影响宿主未验 |
+| 发布到 registry | 未完成 | `ohpm publish` 已走到"上传"前一步（本地校验通过、sha512 算出），被 `.ohpmrc` 的 `key_path/publish_id` 挡住；包里 `app.bundleName` 原是 demo 的 `com.example.cyplayer`，已改为 `com.yellowei.player`（签名 profile 需按新包名重签） |
 
 ## 这一轮补上的真机账（2026-12-06）
 

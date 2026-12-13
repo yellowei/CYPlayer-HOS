@@ -74,7 +74,7 @@
 
 - [x] 6.1 独立工程：`ohpm install` 装 HAR + 最小接入页（十几行），不依赖本仓库 demo 或测试模块；验证：干净环境安装、构建通过
   - 落点 `fixture/har-consumer`：`entry/oh-package.json5` 只有一条 `file:../libs/cyplayer.har`，无源路径、无本仓库模块；HAR 19.78 MB → HAP 42.00 MB，`ohpm install` + `assembleHap` 一次通过
-  - 包名沿用 `com.example.cyplayer`：本机调试证书按包名+三台 UDID 绑定，换包名装不上；换签名即可换包名（证书的性质，不是 SDK 的）
+  - 包名原是 `com.example.cyplayer`，已改为 `com.yellowei.player`：本机调试证书按包名+三台 UDID 绑定，换包名装不上；换签名即可换包名（证书的性质，不是 SDK 的）
 - [x] 6.2 三条断言：本地起播、网络起播、列表回滑恢复；验证：三条断言绿，作为"能用到别的项目"的可执行证明
   - 本地：`local -> local: playing` + 画面正立配色正确（scratch/f4.jpeg）
   - 网络：`network -> network: playing`，帧在推进（scratch/f6.jpeg）；片源是本机 `range_server.py` 的 http

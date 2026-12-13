@@ -151,7 +151,7 @@ $hdc = "C:\Program Files\Huawei\DevEco Studio\sdk\default\openharmony\toolchains
 & $hdc list targets                        # 模拟器 127.0.0.1:5555；真机 5QV0225B26000922（现在不在线）
 & $hdc -t 127.0.0.1:5555 install -r cyplayer\build\default\outputs\ohosTest\cyplayer-ohosTest-signed.hap
 & $hdc -t 127.0.0.1:5555 shell "power-shell wakeup"    # ← 必须，见第 7 节坑①
-& $hdc -t 127.0.0.1:5555 shell "aa test -b com.example.cyplayer -m cyplayer_test -s unittest OpenHarmonyTestRunner -s class ProtocolRegression -s timeout 60000"
+& $hdc -t 127.0.0.1:5555 shell "aa test -b com.yellowei.player -m cyplayer_test -s unittest OpenHarmonyTestRunner -s class ProtocolRegression -s timeout 60000"
 #   整套：去掉 -s class …，期望 Tests run: 109, Failure: 2, Error: 2, Pass: 105
 ```
 
@@ -183,7 +183,7 @@ curl.exe -s -o NUL -w "%{http_code} %{size_download}`n" "ftp://cyp:cyp-pass@127.
 ## 8. 还没做的（按优先级）
 
 1. **真机复测**（`5QV0225B26000922` 现在 USB 掉线）：5.3 的凭据/打码、5.4 无运行时影响、fixture 三条断言、`MultiInstance`、回收续播，都要在 DEL-AL20 上重过一遍。真机是唯一能验 arm64-only HAR 的地方。
-2. **`ohpm publish`**：已走到"上传前一步"（本地校验通过、sha512 算出），被 `.ohpmrc` 的 `key_path` / `publish_id` 挡住。另外包内 `app.bundleName` 仍是 demo 的 `com.example.cyplayer`，是否影响宿主未验（fixture 沿用同名是因为调试证书按包名+UDID 绑定）。
+2. **`ohpm publish`**：已走到"上传前一步"（本地校验通过、sha512 算出），被 `.ohpmrc` 的 `key_path` / `publish_id` 挡住。包内 `app.bundleName` 原是 demo 的 `com.example.cyplayer`，已改为 `com.yellowei.player`（签名 profile 需按新包名重签）。
 3. **known_hosts 的首次信任 API**（`addHostKey` 之类）：5.3 只做了"拿 known_hosts 校验"，没有写入接口；这是产品决定，没猜。
 4. **口令内存清零**：栈上副本用完即弃，但没有显式 `memset`；记为已知缺口。
 5. **2.2 的运行时演示**：两个 TLS 各自握手的桩工程没做（理由见 2.2 行内说明），真机回来后可以补成回归。

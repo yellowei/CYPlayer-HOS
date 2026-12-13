@@ -822,7 +822,7 @@ item**（视口只放得下 1 个）。10 路解码抢不到 100 ms 的 `SYNC_BU
 ```
 ./scripts/build.ps1 test
 hdc install -r cyplayer/build/default/outputs/ohosTest/cyplayer-ohosTest-signed.hap
-hdc shell "aa test -b com.example.cyplayer -m cyplayer_test -s unittest OpenHarmonyTestRunner -s class PublicSurface"
+hdc shell "aa test -b com.yellowei.player -m cyplayer_test -s unittest OpenHarmonyTestRunner -s class PublicSurface"
 ```
 
 实测：`Tests run: 2, Failure: 0, Error: 0, Pass: 2`（模拟器，2026-12-05）。
@@ -956,8 +956,8 @@ item——`docs/integration.md` 的「列表舞台"一闪一闪"」一节是这�
 
 数字：全 ABI 时 HAR 19.78 MB → 消费方 HAP 42.00 MB；`pack.ps1` 裁成 arm64 单 ABI 后
 **HAR 9.33 MB → 消费方 HAP 20.06 MB（−51.9%）**，`ohpm install` 一次通过，`assembleHap`
-一次通过，装到模拟器起播。包名沿用 `com.example.cyplayer`，因为本机调试证书是按包名 +
-三台 UDID 绑定的（换包名要重签，是证书的性质，不是 SDK 的）。
+一次通过，装到模拟器起播。包名是 `com.yellowei.player`，本机调试证书按包名 +
+三台 UDID 绑定（换包名要重签，是证书的性质，不是 SDK 的）。
 
 三条断言（一条页面三个区）：
 
@@ -1166,9 +1166,8 @@ cd fixture/har-consumer
 
 两个观察，留给正式发布那天：
 
-- 包里 `src/main/module.json` 的 `app.bundleName` 是 demo 的 `com.example.cyplayer`。HAR 被宿主
-  合并时这个 `app` 块按说不参与，但公开仓库里挂一个别的 bundle 名不好看；要清就得给库单独一份
-  `AppScope`，属于结构调整，没在这次做。**未验证**是否影响安装（fixture 与库同名，证不了）。
+- 包里 `src/main/module.json` 的 `app.bundleName` 原是 demo 的 `com.example.cyplayer`，**已改为 `com.yellowei.player`**（发布用名）。HAR 被宿主
+  合并时这个 `app` 块按说不参与，但公开仓库里挂一个别的 bundle 名不好看——这次清了；签名 profile 需按新包名重签。
 - `metadata.nativeDebugSymbol: true` 在 release 构建里也在。`.so` 本身已无 `.debug_*`/`.symtab`
   （见上一节），所以它指的是"另存了符号文件"，不影响发布体积。
 
@@ -1285,7 +1284,7 @@ curl.exe -s -o NUL -w "%{http_code} %{size_download}" "ftp://cyp:cyp-pass@127.0.
 2. `.\scripts\build.ps1 test`；
 3. `hdc -t 127.0.0.1:5555 install -r cyplayer\build\default\outputs\ohosTest\cyplayer-ohosTest-signed.hap`；
 4. **先 `hdc -t 127.0.0.1:5555 shell "power-shell wakeup"`**（见下面的坑⑤）；
-5. `hdc -t 127.0.0.1:5555 shell "aa test -b com.example.cyplayer -m cyplayer_test -s unittest OpenHarmonyTestRunner -s class ProtocolRegression -s timeout 60000"`；
+5. `hdc -t 127.0.0.1:5555 shell "aa test -b com.yellowei.player -m cyplayer_test -s unittest OpenHarmonyTestRunner -s class ProtocolRegression -s timeout 60000"`；
 6. 期望 `Tests run: 19, Failure: 1, Error: 1`（17 过；两条红是既有账：HLS 时钟、smbp errno 4），5.2/5.3 的日志逐条在；
 7. 整套：去掉 `-s class …`，期望 `Tests run: 109, Failure: 2, Error: 2, Pass: 105`——四条红全是既有环境账（`three_tier_slope_is_measurable` 60 s 超时、`recycle_cycles_come_back_to_baseline` FDs 116、`hls_full_pipeline_like_local` 时钟、`smbp_…` errno 4），不是回归。
 ---

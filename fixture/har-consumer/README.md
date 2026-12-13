@@ -23,7 +23,7 @@ on every run, so the fixture always tests the artifact that was just produced.
 The script copies the HAR into `libs/`, runs `ohpm install`, and builds the HAP. Signing
 comes from `signing.local.json` (git-ignored, same shape as the player repo's).
 
-> The bundle name is `com.example.cyplayer` because this machine's debug profile is bound
+> The bundle name is `com.yellowei.player` because this machine's debug profile is bound
 > to that name and three device ids. Installing the fixture therefore replaces the demo
 > build on the device — a property of the certificate, not of the SDK.
 
