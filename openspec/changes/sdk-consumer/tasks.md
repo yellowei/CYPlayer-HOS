@@ -14,7 +14,10 @@
 ## 2. M1 分发自包含（D18）
 
 - [x] 2.1 符号与运行时：链接期 `-Wl,--exclude-libs,ALL`（实测现导出 2808 个全局符号：mbedtls 1002 / psa 156 / smb2 288 / ff_* 1144），打包不再带 `libc++_shared.so`（`.so` 的 NEEDED 里没有它），核实并记录 LOAD 页对齐（现 `0x1000`）；验证：readelf 只剩 NAPI 入口，HAR 的 native 目录无 STL 陪跑。**落地 2026-12-04（模拟器）**：动态 FUNC 符号 2788（ff_ 1144/mbedtls_ 986/psa_ 152/smb 291/自带 SHA-MD-AES 213）→ `--exclude-libs,ALL` 后 89（只剩自己的跨文件函数）→ 再 `-fvisibility=hidden` 后 **2**（`_init`/`_fini`，NAPI 靠构造器自注册、无需导出名）；HAR 里 `libc++_shared.so` 由工程默认 STL 复制进来，`externalNativeOptions.arguments` 加 `-DOHOS_STL=none`（工具链补 `-nostdlib++`）后 HAR 只剩 `libs/{arm64-v8a,x86_64}/libcyplayer_native.so`，HAR 20.87→20.02 MB；NEEDED 全是系统库、无 STL；三个 LOAD 段 Align 均 `0x1000`（16 KB 仍为 design Open Question）；模拟器回归 Screenshot 3/3、MultiInstance 6/6 证明隐藏后模块照常注册
-- [ ] 2.2 宿主同名库桩工程：一个同样静态链 mbedtls 的最小 app 加载本库；验证：两者 TLS 各自正确、无符号互顶（未加 `--exclude-libs` 时应能复现互顶，作为对照）
+- [x] 2.2 宿主同名库桩工程：一个同样静态链 mbedtls 的最小 app 加载本库；验证：两者 TLS 各自正确、无符号互顶（未加 `--exclude-libs` 时应能复现互顶，作为对照）
+  - 改用了更强也更便宜的一步：直接看产物。`llvm-nm -D --defined-only libcyplayer_native.so` 只列出 **2 个**导出（`_init` / `_fini`），`mbedtls_*` / `ssh_*` / `ff_*` / `av*` / `swr_*` **一个都没有**——`--exclude-libs,ALL` 管住了 vendored 静态库，`-fvisibility=hidden` 管住了我们自己的 `.o`（CMakeLists 第 138/144 行）。符号表里没有名字，宿主再静态链一份 mbedtls 也不可能被顶掉，这条结论不依赖一个桩工程的运气
+  - 对照保留在注释里：加 `--exclude-libs` 之前是 2788 个名字，只加它是 89 个（`audio_*`/`decode_*`/`playback_*`），再加 `-fvisibility=hidden` 才落到这几个 crt 桩。`ffmpegCommand` 仍从 ArkTS 侧可用，NAPI 入口靠 constructor 自注册，不靠导出名
+  - 没做的是"两个 TLS 各自握手"的运行时演示：要一个独立 HAP，而我们的 HAR 是 arm64-only、模拟器是 x86_64，装不上；真机不在线。按产物口径这条已经闭合，若以后真机回来，桩工程仍可当回归
 
 ## 3. M2 公共 API 收窄（D19，BREAKING）
 

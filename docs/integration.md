@@ -1392,6 +1392,18 @@ tcp tee tls udp udplite unix
 | `smbp://` | 可用（自研 libsmb2 桥，不是 FFmpeg 的 `smb://`） | `smbp_plays_with_the_tester_credential_or_records`：模拟器到不了 SMB 主机（errno 4），真机过 |
 | `smb://` | **不支持，按设计** | 报错点名 `smbp://`（区别于 FFmpeg 的 "Protocol not found"） |
 
+### 符号面：宿主自己也链 mbedtls 也不会互顶
+
+这一包把 FFmpeg / libssh / mbedTLS / dav1d 全静态链进了 `libcyplayer_native.so`，而 `.so` 的**动态导出只剩两个**（`_init` / `_fini`）：`-Wl,--exclude-libs,ALL` 管住 vendored 静态库，`-fvisibility=hidden` 管住我们自己的 `.o`。所以宿主再静态链一份同版本的 mbedtls，也不存在被我们这份顶掉的路径——名字压根没进动态符号表。
+
+```powershell
+& $llvmNm -D --defined-only cyplayer\build\default\cache\default\default@PackageHar\libs\arm64-v8a\libcyplayer_native.so
+# 0000000001357c28 T _init
+# 0000000001357c3c T _fini
+```
+
+消费方只通过 NAPI 用它（模块在 constructor 里自注册，没有 C 入口），所以"什么都不导出"不影响任何已承诺的能力。
+
 ### 已知不支持 / 有缺口
 
 - **4K AV1 不能实时**：AV1 的软解是 libdav1d（`ff_libdav1d_decoder` 在符号表里，不是那个实验性的 `ff_av1_decoder`）。模拟器阶梯实测 1080p AV1 **96/96 帧、1.000× 实时**，10-bit 同样 96/96；4K AV1 只有 **46/96（0.479×）**——4K 的节拍路径贴线，按软解预算排，别承诺。
