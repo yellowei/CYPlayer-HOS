@@ -885,6 +885,7 @@ struct prep_job {
   struct demux_media_options mo;
   char *user;
   char *password;
+  char *known_hosts;
 };
 
 /* The opening thread.  Everything it touches is the instance the caller is not allowed to touch
@@ -921,7 +922,8 @@ static void *prepare_thread(void *arg) {
     playback_emit_event("prepared", 0, "", 0, 0, handle);
   } else {
     if (p->default_slot) {
-      g_default_pending = NULL;
+      if (g_default_pending == p)
+        g_default_pending = NULL;
       if (g_pb == p)
         g_pb = NULL;
       free(p->url);
@@ -934,6 +936,7 @@ static void *prepare_thread(void *arg) {
   free(j->url);
   free(j->user);
   free(j->password);
+  free(j->known_hosts);
   free(j);
   return NULL;
 }
@@ -950,7 +953,16 @@ int playback_prepare_async(int handle, const char *url, int stream_index,
     return -1;
   }
   if (handle == 0) {
-    if (g_pb || g_default_pending) {
+    if (g_default_pending) {
+      /* A previous caller's open is still in flight — or stuck — on the default slot.  The slot
+       * is single-owner and this prepare wants it: mark the in-flight open cancelled (its worker
+       * frees instead of committing when it lands) and drop the marker so we can take the slot.
+       * Measured 2026-12-13: a sftp open stuck in ssh_connect held the marker past 45 s and the
+       * three tests behind it were refused with "already live". */
+      g_default_pending->cancel_prepare = 1;
+      g_default_pending = NULL;
+    }
+    if (g_pb) {
       snprintf(err, errlen, "prepare: the default instance is already live (one owner only)");
       return -1;
     }
@@ -1006,6 +1018,15 @@ int playback_prepare_async(int handle, const char *url, int stream_index,
       if (!j->password) { free(j->url); free(j->user); free(j); snprintf(err, errlen, "out of memory"); goto fail; }
       j->mo.password = j->password;
     }
+    /* known_hosts rides the same rule: the caller's path buffer is a NAPI stack frame that is
+     * gone by the time the worker runs, so the job must own a copy.  Measured 2026-12-13: the
+     * async path dropped it and verify_host_key fell back to $HOME/.ssh/known_hosts (HOME="/"),
+     * so a staged knownHosts file was never read — test 15 refused with "not in known_hosts". */
+    if (mo->known_hosts && mo->known_hosts[0]) {
+      j->known_hosts = strdup(mo->known_hosts);
+      if (!j->known_hosts) { free(j->url); free(j->user); free(j->password); free(j); snprintf(err, errlen, "out of memory"); goto fail; }
+      j->mo.known_hosts = j->known_hosts;
+    }
   }
   p->cancel_prepare = 0;
   p->preparing = 1;
@@ -1014,6 +1035,7 @@ int playback_prepare_async(int handle, const char *url, int stream_index,
     free(j->url);
     free(j->user);
     free(j->password);
+    free(j->known_hosts);
     free(j);
     snprintf(err, errlen, "pthread_create failed");
     goto fail;

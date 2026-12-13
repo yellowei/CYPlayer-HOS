@@ -611,7 +611,7 @@ int demux_open_cancellable_opts(const char *url, const struct demux_media_option
    * Task 6.3 dropped it to 2 s, the same window as the deadline above: the option alone
    * never covered DNS, and a 5 s connect already outlived the watchdog. */
   if (!is_smbp && (strncmp(open_url, "http", 4) == 0 || strncmp(open_url, "rtmp", 4) == 0 ||
-                   strncmp(open_url, "rtsp", 4) == 0))
+                   strncmp(open_url, "rtsp", 4) == 0 || strncmp(open_url, "sftp", 4) == 0))
     av_dict_set(&opts, "timeout", "2000000", 0);
 
   /* Task 5.3: host-key verification is ours (see verify_host_key) — ffmpeg's sftp has no

@@ -35,9 +35,71 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ffmpegCommand } from '../../../../Internal';
 import { MediaOptions, redactUrl } from '../../../../Index';
 import native from 'libcyplayer_native.so';
+import { onDevice } from '../shared/InjectionRecorder';
+
+/* How each platform sees the host-side bed (scratch/servers): the emulator reaches it as
+ * 10.0.2.2; a real device on the LAN reaches it as the host's WLAN address. */
+const BED_HOST = onDevice() ? '192.168.50.220' : '10.0.2.2';
 
 function settle(ms: number): Promise<void> {
   return new Promise<void>((resolve) => setTimeout(() => resolve(), ms));
+}
+
+/* Task 5.3 device hemostasis (DEL-AL20, 2026-12-13): a synchronous prepare() blocks the JS main
+ * thread for the whole sftp open — ~10 s on the device against the bed — and the system's
+ * appfreeze watchdog (~6 s) kills the app mid-suite (measured: deterministic APP_FREEZE on the
+ * sftp cases).  prepareAsync runs the open on a native thread and returns at once, so the main
+ * thread stays free; we wait for the lifecycle event instead.  A landed open commits the default
+ * instance (the event says prepared and g_pb is set, so playbackStatus reads a live instance);
+ * a refused one reports the reason through the error event. */
+interface ProbeEvent {
+  type: string;
+  code: number;
+  message: string;
+  start_us: number;
+  end_us: number;
+  instance: number;
+}
+
+interface ProbeResult {
+  live: boolean;
+  msg: string;
+}
+
+async function prepareAsyncProbe(url: string, opts?: MediaOptions,
+  capMs = 25000): Promise<ProbeResult> {
+  let result: ProbeResult | null = null;
+  native.setEventCallback((ev: ProbeEvent) => {
+    if (!result && (ev.type === 'prepared' || ev.type === 'error')) {
+      /* Verify the event is OURS before believing it.  A worker cancelled by an EARLIER test
+       * lands late and emits its own terminal event into whatever callback is live now —
+       * measured 2026-12-13: a cancelled sftp worker's late "open cancelled by the caller"
+       * reached test 19's callback and made it give up on an open that was still fine.  Our own
+       * open is the one still marked preparing; if isPreparing is already 0 this event belongs
+       * to somebody else's open that just landed — drop it and keep waiting for ours. */
+      if (!native.isPreparing(0)) {
+        result = { live: ev.type === 'prepared', msg: ev.message };
+      }
+    }
+  });
+  if (opts) {
+    native.prepareAsync(url, 0, opts);
+  } else {
+    native.prepareAsync(url, 0);
+  }
+  const t0 = Date.now();
+  while (!result && Date.now() - t0 < capMs) {
+    await settle(25);
+  }
+  if (result) {
+    return result;
+  }
+  /* Timed out: the open is still in flight on its worker thread.  Mark it cancelled so the
+   * worker frees (instead of committing) when it lands; the next prepareAsync reclaims the
+   * slot natively (prepare_async drops a stale g_default_pending).  Measured 2026-12-13: a sftp
+   * open stuck in ssh_connect held the slot past 45 s and the tests behind it were refused. */
+  native.cancelPrepare(0);
+  return { live: false, msg: `async open timed out after ${capMs} ms` };
 }
 
 /* The tests' staging route (the bare app context's filesDir is empty — the Subtitles test's
@@ -103,17 +165,15 @@ function isBedAbsent(msg: string): boolean {
 }
 
 async function realServerCase(url: string, label: string): Promise<string> {
-  try {
-    native.prepare(url, 0);
-  } catch (e) {
-    const msg = (e as Error).message;
-    hilog.info(0xC123, 'cyplayer', '5.2 %{public}s open -> %{public}s', label, msg);
-    if (isBedAbsent(msg)) {
+  const probe = await prepareAsyncProbe(url);
+  if (!probe.live) {
+    hilog.info(0xC123, 'cyplayer', '5.2 %{public}s open -> %{public}s', label, probe.msg);
+    if (isBedAbsent(probe.msg)) {
       hilog.warn(0xC123, 'cyplayer',
         '5.2 %{public}s: bed not up — device-pending (start scratch/servers/%{public}s.js)', label, label);
       return '';
     }
-    return `open failed: ${msg}`;
+    return `open failed: ${probe.msg}`;
   }
 
   const fails: string[] = [];
@@ -147,16 +207,14 @@ async function realServerCase(url: string, label: string): Promise<string> {
 /* Task 5.3: the same full pipeline, but the credentials ride options instead of the URL —
  * the shape a host keeps when it wants `src` clean enough to log and display. */
 async function realServerCaseOpts(url: string, opts: MediaOptions, label: string): Promise<string> {
-  try {
-    native.prepare(url, 0, opts);
-  } catch (e) {
-    const msg = (e as Error).message;
-    hilog.info(0xC123, 'cyplayer', '5.3 %{public}s open -> %{public}s', label, msg);
-    if (isBedAbsent(msg)) {
+  const probe = await prepareAsyncProbe(url, opts);
+  if (!probe.live) {
+    hilog.info(0xC123, 'cyplayer', '5.3 %{public}s open -> %{public}s', label, probe.msg);
+    if (isBedAbsent(probe.msg)) {
       hilog.warn(0xC123, 'cyplayer', '5.3 %{public}s: bed not up — device-pending', label);
       return '';
     }
-    return `open failed: ${msg}`;
+    return `open failed: ${probe.msg}`;
   }
 
   const fails: string[] = [];
@@ -376,20 +434,15 @@ export default function protocolRegressionTest() {
      * line in hilog ("Authentication failed.") — here we assert only that the open comes
      * back promptly and refuses. */
     it('sftp_wrong_password_is_refused_promptly', 0, async () => {
-      if (await isBedAbsent(`sftp://cyp:wrong-pass@10.0.2.2:2222/golden.mp4`)) {
+      if (await isBedAbsent(`sftp://cyp:wrong-pass@${BED_HOST}:2222/golden.mp4`)) {
         console.info('5.2 sftp bad-password: bed absent, device-pending');
         return;
       }
-      let msg = '';
       const t0 = Date.now();
-      try {
-        native.prepare('sftp://cyp:wrong-pass@10.0.2.2:2222/golden.mp4', 0);
-      } catch (e) {
-        msg = (e as Error).message;
-      }
+      const probe = await prepareAsyncProbe(`sftp://cyp:wrong-pass@${BED_HOST}:2222/golden.mp4`);
       const ms = Date.now() - t0;
-      hilog.info(0xC123, 'cyplayer', '5.2 sftp bad-password -> %{public}d ms, %{public}s', ms, msg);
-      expect(msg ? '' : 'bad password was accepted').assertEqual('');
+      hilog.info(0xC123, 'cyplayer', '5.2 sftp bad-password -> %{public}d ms, %{public}s', ms, probe.msg);
+      expect(probe.live ? 'bad password was accepted' : '').assertEqual('');
       expect(ms < 5000 ? '' : `bad password took ${ms} ms`).assertEqual('');
     })
 
@@ -397,8 +450,8 @@ export default function protocolRegressionTest() {
      * a host would log or show is credential-free; the password travels in options and is
      * spliced into a frame-local copy inside demux. */
     it('sftp_credentials_injected_out_of_the_url', 0, async () => {
-      const bare = 'sftp://10.0.2.2:2222/golden.mp4';
-      if (await isBedAbsent(`sftp://10.0.2.2:2222/`)) {
+      const bare = `sftp://${BED_HOST}:2222/golden.mp4`;
+      if (await isBedAbsent(`sftp://${BED_HOST}:2222/`)) {
         console.info('5.3 sftp injected: bed absent, device-pending');
         return;
       }
@@ -409,20 +462,15 @@ export default function protocolRegressionTest() {
     /* Task 5.3 — a wrong password supplied through options must be refused, and the reason must
      * not carry the password back into a log/UI. */
     it('sftp_injected_wrong_password_is_refused_and_not_echoed', 0, async () => {
-      const url = 'sftp://10.0.2.2:2222/golden.mp4';
-      if (await isBedAbsent(`sftp://10.0.2.2:2222/`)) {
+      const url = `sftp://${BED_HOST}:2222/golden.mp4`;
+      if (await isBedAbsent(`sftp://${BED_HOST}:2222/`)) {
         console.info('5.3 sftp wrong-pass: bed absent, device-pending');
         return;
       }
-      let msg = '';
-      try {
-        native.prepare(url, 0, { user: 'cyp', password: 'definitely-wrong' });
-      } catch (e) {
-        msg = (e as Error).message;
-      }
-      hilog.info(0xC123, 'cyplayer', '5.3 sftp wrong-pass -> %{public}s', msg);
-      expect(msg ? '' : 'a wrong password was accepted').assertEqual('');
-      expect(msg.indexOf('definitely-wrong') < 0 ? '' : 'the error echoed the password').assertEqual('');
+      const probe = await prepareAsyncProbe(url, { user: 'cyp', password: 'definitely-wrong' });
+      hilog.info(0xC123, 'cyplayer', '5.3 sftp wrong-pass -> %{public}s', probe.msg);
+      expect(probe.live ? 'a wrong password was accepted' : '').assertEqual('');
+      expect(probe.msg.indexOf('definitely-wrong') < 0 ? '' : 'the error echoed the password').assertEqual('');
     })
 
     /* Task 5.3 — the ask 5.2 could not express: verify the host key BEFORE any credential is
@@ -431,18 +479,20 @@ export default function protocolRegressionTest() {
      * With no known_hosts to check against the verdict must be a HOST KEY sentence — a
      * different thing from the -13 a wrong password gets — and neither may echo the secret. */
     it('sftp_verify_host_is_its_own_verdict', 0, async () => {
-      const url = 'sftp://10.0.2.2:2222/golden.mp4';
-      if (await isBedAbsent(`sftp://10.0.2.2:2222/`)) {
+      const url = `sftp://${BED_HOST}:2222/golden.mp4`;
+      if (await isBedAbsent(`sftp://${BED_HOST}:2222/`)) {
         console.info('5.3 sftp verifyhost: bed absent, device-pending');
         return;
       }
-      let msg = '';
-      try {
-        native.prepare(url, 0, { user: 'cyp', password: 'cyp-pass', verifyHost: true });
-        native.stopVideo();   /* only if it somehow opened — never leave the default live */
-      } catch (e) {
-        msg = (e as Error).message;
+      /* Async like the rest of the sftp family: verify_host_key's own ssh_connect runs on the
+       * worker, so a slow device→bed connect can't block the main thread into an appfreeze
+       * (measured 2026-12-13: this sync prepare was the last appfreeze left in the suite). */
+      const probe = await prepareAsyncProbe(url,
+        { user: 'cyp', password: 'cyp-pass', verifyHost: true });
+      if (probe.live) {
+        native.stopVideo();   /* it somehow opened — never leave the default live */
       }
+      const msg = probe.live ? '' : probe.msg;
       hilog.info(0xC123, 'cyplayer', '5.3 sftp verifyhost -> %{public}s', msg);
       expect(msg ? '' : 'verifyHost was ignored').assertEqual('');
       expect(msg.indexOf('host key') >= 0 ? '' : `not a host-key verdict: ${msg}`).assertEqual('');
@@ -456,8 +506,8 @@ export default function protocolRegressionTest() {
      * The key is the scratch/servers bed's own ed25519 public key (a throwaway test key —
      * regenerated with the bed, see docs/integration.md; it is not a secret). */
     it('sftp_verify_host_passes_when_the_key_is_known', 0, async () => {
-      const bed = 'sftp://10.0.2.2:2222/golden.mp4';
-      if (await isBedAbsent(`sftp://10.0.2.2:2222/`)) {
+      const bed = `sftp://${BED_HOST}:2222/golden.mp4`;
+      if (await isBedAbsent(`sftp://${BED_HOST}:2222/`)) {
         console.info('5.3 sftp verifyhost ok: bed absent, device-pending');
         return;
       }
@@ -466,7 +516,7 @@ export default function protocolRegressionTest() {
       const known = ctx.filesDir + '/known_hosts';
       const key = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPn02OkMldoA93WcfC5xHG2AE2aj/b2hgIEzWGKGHB7G';
       const f = fs.openSync(known, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
-      fs.writeSync(f.fd, `[10.0.2.2]:2222 ${key}\n`);
+      fs.writeSync(f.fd, `[${BED_HOST}]:2222 ${key}\n`);
       fs.closeSync(f.fd);
 
       const fails = await realServerCaseOpts(bed,
@@ -479,8 +529,8 @@ export default function protocolRegressionTest() {
     /* Task 5.3 — the redaction rule itself, no device involved: whatever a host displays goes
      * through redactUrl, and the password stops at the '@'. */
     it('redact_url_hides_only_the_password', 0, () => {
-      expect(redactUrl('sftp://cyp:cyp-pass@10.0.2.2:2222/golden.mp4'))
-        .assertEqual('sftp://cyp:***@10.0.2.2:2222/golden.mp4');
+      expect(redactUrl(`sftp://cyp:cyp-pass@${BED_HOST}:2222/golden.mp4`))
+        .assertEqual(`sftp://cyp:***@${BED_HOST}:2222/golden.mp4`);
       /* no password, no '@', or a local path — untouched (a redaction that changes these only
        * makes the log less true) */
       expect(redactUrl('sftp://cyp@host/x.mp4')).assertEqual('sftp://cyp@host/x.mp4');
@@ -531,11 +581,11 @@ export default function protocolRegressionTest() {
      * case records it as device-pending; if it opens, the full pipeline is asserted — that is
      * the difference between 5.1's "protocol is linked" and 5.2's "transfer actually works". */
     it('ftp_full_pipeline_over_a_real_server', 0, async () => {
-      expect(await realServerCase('ftp://cyp:cyp-pass@10.0.2.2:2121/golden.mp4', 'ftp')).assertEqual('');
+      expect(await realServerCase(`ftp://cyp:cyp-pass@${BED_HOST}:2121/golden.mp4`, 'ftp')).assertEqual('');
     })
 
     it('sftp_full_pipeline_over_a_real_server', 0, async () => {
-      expect(await realServerCase('sftp://cyp:cyp-pass@10.0.2.2:2222/golden.mp4', 'sftp')).assertEqual('');
+      expect(await realServerCase(`sftp://cyp:cyp-pass@${BED_HOST}:2222/golden.mp4`, 'sftp')).assertEqual('');
     })
   })
 }
