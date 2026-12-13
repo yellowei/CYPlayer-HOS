@@ -1,0 +1,11 @@
+prefix=/mnt/e/GitHub/CYPlayer-HOS/third_party/prebuilt/arm64-v8a
+exec_prefix=${prefix}
+libdir=/mnt/e/GitHub/CYPlayer-HOS/third_party/prebuilt/arm64-v8a/lib
+includedir=/mnt/e/GitHub/CYPlayer-HOS/third_party/prebuilt/arm64-v8a/include
+
+Name: libssh
+Description: The SSH Library
+Version: 0.11.5
+Libs: -L${libdir} -lssh
+Cflags: -I${includedir}
+Libs.private: -lmbedcrypto -lmbedx509 -lmbedtls -lpthread

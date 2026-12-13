@@ -16,7 +16,7 @@
 | 自包含 HAR | 绿 | `dist/cyplayer-arm64.har` **9.33 MB**（release + 单 ABI），消费方只写 `file:../libs/cyplayer.har`；fixture 的 `oh-package.json5` 只有这一条依赖，没有任何源码路径；HAP 41.87 → **20.06 MB** |
 | 消费方工程可构建、可起播 | 绿 | `fixture/har-consumer`：`ohpm install` + `assembleHap` 一次通过；真机（arm64-only HAP）跑通本地片、网络片（`http://192.168.50.220:8123/golden.mp4`）、列表回滑续播（scratch/r1–r4、s9/s10） |
 | 协议：本地 / http(s) / HLS / rtmp / rtsp / SMB2 | 绿 | 本地与 HLS 全流程、rtmp/rtsp 编译进（错误分类可证）、`smbp` 在模拟器可达（真机 socket `Operation not permitted`，环境限制）；`ProtocolRegression` 真机 5/7，两条红是 HLS 时钟与 SMB socket |
-| 协议：ftp / sftp / mpd(DASH) | 未接 | libssh/libxml2 还没交叉编译（5.1–5.4 未做）；遇到以"不支持的协议"失败，README 已写明 |
+| 协议：ftp / sftp / mpd(DASH) | 有缺口 | 2026-12-13 编译进库：sftp 走 libssh 0.11.5 + mbedTLS 后端，DASH 走 libxml2 2.12.10。模拟器证据：`sftp://…:1` 答 `-5`、`ftp://…:1` 答 `-111`（连接类，不是 "Protocol not found"）、手写单文件 MPD 打开并播 3 s——`ProtocolRegression` 8/10（另两条是既有 HLS/SMB 账）。**真实服务器/多分片 MPD 的全流程回归未做（5.2）**；HAR 9.33 → 10.01 MB |
 | 硬解 | 有缺口（平台） | 真机 AVC/HEVC/AV1/VP9 四条阶梯全 PASS，但框架不交应用可寻址缓冲（`GetAddr` NULL），全部回退软解；`HwDecode` 3/3（真机 2026-12-06） |
 | 编码支持 | 有缺口 | H.264/H.265/VP9/AV1 软解可用（AV1 由 dav1d 1.5.4 承担，1080p 实时、4K 节拍路径贴线）；4K 高码率按软解预算 |
 | 实例上限 | 有缺口 | 8 实例 / 8 表面槽，超了报 `the surface registry is full`；列表页用 `active` 契约把活动集压到屏上那几项 |

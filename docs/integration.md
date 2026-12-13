@@ -1166,3 +1166,47 @@ cd fixture/har-consumer
   `AppScope`，属于结构调整，没在这次做。**未验证**是否影响安装（fixture 与库同名，证不了）。
 - `metadata.nativeDebugSymbol: true` 在 release 构建里也在。`.so` 本身已无 `.debug_*`/`.symtab`
   （见上一节），所以它指的是"另存了符号文件"，不影响发布体积。
+
+## 跨编译扩容：libxml2 + libssh（任务 5.1，2026-12-13）
+
+协议面的最后三块短板（`ftp://`、`sftp://`、DASH 的 `.mpd`）在这一轮补齐。`ftp` 本来就是 FFmpeg
+自带的协议，只是从来没被启用过（默认开着，但 `sftp` 依赖的 `libssh` 缺失时 configure 会把它一起
+判死）；真正要新编译的是两件库。
+
+| 组件 | 版本 | 许可 | 用途 | 结果 |
+| --- | --- | --- | --- | --- |
+| libxml2 | 2.12.10（`v2.12.10`） | MIT | `dash_demuxer` 的 MPD 解析 | `libxml2.a` + `libxml-2.0.pc`，两个 ABI |
+| libssh | 0.11.5（GitLab tarball，pin 到 tag） | LGPL-2.1（静态链入，记在第三方清单） | `sftp://` 的传输层 | `libssh.a` + `libssh.pc`，两个 ABI；crypto 后端 mbedTLS（`mbedtls_*` 导入 133 条、OpenSSL 导入 0 条，实测） |
+
+**四个坑，都是实测踩到的：**
+
+1. **libssh 0.11.x 的 crypto 后端开关叫 `WITH_MBEDTLS`**，不是 0.10 时代文档里的 `CRYPTO_BACKEND=mbedTLS`。传错名字不会报错——它当作没传，然后 `find_package(OpenSSL)` 失败或悄悄换后端。
+2. **`$OUT` 必须进 `CMAKE_FIND_ROOT_PATH`**。工具链把库/头搜索限制在 sysroot（`MODE ... ONLY`），而 libssh 要消费我们自己的 mbedTLS 预编译前缀；不加这一条，`find_package(MbedTLS)` 找不到，libssh 会退回 OpenSSL。修法是 `paths.sh` 导出 `OUT`、`ohos-toolchain.cmake` 把它追加进 root list（不改默认行为：环境没给就不动）。
+3. **libssh.pc 不带 `Libs.private`**。上游的 .pc 只有 `-lssh`，静态链接时 `mbedtls_*` 全是 undefined；而且静态链接顺序决定成败——`libssh.a` 必须排在 `libmbedtls.a` 之前（CMakeLists 的 `DEP_LIBS` 里它现在排第一，注释写明了原因）。.pc 里补了 `Libs.private: -lmbedcrypto -lmbedx509 -lmbedtls -lpthread`。
+4. **SFTP 的组件名是 `libssh_protocol`，不是 `sftp_protocol`**。configure 里写的是 `libssh_protocol_deps="libssh"`（`configure:3825`），所以 `--enable-protocol=sftp` 匹配不到任何组件、静默无效。`--enable-protocol=ftp,libssh` 才对；断言也要查 `CONFIG_LIBSSH_PROTOCOL`。另外 FFmpeg 6.x 起组件宏在 `config_components.h`，`config.h` 里只有库级宏（`CONFIG_LIBXML2`/`CONFIG_LIBSSH`）——第一次断言写错文件，报了一个"构建其实已经对了"的假红。
+
+**接线（`third_party/build/`）：** 新增 `get-libxml2.sh` / `libxml2.sh` / `get-libssh.sh` / `libssh.sh`，`build-all.sh` 的 fetch 与 build 两个阶段都排进去了（libxml2、libssh 在 ffmpeg 之前，libssh 在 mbedtls 之后）；`ffmpeg.sh` 加 `--enable-libxml2 --enable-libssh --enable-protocol=ftp,libssh`，并把五项决定写成硬断言（configure 找不到库只会在 400 行日志里留一句 "not found"，不会失败——dav1d 的老教训）。
+
+**两个 ABI 的干净构建（2026-12-13，`build-all.sh arm64-v8a` / `x86_64`）：**
+
+```
+arm64-v8a:link  ok: 4219488 B  AArch64  Requesting program interpreter: /lib/ld-musl-aarch64.so.1
+x86_64:link     ok: 4346448 B  Advanced Micro Devices X86-64  ... /lib/ld-musl-x86_64.so.1
+clean-run verdict: ALL GREEN     (每个 ABI 18 个归档、16 个 .pc)
+```
+
+linktest 本身也扩了：它现在通过 pkgconf 同时链 FFmpeg 四件、mbedtls、libsmb2、zlib、sonic、dav1d、libxml-2.0、libssh，能链出带 musl 解释器的 OHOS ELF 才算过。
+
+**设备侧证据（模拟器 `127.0.0.1:5555`，`ProtocolRegression` 10 项 / 8 过）：**
+
+| 用例 | 结果 | 证据 |
+| --- | --- | --- |
+| `sftp_and_ftp_compiled_in_error_class_proves_it` | **过** | `sftp://127.0.0.1:1/x.mp4 -> avformat_open_input failed (-5)`、`ftp://… -> (-111)`——连接类错误，不是 "Protocol not found"，两个协议都在表里 |
+| `dash_mpd_opens_and_plays` | **过** | 手写 MPD（单文件 Representation，BaseURL 指到已 stage 的 `golden.mp4`）`-> (opened)`，随后 3 s 时钟推进 > 0.5 s；没有 libxml2 时这里只会是 "Invalid data found" |
+| `cli_tables_name_sftp_and_dash` | 过 | `ffmpeg -protocols` / `-demuxers` 两次 rc=0（fftools 用 printf，应用的 stdout 看不到内容，所以断言只到退出码；协议存在性由上面两条证明） |
+| `hls_full_pipeline_like_local` | 红（既有） | `clock only advanced 0/60000 us; resume lagged (0 us)`——模拟器上的老账，与本次无关 |
+| `smbp_…` | 红（既有） | `errno 4`——模拟器到不了 SMB 主机 |
+
+**体积代价：** arm64 `.so` 22.12 → 22.85 MB（+0.73），release HAR 9.33 → **10.01 MB**（+0.68，其中 libssh ~0.45、libxml2 ~0.23 量级）。换来三种协议，按"协议面完整"这个目标是值的。
+
+**还没做（5.2）：** 真实服务器上的 ftp/sftp 全流程、以及用真实 MPD（多分片）的 DASH 全流程；本轮只证到"编译在、解析得动、单文件能播"。

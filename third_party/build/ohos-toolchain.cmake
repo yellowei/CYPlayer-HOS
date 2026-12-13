@@ -53,6 +53,13 @@ set(CMAKE_CXX_FLAGS_INIT "-fPIC -O2 -D_FORTIFY_SOURCE=2")
 
 # Cross-compiling: search target paths for libs/headers, host paths for programs.
 set(CMAKE_FIND_ROOT_PATH "${SR}")
+# ...and the staging prefix too, when paths.sh exported it.  A component that CONSUMES
+# another prebuilt component (libssh -> mbedTLS) finds it ONLY inside this root list,
+# because MODE ONLY below forbids host paths; leaving $OUT out made libssh's find_package
+# miss mbedTLS and quietly plan an OpenSSL build instead.
+if(DEFINED ENV{OUT} AND NOT "$ENV{OUT}" STREQUAL "")
+  list(APPEND CMAKE_FIND_ROOT_PATH "$ENV{OUT}")
+endif()
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)

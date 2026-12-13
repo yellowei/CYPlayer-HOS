@@ -109,6 +109,11 @@ READELF="$TCROOT/bin/llvm-readelf"
 # environment instead of a literal — it re-reads that file from inside its own
 # check-build, where shell variables do not survive.  (ABI/TARGET are exported above.)
 export NATIVE SRC BLD REPO BUILD TOOLS PKGCONFIG TCROOT SYSROOT
+# OUT is exported for ohos-toolchain.cmake: a component that CONSUMES another prebuilt
+# component (libssh -> mbedtls) needs find_package to see the staging prefix, and the
+# toolchain restricts library/include searches to CMAKE_FIND_ROOT_PATH (ONLY).  Without
+# this, mbedtls's config files are invisible and libssh silently falls back to OpenSSL.
+export OUT
 
 # REQUIRED. Without it clang falls back to /usr/bin/ld, which only knows x86_64
 # emulations and dies with "unrecognised emulation mode: aarch64linux".

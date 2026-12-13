@@ -35,13 +35,15 @@ PlayerView({ src: url, active: this.vis[i] })
 | 组装式组件 `PlayerView` | XComponent + 面板 + 手势 + 菜单 + loading + 字幕 + 表面生命周期，9 个对外字段 |
 | 播放核心 `PlayerCore` | 一套动词（`prepare/play/pause/resume/stop` 按 handle 路由）、轨道切换、截图、倍速、音量 |
 | 异步打开 `prepareAsync` | 打开在 native 线程，`preparing → prepared/playing`，UI 不等网络 |
-| 协议 | 本地文件、`http(s)`、HLS、`rtmp`、`rtsp`、SMB2（`smbp://`，含 `smbProbe` 验主机与口令） |
+| 协议 | 本地文件、`http(s)`、HLS、`rtmp`、`rtsp`、`ftp`、`sftp`（libssh/mbedTLS）、DASH(`.mpd`, libxml2)、SMB2（`smbp://`，含 `smbProbe` 验主机与口令） |
 | 多实例 | 8 个实例、8 个表面槽；列表场景的回收契约内置 |
 | 内核 | FFmpeg 内核（默认）+ 系统 AVPlayer 适配器（子集） |
 
 ## 已知限制（先读这段）
 
-- `ftp://`、`sftp://`、mpd/DASH **未接**（libssh/libxml2 交叉编译还没做）；遇到会以"不支持的协议"失败。
+- `ftp://`、`sftp://`、DASH(`.mpd`) 已编译进库（2026-12-13）：`sftp` 走 libssh 0.11.5 + mbedTLS 后端，
+  DASH 走 libxml2 2.12.10。目前验证到"协议在、能起播"这一层（DASH 用手写 MPD + 本地片源跑通；sftp/ftp
+  是连接类错误的编译在证明），**真实服务器上的全流程回归还没做**。
 - **硬解未接**：当前全部走软解。真机上 AVC/HEVC/AV1/VP9 四个解码器都能起来（`hwProbe` 2026-12-06 全
   PASS），但框架不交应用可寻址缓冲，取不到帧——这是平台约束，不是开关没打开；4K 高码率请按软解预算，
   4K AV1 在节拍路径上尤其紧（数字见 `docs/integration.md` 的 dav1d 节）。

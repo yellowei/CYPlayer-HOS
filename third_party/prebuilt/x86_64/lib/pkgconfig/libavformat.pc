@@ -9,6 +9,6 @@ Version: 61.7.103
 Requires: libavcodec >= 61.19.101, libswresample >= 5.3.100, libavutil >= 59.39.100
 Requires.private: 
 Conflicts:
-Libs: -L${libdir}  -lavformat -lm -L/home/yellowei/cybuild/sysroot/usr/lib/x86_64-linux-ohos -lz -L/mnt/e/GitHub/CYPlayer-HOS/third_party/prebuilt/x86_64/lib -lmbedtls -lmbedx509 -lmbedcrypto
+Libs: -L${libdir}  -lavformat -lm -L/mnt/e/GitHub/CYPlayer-HOS/third_party/prebuilt/x86_64/lib -lxml2 -lpthread -lm -L/home/yellowei/cybuild/sysroot/usr/lib/x86_64-linux-ohos -lz -L/mnt/e/GitHub/CYPlayer-HOS/third_party/prebuilt/x86_64/lib -lmbedtls -lmbedx509 -lmbedcrypto -L/mnt/e/GitHub/CYPlayer-HOS/third_party/prebuilt/x86_64/lib -lssh -lmbedcrypto -lmbedx509 -lmbedtls -lpthread
 Libs.private: 
 Cflags: -I${includedir}

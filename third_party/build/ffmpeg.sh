@@ -36,6 +36,8 @@ printf "  make                    : %s\n" "$(command -v make || echo MISSING)"
 printf "  pkg-config              : $PKGCONFIG"
 printf "  -> %s\n" "$("$PKGCONFIG" --version 2>&1 | head -1)"
 printf "  zlib.pc in sysroot      : %s\n" "$(find "$SYSROOT" -name zlib.pc 2>/dev/null | head -1 || true)"
+printf "  libxml-2.0.pc (DASH)    : %s\n" "$([ -f "$OUT/lib/pkgconfig/libxml-2.0.pc" ] && echo present || echo MISSING)"
+printf "  libssh.pc (sftp)        : %s\n" "$([ -f "$OUT/lib/pkgconfig/libssh.pc" ] && echo present || echo MISSING)"
 printf "  PKG_CONFIG_PATH         : $PKG_CONFIG_PATH"
 printf "  system include filter   : $PKG_CONFIG_SYSTEM_INCLUDE_PATH\n"
 
@@ -139,6 +141,9 @@ echo "=== configure ==="
     ${ABI_ASM} \
     --enable-zlib \
     --enable-libdav1d \
+    --enable-libxml2 \
+    --enable-libssh \
+    --enable-protocol=ftp,libssh \
     --enable-optimizations --disable-debug \
     --disable-doc --disable-programs --enable-ffmpeg \
     --extra-cflags=-fvisibility=hidden \
@@ -163,14 +168,47 @@ fi
 echo "  CONFIG_LIBDAV1D=1 (dav1d found)"
 echo
 
+# Task 5.1 — same silent-degradation hazard, two more libraries: --enable-libxml2 and
+# --enable-libssh print a one-line "not found" in a 400-line configure log and carry on,
+# leaving dash_demuxer / libssh_protocol at 0.  Assert the DECISION, never read the log.
+# The component macros live in config_components.h since 6.x; the library ones in config.h.
+# NB the SFTP protocol's COMPONENT name is `libssh_protocol` (configure:3825) — there is
+# no `sftp_protocol` to enable, which is why `--enable-protocol=sftp` silently matched
+# nothing and the first version of this assertion failed on a build that was already right.
+miss=""
+for probe in "config.h:CONFIG_LIBXML2" "config.h:CONFIG_LIBSSH" \
+             "config_components.h:CONFIG_DASH_DEMUXER" \
+             "config_components.h:CONFIG_LIBSSH_PROTOCOL" \
+             "config_components.h:CONFIG_FTP_PROTOCOL"; do
+  f="${probe%%:*}"; m="${probe##*:}"
+  grep -qE "^#define $m 1\$" "$B/$f" || miss="$miss $m"
+done
+if [ -n "$miss" ]; then
+  echo "FATAL: configure did NOT enable:$miss"
+  echo "       pkgconf says: libxml-2.0=[$("$PKGCONFIG" --modversion libxml-2.0 2>&1)] libssh=[$("$PKGCONFIG" --modversion libssh 2>&1)]"
+  exit 1
+fi
+echo "  CONFIG_LIBXML2=1 CONFIG_LIBSSH=1 CONFIG_DASH_DEMUXER=1 CONFIG_LIBSSH_PROTOCOL=1 CONFIG_FTP_PROTOCOL=1"
+echo
+
 echo "=== what it DECIDED — the lines that matter ==="
 CFG="$B/config.log"
 echo "  license:"
 grep -iE "^  License:|external libraries" "$B/config.h" >/dev/null 2>&1
 grep -nE "CONFIG_GPL|CONFIG_VERSION3|CONFIG_LGPL" "$B/config.h" 2>/dev/null | sed 's/^/    /'
 echo "  the components we care about (1 = built in):"
-for c in mbedtls zlib bz2 lzma iconv asm aarch64_asm neon h264_decoder hevc_decoder av1_decoder libdav1d aac_decoder mp3_decoder ass_decoder webvtt_decoder mov_demuxer matroska_demuxer hls_demuxer mpegts_demuxer rtmp_protocol https_protocol tls_protocol; do
-  printf "    %-22s %s\n" "$c" "$(grep -E "^#define CONFIG_$(echo "$c"|tr a-z A-Z)_?(DECODER|ENCODER|DEMUXER|PROTOCOL|PROTOCOL_DEPS)*" "$B/config.h" 2>/dev/null | head -1 | awk '{print $3}')"
+# Component macros moved to config_components.h in 6.x; library macros stay in config.h.
+# Read both, and report the VALUE honestly (a 0 here is a fact, not a formatting bug).
+cfgval() {
+  v=$(grep -hE "^#define CONFIG_$1 1\$" "$B/config.h" "$B/config_components.h" 2>/dev/null | head -1 | awk '{print $3}')
+  [ -n "$v" ] || v=$(grep -hE "^#define CONFIG_$1 " "$B/config.h" "$B/config_components.h" 2>/dev/null | head -1 | awk '{print $3}')
+  printf '%s' "${v:-absent}"
+}
+for c in MBEDTLS ZLIB LIBDAV1D LIBXML2 LIBSSH H264_DECODER HEVC_DECODER AV1_DECODER \
+         AAC_DECODER MP3_DECODER ASS_DECODER WEBVTT_DECODER MOV_DEMUXER MATROSKA_DEMUXER \
+         HLS_DEMUXER MPEGTS_DEMUXER DASH_DEMUXER RTMP_PROTOCOL FTP_PROTOCOL LIBSSH_PROTOCOL \
+         HTTPS_PROTOCOL TLS_PROTOCOL; do
+  printf "    %-22s %s\n" "$c" "$(cfgval "$c")"
 done
 echo "  external libs pkgconf found:"
 grep -iE "External libraries:" -A 12 "$B/config.log" 2>/dev/null | head -14 | sed 's/^/    /'

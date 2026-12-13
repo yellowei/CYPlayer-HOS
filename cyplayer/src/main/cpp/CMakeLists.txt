@@ -49,7 +49,13 @@ set(FFMPEG_PLAIN
 
 # mbedcrypto references everest/p256m; pkgconf does not list them in Requires, but a
 # static archive only contributes what is needed, so carrying them is free insurance.
+#
+# libssh sits FIRST among these on purpose: it imports mbedtls_* (133 of them, measured),
+# and static link order is left-to-right — an archive that appears before libmbedcrypto.a
+# is the only order in which those references resolve; the reverse order leaves them
+# undefined.  libxml2 has no in-tree dependency of its own (DASH's parser).
 set(DEP_LIBS
+  "${PREBUILT}/lib/libssh.a"
   "${PREBUILT}/lib/libmbedtls.a"
   "${PREBUILT}/lib/libmbedx509.a"
   "${PREBUILT}/lib/libmbedcrypto.a"
@@ -57,6 +63,7 @@ set(DEP_LIBS
   "${PREBUILT}/lib/libp256m.a"
   "${PREBUILT}/lib/libsmb2.a"
   "${PREBUILT}/lib/libsonic.a"
+  "${PREBUILT}/lib/libxml2.a"
   # dav1d-av1: FFmpeg's libdav1d decoder wrapper (inside the whole-archived libavcodec.a)
   # is the only user, so plain linking pulls exactly the objects it needs.  Linking it does
   # not make it reachable to a consumer: --exclude-libs below hides every dav1d_* name.

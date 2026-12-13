@@ -41,8 +41,15 @@
 
 ## 5. M4 协议与能力面（D16/D17）
 
-- [ ] 5.1 libxml2 与 libssh 交叉编译链：补进 `third_party/build/` 与 `.pc` 生成，静态链入；验证：干净环境一键构建产出两件归档与 `.pc`
+- [x] 5.1 libxml2 与 libssh 交叉编译链：补进 `third_party/build/` 与 `.pc` 生成，静态链入；验证：干净环境一键构建产出两件归档与 `.pc`
+  - libxml2 **2.12.10**（CMake；关 python/programs/tests/lzma/zlib/iconv/icu/http/ftp，留 threads）→ `libxml2.a` + 上游自带的 `libxml-2.0.pc`
+  - libssh **0.11.5**（GitLab tarball 优先——GitHub clone 在这台机器上两次 `GnuTLS recv error (-110)`；clone 留作 fallback）→ `libssh.a` + `libssh.pc`。`WITH_MBEDTLS=ON`（0.11.x 的开关名，不是 `CRYPTO_BACKEND`）、server/gssapi/pcap/nacl/symbol-versioning 全关；实测 `mbedtls_*` 导入 133 条、OpenSSL 0 条
+  - `.pc` 补 `Libs.private: -lmbedcrypto -lmbedx509 -lmbedtls -lpthread`（上游没写，静态链会 undefined）；`CMakeLists.txt` 的 `DEP_LIBS` 里 `libssh.a` 排第一——静态链顺序决定 `mbedtls_*` 能不能解析
+  - 工具链：`paths.sh` 导出 `OUT`，`ohos-toolchain.cmake` 把 `$OUT` 追加进 `CMAKE_FIND_ROOT_PATH`（`MODE ONLY` 下不加就找不到 mbedTLS 的 CMake 包，libssh 会悄悄退回 OpenSSL）
+  - `build-all.sh`：fetch 段加 get-libxml2/get-libssh，build 段排 `sonic mbedtls libxml2 libsmb2 dav1d libssh ffmpeg`；linktest 扩到 11 个模块（含 libxml-2.0、libssh）
+  - 验证（2026-12-13）：`build-all.sh arm64-v8a` 与 `x86_64` 均 **ALL GREEN**（各 18 归档 / 16 `.pc`），linktest 产出 AArch64 / x86_64 的 musl ELF
 - [ ] 5.2 三协议回归：`ftp://`、`sftp://`、mpd 各一条真实片源进协议回归；验证：三条链路全绿，且 SFTP 的主机密钥失败与认证失败可在错误里区分
+  - 本轮已到"编译在 + 能起播"这一层：`ProtocolRegression` 新增三条用例全绿——`sftp://…:1` 答 `-5`、`ftp://…:1` 答 `-111`（连接类，不是 "Protocol not found"）、手写单文件 MPD 打开并播 3 s；真实服务器与多分片 MPD 仍未做
 - [ ] 5.3 凭据注入与打码：`smbp`/`sftp`/`ftp` 支持 URL 外注入，URL 内嵌旧写法保留；验证：口令不出现在日志、错误串与界面标题的断言通过，旧写法回归仍绿
 - [ ] 5.4 能力清单成文：509 解码器 / 355 解封装器 / 39 协议的清单由 `llvm-nm` 输出生成并进集成文档，补齐后的 DASH/SFTP 状态与已知不支持项一并写明；验证：清单与产物逐项对得上
 

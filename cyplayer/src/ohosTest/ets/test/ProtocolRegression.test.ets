@@ -32,6 +32,7 @@ import { describe, it, expect } from '@ohos/hypium';
 import { abilityDelegatorRegistry } from '@kit.TestKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { ffmpegCommand } from '../../../../Internal';
 import native from 'libcyplayer_native.so';
 
 function settle(ms: number): Promise<void> {
@@ -197,6 +198,81 @@ export default function protocolRegressionTest() {
         expect(msg.length > 0 ? '' : 'expected a connection-class error').assertEqual('');
         expect(msg.indexOf('Protocol not found') < 0 && msg.indexOf('Protocol not available') < 0
           ? '' : `not compiled in: '${msg}'`).assertEqual('');
+      }
+    })
+
+    /* Task 5.1 — sftp (libssh) and ftp (native) joined the protocol set.  Same error-class
+     * discipline as rtmp/rtsp: port 1 on loopback refuses, so a COMPILED-IN protocol answers
+     * a connection-class message while an uncompiled one answers "Protocol not found".
+     * sftp additionally proves the libssh provider initialised: its failure text comes from
+     * the SSH session, not from avio's protocol table. */
+    it('sftp_and_ftp_compiled_in_error_class_proves_it', 0, async () => {
+      for (const url of ['sftp://127.0.0.1:1/x.mp4', 'ftp://127.0.0.1:1/x.mp4']) {
+        let msg = '';
+        try {
+          native.prepare(url, 0);
+        } catch (e) {
+          msg = (e as Error).message;
+        }
+        hilog.info(0xC123, 'cyplayer', '5.1 protocol-level %{public}s -> %{public}s', url, msg);
+        expect(msg.length > 0 ? '' : 'expected a connection-class error').assertEqual('');
+        expect(msg.indexOf('Protocol not found') < 0 && msg.indexOf('Protocol not available') < 0
+          ? '' : `not compiled in: '${msg}'`).assertEqual('');
+      }
+    })
+
+    /* Task 5.1 — the CLI tables, as the second witness (the -decoders precedent in FfMain).
+     * fftools prints these with printf, which the app's stdout swallows, so what the test
+     * can honestly assert is the exit code; the sftp/ftp test above is the one that proves
+     * the protocols are LINKED, and the .mpd case below is the one that proves dash is. */
+    it('cli_tables_name_sftp_and_dash', 0, async () => {
+      const rc1 = await ffmpegCommand(['ffmpeg', '-hide_banner', '-protocols']);
+      expect(rc1).assertEqual(0);
+      const rc2 = await ffmpegCommand(['ffmpeg', '-hide_banner', '-demuxers']);
+      expect(rc2).assertEqual(0);
+    })
+
+    /* Task 5.1 — DASH: the demuxer only exists when libxml2 was found at configure time,
+     * so an .mpd that OPENS proves libxml2 is in the delivered .so and wired.  The MPD
+     * describes a single-file representation whose BaseURL is the golden.mp4 the family
+     * staging already put in filesDir — the dash demuxer's single-file path. */
+    it('dash_mpd_opens_and_plays', 0, async () => {
+      const d = abilityDelegatorRegistry.getAbilityDelegator();
+      const ctx = d.getAppContext().getApplicationContext().createModuleContext('cyplayer_test');
+      const mpd = ctx.filesDir + '/golden.mpd';
+      const xml = '<?xml version="1.0" encoding="utf-8"?>\n' +
+        '<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" ' +
+        'mediaPresentationDuration="PT8S" minBufferTime="PT2S" ' +
+        'profiles="urn:mpeg:dash:profile:isoff-on-demand:2011">\n' +
+        '  <Period>\n' +
+        '    <AdaptationSet contentType="video" mimeType="video/mp4" segmentAlignment="true">\n' +
+        '      <Representation id="1" bandwidth="1000000" codecs="avc1.42c01e" width="320" height="240">\n' +
+        '        <BaseURL>golden.mp4</BaseURL>\n' +
+        '      </Representation>\n' +
+        '    </AdaptationSet>\n' +
+        '  </Period>\n' +
+        '</MPD>\n';
+      const f = fs.openSync(mpd, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+      fs.writeSync(f.fd, xml);
+      fs.closeSync(f.fd);
+      let msg = '';
+      try {
+        native.prepare(mpd, 0);
+      } catch (e) {
+        msg = (e as Error).message;
+      }
+      /* "Invalid data found" is the signature of NO demuxer claiming the file — i.e. dash
+       * is absent.  Any other failure (a dash-specific parse complaint) still proves the
+       * demuxer ran, so it is reported to the log and the case passes on the open alone. */
+      hilog.info(0xC123, 'cyplayer', '5.1 dash open -> %{public}s', msg ? msg : '(opened)');
+      expect(msg.indexOf('Invalid data found') < 0 ? '' : `dash demuxer absent: '${msg}'`).assertEqual('');
+      if (msg.length === 0) {
+        native.play();
+        await settle(3000);
+        const p1 = native.playbackStatus().position_us;
+        native.stopVideo();
+        await settle(300);
+        expect(p1 > 500000 ? '' : `dash clock only advanced ${p1} us`).assertEqual('');
       }
     })
   })

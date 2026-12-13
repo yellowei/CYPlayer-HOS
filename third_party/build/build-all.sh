@@ -80,7 +80,8 @@ echo
 echo "############ PHASE 1: fetch (once — sources are shared) ############"
 # sonic and libsmb2 fetch their own source inside their build scripts, so they are not
 # listed here.
-for pair in "pkgconf:get-pkgconf.sh" "mbedtls:get-mbedtls.sh" "ffmpeg:get-ffmpeg.sh"; do
+for pair in "pkgconf:get-pkgconf.sh" "mbedtls:get-mbedtls.sh" "libxml2:get-libxml2.sh" \
+            "libssh:get-libssh.sh" "ffmpeg:get-ffmpeg.sh"; do
   comp="${pair%%:*}"; script="${pair##*:}"
   run_step "fetch:$comp" "$script" || exit 1
 done
@@ -104,6 +105,8 @@ LINKTEST='
 #include <sonic.h>
 #include <dav1d/dav1d.h>
 #include <zlib.h>
+#include <libxml/parser.h>
+#include <libssh/libssh.h>
 int main(void){
   static unsigned char buf[4096];
   AVIOContext *avio = avio_alloc_context(buf, sizeof buf, 0, NULL, NULL, NULL, NULL);
@@ -114,6 +117,10 @@ int main(void){
   sws_getContext(1,1,AV_PIX_FMT_YUV420P,1,1,AV_PIX_FMT_YUV420P,SWS_BILINEAR,0,0,0);
   dav1d_version();
   zlibVersion();
+  xmlInitParser();
+  ssh_init();
+  ssh_finalize();
+  xmlCleanupParser();
   sonicDestroyStream(s);
   smb2_destroy_context(c);
   return 0;
@@ -126,7 +133,10 @@ for abi in "${ABIS[@]}"; do
   . "$BUILD/paths.sh"                       # re-derive OUT/TARGET/ABI_ASM for this abi
   mkdir -p "$OUT/lib/pkgconfig" "$OUT/include" "$OUT/bin"
   failed=0
-  for comp in sonic mbedtls libsmb2 dav1d ffmpeg; do
+  # mbedtls before libssh (libssh's mbedTLS backend consumes it); libxml2 before ffmpeg
+  # (dash_demuxer's parser).  ffmpeg stays last: it is the only component that consumes
+  # several others through pkgconf.
+  for comp in sonic mbedtls libxml2 libsmb2 dav1d libssh ffmpeg; do
     run_step "$abi:$comp" "$comp.sh" || { failed=1; break; }
   done
   [ "$failed" = 1 ] && continue
@@ -134,7 +144,7 @@ for abi in "${ABIS[@]}"; do
   echo "  -- the proof: link everything through pkgconf --"
   T="$BLD/linktest-$abi"; mkdir -p "$T"
   printf '%s\n' "$LINKTEST" > "$T/t.c"
-  MODS="libavformat libavcodec libswscale libavutil mbedtls libsmb2 zlib sonic dav1d"
+  MODS="libavformat libavcodec libswscale libavutil mbedtls libsmb2 zlib sonic dav1d libxml-2.0 libssh"
   CFL=$("$PKGCONFIG" --cflags $MODS 2>/dev/null)
   LIBS=$("$PKGCONFIG" --libs --static $MODS 2>/dev/null)
   if [ -z "$CFL" ]; then
