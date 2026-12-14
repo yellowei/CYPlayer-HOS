@@ -13,6 +13,7 @@
  * surface and the surface-lifecycle contract (D10's bind/unbind) — not the render pipeline.
  */
 import { PlayerState } from './PlayerCore';
+import { ScreenshotResult } from './PlaybackMachine';
 
 /* Task 5.2 (the shared-UI requirement): the capability answer the panel gate reads.  The
  * gate HIDES entries an instance cannot serve (the spec's 隐藏或禁用 — hiding is the half
@@ -25,6 +26,15 @@ export interface KernelCaps {
   hardwareDecode: boolean;  /* kernel B's decode dispatch (D6); AVPlayer exposes no knob */
   bufferWindow: boolean;    /* settings-api items kernel B acts on; AVPlayer exposes none */
   deinterlace: boolean;
+}
+
+/* Task 3.2 (D5): the status snapshot the panel/progress read — position/buffered/duration in
+ * µs.  Both kernels answer it: kernel B reads the native clock, kernel A answers best-effort
+ * (the system exposes no buffered API — AVPlayerCore's header states the compromise). */
+export interface PlaybackStatus {
+  position_us: number;
+  buffered_us: number;
+  duration_us: number;
 }
 
 export interface PlayerKernel {
@@ -48,4 +58,14 @@ export interface PlayerKernel {
   bind(surfaceId: string, w: number, h: number): void;
   unbind(): void;
   destroy(): void;
+  /* Task 3.2 (D5) — the surface the player layer (UI, gestures, panel) needs from the kernel,
+   * so PlayerView/ControlPanel never import the .so.  Both kernels answer the full set; the
+   * capability gate (KernelCaps) says which answers are MEANINGFUL per kernel — the subset
+   * lives in each kernel's header, not in a branch here. */
+  status(): PlaybackStatus;
+  screenshot(): Promise<ScreenshotResult>;
+  selectAudioTrack(streamIndex: number): void;
+  selectSubtitleTrack(streamIndex: number): void;
+  setFallbackFrameCallback(cb: (buffer: ArrayBuffer, width: number, height: number,
+                               stride: number, instance: number) => void): void;
 }

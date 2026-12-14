@@ -34,7 +34,8 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { PlayerState, stateName, globalDefault } from './PlayerCore';
-import { PlayerKernel, KernelCaps } from './PlayerKernel';
+import { PlayerKernel, KernelCaps, PlaybackStatus } from './PlayerKernel';
+import { ScreenshotResult } from './PlaybackMachine';
 import { isUiKey, uiDefault } from './UiSettings';
 
 const DOMAIN = 0xC123;
@@ -72,6 +73,13 @@ export class AVPlayerCore implements PlayerKernel {
   private survivedPositionUs: number = 0;
   private speed: number = 1.0;
   private volume: number = 1.0;
+  /* Task 3.2 (D5) stored-not-applied answers (the subset's honest half): kernel A exposes no
+   * knob for these — the values are kept so the surface answers uniformly and a future wiring
+   * has the ask on record. */
+  private audioTrackIndex: number = -1;
+  private subtitleTrackIndex: number = -1;
+  private fallbackCb: ((buffer: ArrayBuffer, width: number, height: number,
+                       stride: number, instance: number) => void) | null = null;
 
   onStateChange(cb: (s: PlayerState) => void): void { this.stateCb = cb; }
   onEvent(cb: (type: string, code: number, message: string,
@@ -212,6 +220,39 @@ export class AVPlayerCore implements PlayerKernel {
       hilog.info(DOMAIN, TAG, 'kernel A speed snapped (the system steps — the subset)');
     if (this.av)
       this.av.setSpeed(step);
+  }
+
+  /* Task 3.2 (D5) — the full set, subset semantics (this header states them). */
+  status(): PlaybackStatus {
+    /* AVPlayer exposes no buffered API — best-effort: position doubles as buffered (the
+     * progress bar's buffered indicator runs with playback; the design's open question,
+     * answered honestly rather than invented). */
+    const posMs = this.av ? this.av.currentTime : -1;
+    const durMs = this.av ? this.av.duration : -1;
+    const pos = posMs >= 0 ? Math.floor(posMs * 1000) : this.survivedPositionUs;
+    return { position_us: pos, buffered_us: pos, duration_us: durMs >= 0 ? Math.floor(durMs * 1000) : -1 };
+  }
+
+  screenshot(): Promise<ScreenshotResult> {
+    /* Gate now, wire later (the design's open question): kernel A has no frame-grab API —
+     * the panel gates the entry per caps; a caller that asks gets a uniform zero frame + a
+     * log line, not a rejection (the promise shape stays uniform, no caller branching). */
+    hilog.info(DOMAIN, TAG, 'kernel A screenshot: not wired (zero frame)');
+    const frame: ScreenshotResult = { buffer: new ArrayBuffer(0), width: 0, height: 0, stride: 0 };
+    return Promise.resolve(frame);
+  }
+
+  selectAudioTrack(streamIndex: number): void {
+    this.audioTrackIndex = streamIndex;   /* stored — AVPlayer auto-selects (no knob) */
+  }
+
+  selectSubtitleTrack(streamIndex: number): void {
+    this.subtitleTrackIndex = streamIndex;   /* stored — the system callback is not wired */
+  }
+
+  setFallbackFrameCallback(cb: (buffer: ArrayBuffer, width: number, height: number,
+                               stride: number, instance: number) => void): void {
+    this.fallbackCb = cb;   /* stored — kernel A renders via the system, no GL fallback path */
   }
 
   /* D10's surface lifecycle.  bind before prepare is the house order (the demo, the tests);

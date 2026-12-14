@@ -48,7 +48,7 @@ import {
   PlaybackMachine, PlayerState, stateName, PlayerSettings, ScreenshotResult, MediaOptions,
   redactUrl, getGlobalDefaults, globalDefault, setGlobalDefault, onGlobalDefaultChange,
 } from './PlaybackMachine';
-import { PlayerKernel, KernelCaps } from './PlayerKernel';
+import { PlayerKernel, KernelCaps, PlaybackStatus } from './PlayerKernel';
 
 /* The moved public names are re-exported here so the import paths do not move: Index.ets,
  * PlayerKernel.ets, AVPlayerCore.ets and the ohosTest suites keep importing them from
@@ -118,6 +118,18 @@ export class PlayerCore implements PlayerKernel {
   onSettingsChange(cb: (key: string, value: number | boolean | string) => void): void { this.settingsCb = cb; }
 
   getState(): PlayerState { return this.machine.getState(); }
+
+  /* Task 3.2 (D5): the status snapshot — handle-routed like the direct verbs.  The panel
+   * reads position/buffered/duration through here instead of the .so (PlayerView's rewiring
+   * lands with 3.4; the method is the surface). */
+  status(): PlaybackStatus {
+    if (this.handle !== 0) {
+      const s = native.statusH(this.handle);
+      return { position_us: s.position_us, buffered_us: s.buffered_us, duration_us: s.duration_us };
+    }
+    const s = native.playbackStatus();
+    return { position_us: s.position_us, buffered_us: s.buffered_us, duration_us: s.duration_us };
+  }
 
   /* Task 5.2 (the panel gate's answer): kernel B serves the settings API it has always
    * served — the header states which items apply where; nothing hides on this kernel. */
@@ -268,6 +280,10 @@ export class PlayerCore implements PlayerKernel {
   /* ---- task 4.1 (D10): the surface lifecycle + the per-instance path ---- */
 
   bind(surfaceId: string, w: number, h: number): void {
+    /* Task 3.2 (D5): registerXComponent folds into bind — the GL surface registration is part
+     * of binding, not a separate step the caller must remember (the caller used to call the
+     * .so directly before bind; 3.4 retires that call). */
+    native.registerXComponent(surfaceId, w, h);
     if (this.handle === 0)
       this.handle = native.createInstance();   /* the list scene's instances are registry ones */
     native.bindSurface(this.handle, surfaceId, w, h);
@@ -335,6 +351,15 @@ export class PlayerCore implements PlayerKernel {
 
   screenshot(): Promise<ScreenshotResult> {
     return native.screenshot(this.handle);
+  }
+
+  /* Task 3.2 (D5): the RGB fallback sink — kernel B's render path hands PixelMap frames here
+   * when EGL/GLES is unavailable.  Native's setRgbFallbackCallback takes no handle (the sink
+   * is process-global), so this passes through; the instance number in the callback tells the
+   * receiver which frame it got. */
+  setFallbackFrameCallback(cb: (buffer: ArrayBuffer, width: number, height: number,
+                               stride: number, instance: number) => void): void {
+    native.setRgbFallbackCallback(cb);
   }
 
   /* The native event bridge hands events here (the NAPI tsfn lands them on the JS thread).
@@ -428,6 +453,11 @@ export class PlayerCore implements PlayerKernel {
     }
     if (key === 'renderMode' && this === nativeOwner)
       native.setMode(value as number);
+    /* Task 3.2 (D5): renderFlip rides the settings channel — the V-flip is a surface fact the
+     * kernel applies per handle (the emulator's GL stack draws the quad upside down; real
+     * devices do not — PlayerView's header states the platform fact). */
+    if (key === 'renderFlip')
+      native.setRenderFlip(this.handle, value as boolean);
   }
 }
 
