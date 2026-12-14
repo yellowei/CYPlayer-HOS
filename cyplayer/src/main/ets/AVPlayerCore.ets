@@ -35,7 +35,7 @@ import { fileIo as fs } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { PlayerState, stateName, globalDefault } from './PlayerCore';
 import { PlayerKernel, KernelCaps, PlaybackStatus } from './PlayerKernel';
-import { ScreenshotResult } from './PlaybackMachine';
+import { ScreenshotResult, MediaOptions } from './PlaybackMachine';
 import { isUiKey, uiDefault } from './UiSettings';
 
 const DOMAIN = 0xC123;
@@ -58,7 +58,14 @@ function snapSpeed(rate: number): media.PlaybackSpeed {
   return media.PlaybackSpeed.SPEED_FORWARD_1_00_X;
 }
 
+/* Task 3.4 (D4): kernel A's synthetic routing keys.  Kernel A produces no RGB fallback frames
+ * (the system renders), so its handle is never a native instance number — it only has to not
+ * collide with kernel B's registry handles (0..7) when a host mixes the two.  Start clear of
+ * that range. */
+let nextKernelAHandle: number = 100;
+
 export class AVPlayerCore implements PlayerKernel {
+  handle: number = nextKernelAHandle++;
   private av: media.AVPlayer | null = null;
   private state: PlayerState = PlayerState.Idle;
   private overrides: Map<string, number | boolean | string> = new Map();
@@ -153,6 +160,14 @@ export class AVPlayerCore implements PlayerKernel {
       await av.prepare();
     });
     return true;
+  }
+
+  /* Task 3.4: the non-blocking open — kernel A's prepare is already chain-async (the system
+   * catches up via callbacks), so this delegates; the options ride the same path (kernel A has
+   * no per-stream prepare, and credentials for network sources ride the URL). */
+  prepareAsync(url: string, streamIndex?: number, options?: MediaOptions): boolean {
+    void options;
+    return this.prepare(url, streamIndex);
   }
 
   play(): boolean {

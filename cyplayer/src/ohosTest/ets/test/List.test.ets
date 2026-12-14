@@ -28,6 +28,7 @@ import screenshotTest from './Screenshot.test';
 import settingsTest from './Settings.test';
 import abilityTest from './Ability.test';
 import publicSurfaceTest from './PublicSurface.test';
+import kernelRegistryTest from './KernelRegistry.test';
 
 export default function testsuite() {
   // The placeholder runs first on purpose: if the golden suite fails to even load the
@@ -112,5 +113,8 @@ export default function testsuite() {
   // Task 5.5: the spec render-pipeline 截图 requirement — both paths answer, the reference
   // tool is the judge (the golden note's rule).
   screenshotTest();
+  /* Task 3.4's kernel registry (pure, but it REGISTERS 'ffmpeg' process-wide — it runs late so
+   * nothing that resolves a kernel earlier in the suite sees the registration). */
+  kernelRegistryTest();
   settingsTest();
 }

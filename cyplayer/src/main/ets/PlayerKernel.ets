@@ -13,7 +13,7 @@
  * surface and the surface-lifecycle contract (D10's bind/unbind) — not the render pipeline.
  */
 import { PlayerState } from './PlayerCore';
-import { ScreenshotResult } from './PlaybackMachine';
+import { ScreenshotResult, MediaOptions } from './PlaybackMachine';
 
 /* Task 5.2 (the shared-UI requirement): the capability answer the panel gate reads.  The
  * gate HIDES entries an instance cannot serve (the spec's 隐藏或禁用 — hiding is the half
@@ -38,6 +38,11 @@ export interface PlaybackStatus {
 }
 
 export interface PlayerKernel {
+  /* Task 3.4 (D4/D10): the native instance number the kernel routes by — kernel B's registry
+   * handle (0 = the legacy default), kernel A's synthetic routing key (it produces no RGB
+   * fallback frames, so the value only needs to not collide).  PlayerView's fallback-sink
+   * routing reads it; the control verbs do not. */
+  handle: number;
   capabilities(): KernelCaps;
   onStateChange(cb: (s: PlayerState) => void): void;
   onEvent(cb: (type: string, code: number, message: string,
@@ -47,6 +52,10 @@ export interface PlayerKernel {
   setting(key: string): number | boolean | string;
   setSetting(key: string, value: number | boolean | string): void;
   prepare(url: string, streamIndex?: number): boolean;
+  /* Task 3.4: the non-blocking open (task 6.3b) — PlayerView opens through this; the state
+   * answer arrives via onStateChange.  Kernel A's prepare is already chain-async, so its
+   * prepareAsync delegates to prepare. */
+  prepareAsync(url: string, streamIndex?: number, options?: MediaOptions): boolean;
   play(): boolean;
   pause(): boolean;
   resume(): boolean;

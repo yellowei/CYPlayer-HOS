@@ -212,6 +212,12 @@ export type { PlayerSettings, MediaOptions } from './src/main/ets/PlayerCore';
  * (the engine package depends on the player package and consumes these). */
 export { PlaybackMachine, globalDefault, onGlobalDefaultChange } from './src/main/ets/PlaybackMachine';
 
+/* Task 3.4 (split-cyffmpeg-engine, D4): the kernel registry — a consumer picks the kernel
+ * ('ffmpeg' / 'system' / default), and the engine package self-registers its factory on load
+ * (task 3.5).  An explicit 'ffmpeg' ask that is not registered errors (names the missing
+ * install); the default resolves to the engine when present, else the system kernel. */
+export { registerKernel, resolveKernel, isKernelRegistered } from './src/main/ets/KernelRegistry';
+
 /* Task 3.1's control panel (ui-layer 控制面板) — the component and its testable model,
  * re-exported rather than mirrored (the rule the PlayerCore block above states). */
 export { PanelModel, ControlPanel } from './src/main/ets/ControlPanel';

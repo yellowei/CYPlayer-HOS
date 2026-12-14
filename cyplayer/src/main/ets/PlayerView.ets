@@ -33,6 +33,8 @@ import native from 'libcyplayer_native.so';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { image } from '@kit.ImageKit';
 import { MediaOptions, PlayerCore, PlayerState, redactUrl } from './PlayerCore';
+import { PlayerKernel } from './PlayerKernel';
+import { resolveKernel } from './KernelRegistry';
 import { PanelModel, ControlPanel, ControlPanelCallbacks } from './ControlPanel';
 import { GestureModel, GestureLayer } from './GestureLayer';
 import { LoadingModel } from './UiSettings';
@@ -90,7 +92,11 @@ export struct PlayerView {
   @State fallbackPix: image.PixelMap | null = null;
   @State showFallback: boolean = false;
 
-  private core: PlayerCore = new PlayerCore();
+  /* Task 3.4 (D4): the kernel option — 'ffmpeg' (the engine, when installed), 'system' (kernel
+   * A), or '' / unset (the optionality default: engine when registered, else kernel A). */
+  @Prop kernel: string = '';
+  /* Resolved once at field-init (the option is a host-set-once choice, like src). */
+  private core: PlayerKernel = resolveKernel(this.kernel);
   private ctrl: XComponentController = new XComponentController();
   private panelModel: PanelModel = new PanelModel();
   private gestures: GestureModel = new GestureModel();
@@ -109,9 +115,10 @@ export struct PlayerView {
   private openedSrc: string = '';
 
   aboutToAppear(): void {
-    /* The platform fact (see the header).  Set before any instance is born, so both the legacy
-     * default and the registry instances inherit it. */
-    native.setRenderFlip(0, true);
+    /* The platform fact (see the header) — now through the settings channel (task 3.4/D5): the
+     * kernel applies the V-flip to its own handle, so each view flips itself rather than one
+     * global call reaching into the native default. */
+    this.core.setSetting('renderFlip', true);
     this.installFallbackSink();
     this.core.onStateChange((s: PlayerState) => {
       this.state = s as number;
@@ -299,9 +306,7 @@ export struct PlayerView {
   }
 
   private positionUs(): number {
-    if (this.defaultInstance)
-      return native.playbackStatus().position_us;
-    return native.statusH(this.core.handle).position_us;
+    return this.core.status().position_us;
   }
 
   private async saveShot(): Promise<void> {
@@ -362,16 +367,7 @@ export struct PlayerView {
         ControlPanel({ model: this.panelModel, title: this.title, state: this.state,
           callbacks: this.panelCallbacks, style: this.style, gestureModel: this.gestures,
           isFullscreen: false,
-          statusOf: () => {
-            if (this.defaultInstance) {
-              const s = native.playbackStatus();
-              return { position_us: s.position_us, buffered_us: s.buffered_us,
-                duration_us: s.duration_us };
-            }
-            const s = native.statusH(this.core.handle);
-            return { position_us: s.position_us, buffered_us: s.buffered_us,
-              duration_us: s.duration_us };
-          } })
+          statusOf: () => { return this.core.status(); } })
         LoadingIndicator({ model: this.loading, style: this.style })
         SubtitleView({ model: this.subs })
       }

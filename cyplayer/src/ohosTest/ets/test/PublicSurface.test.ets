@@ -19,6 +19,9 @@ import * as sdk from '../../../../Index';
 const EXPECTED: string[] = [
   /* 播放核心与控制 */
   'PlayerCore', 'PlayerState', 'stateName', 'getGlobalDefaults', 'setGlobalDefault', 'redactUrl',
+  /* split-cyffmpeg-engine (D2): the pure machine + settings hooks the engine package consumes
+   * cross-package (kernel B runs the same transition table from cyffmpeg). */
+  'PlaybackMachine', 'globalDefault', 'onGlobalDefaultChange',
   /* 实例与表面 */
   'createInstance', 'bindSurface', 'unbind', 'rendererCount', 'instanceStatus',
   /* 单实例渲染动词 */
@@ -40,6 +43,9 @@ const EXPECTED: string[] = [
   'probeStreams', 'subtitleEvents', 'avVersion', 'depsReport', 'clocks', 'smbProbe',
   /* 内核适配 */
   'AVPlayerCore',
+  /* split-cyffmpeg-engine (D4): the kernel registry — a consumer picks the kernel; the engine
+   * package self-registers its factory on load. */
+  'registerKernel', 'resolveKernel', 'isKernelRegistered',
 ];
 
 export default function publicSurfaceTest() {
