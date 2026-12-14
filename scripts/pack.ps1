@@ -23,7 +23,7 @@ $distDir = Join-Path $root 'dist'
 New-Item -ItemType Directory -Force -Path $distDir | Out-Null
 
 function Trim-Har {
-    param([string]$Har, [string]$Out, [string[]]$Keep, [hashtable]$RewriteDeps)
+    param([string]$Har, [string]$Out, [string[]]$Keep, [hashtable]$RewriteDeps, [hashtable]$Inject)
     if (-not (Test-Path -LiteralPath $Har)) { throw "HAR not found: $Har — run scripts/build.ps1 first" }
     $before = (Get-Item -LiteralPath $Har).Length
     $tmp = Join-Path $env:TEMP ('cypack_' + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -43,6 +43,14 @@ function Trim-Har {
         New-Item -ItemType Directory -Force -Path $x | Out-Null
         & tar -xf $tarPath -C $x
         if ($LASTEXITCODE -ne 0) { throw "tar -xf failed ($LASTEXITCODE)" }
+
+        # 2b. inject docs into the package/ root — hvigor's HAR carries LICENSE but not
+        # README/CHANGELOG; the engine package's three-piece set should ship together (6.2).
+        if ($Inject) {
+            foreach ($k in $Inject.Keys) {
+                Copy-Item -LiteralPath $Inject[$k] -Destination (Join-Path $x ('package\' + $k)) -Force
+            }
+        }
 
         # 3. drop the ABIs the target does not need
         $libs = Join-Path $x 'package\libs'
@@ -107,12 +115,17 @@ Write-Host ("cyplayer.har -> dist/cyplayer.har (passthrough, {0:N2} MB)" -f ((Ge
 # oh-package.json5 inside the cache) makes ohpm fetch the real artifact.
 $depRewrite = @{ '@cy/harmonyos-ffmpeg-player' = 'file:../../../../../../libs/cyplayer.har' }
 
+# The engine package's three-piece set ships together (6.2): hvigor's HAR carries LICENSE but
+# not README/CHANGELOG, so inject them into the package/ root at pack time.
+$docsInject = @{ 'README.md' = (Join-Path $root 'cyffmpeg\README.md')
+                 'CHANGELOG.md' = (Join-Path $root 'cyffmpeg\CHANGELOG.md') }
+
 # 2. cyffmpeg.har — two artifacts from the same source: arm64-only for publishing (phones
 # are arm64), dual-ABI for the emulator fixture (the x86_64 emulator refuses an arm64-only
 # HAP — measured 2026-12-14, install error 9568347 "Abi type does not match").
 Trim-Har -Har (Join-Path $root 'cyffmpeg\build\default\outputs\default\cyffmpeg.har') `
-         -Out (Join-Path $distDir 'cyffmpeg-arm64.har') -Keep @('arm64-v8a') -RewriteDeps $depRewrite
+         -Out (Join-Path $distDir 'cyffmpeg-arm64.har') -Keep @('arm64-v8a') -RewriteDeps $depRewrite -Inject $docsInject
 Trim-Har -Har (Join-Path $root 'cyffmpeg\build\default\outputs\default\cyffmpeg.har') `
-         -Out (Join-Path $distDir 'cyffmpeg.har') -Keep @('arm64-v8a','x86_64') -RewriteDeps $depRewrite
+         -Out (Join-Path $distDir 'cyffmpeg.har') -Keep @('arm64-v8a','x86_64') -RewriteDeps $depRewrite -Inject $docsInject
 
 Write-Host "out: dist/cyplayer.har + dist/cyffmpeg-arm64.har + dist/cyffmpeg.har" -ForegroundColor Green

@@ -34,7 +34,7 @@
 ## 6. 文档
 
 - [x] 6.1 docs/integration.md：两包 API 面表 + 安装拓扑（两画像、import 行、注册机制）。验证：与两个 Index.ets 导出清单逐项核对一致。
-- [x] 6.2 cyffmpeg 三件套：README.md（安装 + 使用）、CHANGELOG.md（1.0.0 条目）、LICENSE（MIT）；根 README 补 LGPL-3 Installation Information 一句话声明。验证：检视引擎包内容——三件套在包内，第三方账本随引擎包。（LICENSE 原已在；新建 README.md + CHANGELOG.md；根 README 许可节补重链能力 + 书面要约一句。）
+- [x] 6.2 cyffmpeg 三件套：README.md（安装 + 使用）、CHANGELOG.md（1.0.0 条目）、LICENSE（MIT）；根 README 补 LGPL-3 Installation Information 一句话声明。验证：检视引擎包内容——三件套在包内，第三方账本随引擎包。（LICENSE 原已在；新建 README.md + CHANGELOG.md；根 README 许可节补重链能力 + 书面要约一句。hvigor 的 HAR 只带 LICENSE，pack.ps1 加 -Inject 把 README/CHANGELOG 注入 package/ 根——实测三件套随包。）
 - [x] 6.3 根 README 与 cyplayer/README.md：两包安装方式（播放器必装 + 引擎选配）、import 示例更新。验证：README 安装指令与 ohpm 发布形态（包名 + 版本）一致。（两 README 三行接入节均补两包结构说明 + 引擎选配 import 行；包名 @cy/harmonyos-ffmpeg-player 1.1.0 / @cy/harmonyos-ffmpeg 1.0.0 与发布形态一致。）
 
 ## 7. 集成验证
