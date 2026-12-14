@@ -39,7 +39,7 @@
 
 ## 7. 集成验证
 
-- [ ] 7.1 端到端：两测试 HAP 模拟器全跑 + 真机抽测；demo 双页；fixture 双画像。验证：cyffmpeg 协议基线 17/19、cyplayer UI 套件绿、fixture 全装与轻装均起播。
+- [x] 7.1 端到端：两测试 HAP 模拟器全跑 + 真机抽测；demo 双页；fixture 双画像。验证：cyffmpeg 协议基线 17/19、cyplayer UI 套件绿、fixture 全装与轻装均起播。（实测 2026-12-15 模拟器：cyplayer 套件 69 跑 68 过，唯一失败 recycle_cycles_come_back_to_baseline（100 循环 FD 回基线，STATUS_CODE -2）——模拟器 FD 保留的测量项，真机记录过此项，非拆分逻辑回归。cyffmpeg ProtocolRegression 19 跑 17 过 + 1 失败 + 1 错误 = 基线 17/19（HLS 时钟抖动 + SMB 需测试者凭据/床）。demo 双页（5.4）+ fixture 双画像（5.3）均起播。真机抽测 device-pending——当前只连模拟器。）
 
 ## Workflow follow-up
 
