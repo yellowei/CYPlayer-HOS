@@ -23,5 +23,15 @@ boot-chain-locked device is a call to make before publishing, not a footnote
 (D12).  The Apache-2.0 components (mbedtls's Apache side, sonic) require keeping
 their license texts — they ship in `LICENSES/`.
 
+**Installation Information — the call, made 2026-12-14.** FFmpeg reaches the delivered
+`.so` by static link, so LGPL-3's Installation Information clause is live for a consumer
+device. We answer it by **handing over the relink rather than a lock**: the FFmpeg
+configure line, the cross-compile scripts (`third_party/build/`) and the prebuilt per-ABI
+object set (`third_party/prebuilt/`) all sit in the repo, so anyone holding them can rebuild
+or relink the `.so` against a modified FFmpeg. A consumer without the repo receives a
+written offer in the HAR README — Corresponding Source plus relinkability information on
+request, valid for three years. The device's signature gate is a platform property, not a
+licence choice; no boot-chain lock is asserted.
+
 `pkgconf` (in `third_party/src/`) is a build-time tool only — nothing of it links
 into the delivered artifacts.
