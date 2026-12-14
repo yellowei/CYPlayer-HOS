@@ -1,7 +1,7 @@
 /*
  * The consumer fixture (openspec change sdk-consumer, 6.1/6.2).
  *
- * Everything here is public API from @cy/harmonyos-player — this project has no
+ * Everything here is public API from @cy/harmonyos-ffmpeg-player — this project has no
  * source path into the player repo, no probe, no Internal.ets.  Three things the
  * change's acceptance asks for, on one page:
  *
@@ -17,7 +17,7 @@
 import { common } from '@kit.AbilityKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { PlayerView, PlayerViewController, PlayerState, stateName, redactUrl } from '@cy/harmonyos-player';
+import { PlayerView, PlayerViewController, PlayerState, stateName, redactUrl } from '@cy/harmonyos-ffmpeg-player';
 
 const DOMAIN = 0xC0DE;
 const TAG = 'har-consumer';
@@ -90,7 +90,7 @@ struct Index {
 
   build() {
     Column() {
-      Text('@cy/harmonyos-player — HAR consumer').fontSize(15).margin(6)
+      Text('@cy/harmonyos-ffmpeg-player — HAR consumer').fontSize(15).margin(6)
       Text(this.status).fontSize(12).fontColor('#666666').margin({ bottom: 6 })
 
       /* Assertions 1 and 2: one component, two sources.  defaultInstance is safe on this

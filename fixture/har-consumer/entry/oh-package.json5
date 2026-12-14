@@ -6,6 +6,6 @@
   "author": "",
   "license": "",
   "dependencies": {
-    "@cy/harmonyos-player": "file:../libs/cyplayer.har"
+    "@cy/harmonyos-ffmpeg-player": "file:../libs/cyplayer.har"
   }
 }

@@ -9,11 +9,11 @@ HarmonyOS 上的双内核视频播放器，打成 HAR 给别的工程 `ohpm inst
 
 ```json5
 // 消费方工程的 entry/oh-package.json5
-"dependencies": { "@cy/harmonyos-player": "file:../libs/cyplayer.har" }
+"dependencies": { "@cy/harmonyos-ffmpeg-player": "file:../libs/cyplayer.har" }
 ```
 
 ```ts
-import { PlayerView } from '@cy/harmonyos-player';
+import { PlayerView } from '@cy/harmonyos-ffmpeg-player';
 
 PlayerView({ src: url, autoplay: true })
   .width('100%').height(240)

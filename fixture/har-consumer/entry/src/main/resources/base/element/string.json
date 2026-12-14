@@ -2,7 +2,7 @@
   "string": [
     {
       "name": "module_desc",
-      "value": "Consumes @cy/harmonyos-player as a packaged HAR"
+      "value": "Consumes @cy/harmonyos-ffmpeg-player as a packaged HAR"
     },
     {
       "name": "EntryAbility_desc",

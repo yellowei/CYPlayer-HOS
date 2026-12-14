@@ -20,7 +20,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
 import { router } from '@kit.ArkUI';
-import { PlayerView } from '@cy/harmonyos-player';
+import { PlayerView } from '@cy/harmonyos-ffmpeg-player';
 
 const DOMAIN = 0xC123;
 const TAG = 'cyplayer-demo';

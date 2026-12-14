@@ -2,7 +2,7 @@
   // A consumer project, deliberately bare: no signing material tracked and no
   // source path into the player repo.  The only dependency is the packaged
   // artifact in libs/cyplayer.har (entry/oh-package.json5), which is what any
-  // other project would get from `ohpm install @cy/harmonyos-player`.
+  // other project would get from `ohpm install @cy/harmonyos-ffmpeg-player`.
   //
   // The bundle name has to match this machine's debug profile (it is bound to one
   // bundle name and three device ids), so installing this fixture replaces the

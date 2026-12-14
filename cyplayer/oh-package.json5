@@ -1,10 +1,11 @@
 {
-  "name": "@cy/harmonyos-player",
-  "version": "1.0.0",
+  "name": "@cy/harmonyos-ffmpeg-player",
+  "version": "1.1.0",
   "description": "CYPlayer for HarmonyOS — dual-kernel video player HAR",
   "main": "Index.ets",
   "author": "smileai",
   "license": "MIT",
+  "repository": "https://github.com/yellowei/CYPlayer-HOS",
   "dependencies": {
     "libcyplayer_native.so": "file:./src/main/cpp/types/libcyplayer_native"
   }
