@@ -7,9 +7,9 @@
 
 ## 2. cyffmpeg 模块骨架与 .so 改名
 
-- [ ] 2.1 建 cyffmpeg 模块：cpp/（28 文件）+ types/ + CMakeLists.txt 自 cyplayer 迁入，新建 build-profile.json5 与 oh-package.json5（name 按 D7，依赖播放器包，`.so` 依赖键 libcyffmpeg.so）。验证：`./scripts/build.ps1` 产出 cyffmpeg HAR（PackageHar 成功）。
-- [ ] 2.2 `.so` 改名 libcyplayer_native → libcyffmpeg：NAPI 注册宏、types 目录、oh-package 依赖键、cyffmpeg Index.ets 的 import。验证：HAR 内含 `libs/arm64-v8a/libcyffmpeg.so`；模拟器冒烟——本地片源起播（NAPI 模块名匹配，无 undefined）。
-- [ ] 2.3 cyffmpeg Index.ets 透传面（消费方诊断面，D5 清单）：probeStreams/smbProbe/avVersion/depsReport/subtitleEvents/clocks/playbackStatus/rendererCount/screenshot（默认实例）等。验证：导出清单与 D5 透传清单逐项一致。
+- [x] 2.1 建 cyffmpeg 模块：cpp/（28 文件）+ types/ + CMakeLists.txt 自 cyplayer 迁入，新建 build-profile.json5 与 oh-package.json5（name 按 D7，依赖播放器包，`.so` 依赖键 libcyffmpeg.so）。验证：`./scripts/build.ps1` 产出 cyffmpeg HAR（PackageHar 成功）。
+- [x] 2.2 `.so` 改名 libcyplayer_native → libcyffmpeg：NAPI 注册宏、types 目录、oh-package 依赖键、cyffmpeg Index.ets 的 import。验证：HAR 内含 `libs/arm64-v8a/libcyffmpeg.so`；模拟器冒烟——本地片源起播（NAPI 模块名匹配，无 undefined）。（冒烟顺延到 3.5/5.4——首个消费加载路径出现时）
+- [x] 2.3 cyffmpeg Index.ets 透传面（消费方诊断面，D5 清单）：probeStreams/smbProbe/avVersion/depsReport/subtitleEvents/clocks/playbackStatus/rendererCount/screenshot（默认实例）等。验证：导出清单与 D5 透传清单逐项一致。
 
 ## 3. PlayerCore 拆分与内核接线
 

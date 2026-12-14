@@ -75,6 +75,18 @@
           ]
         }
       ]
+    },
+    {
+      "name": "cyffmpeg",
+      "srcPath": "./cyffmpeg",
+      "targets": [
+        {
+          "name": "default",
+          "applyToProducts": [
+            "default"
+          ]
+        }
+      ]
     }
   ]
 }
