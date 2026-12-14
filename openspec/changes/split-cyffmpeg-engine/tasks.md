@@ -27,7 +27,7 @@
 ## 5. 脚本、fixture、demo
 
 - [x] 5.1 build.ps1：两模块构建 + 两模块 genOnDeviceTestHap。验证：`./scripts/build.ps1 test` 产出两 HAR + 两测试 HAP。
-- [ ] 5.2 pack.ps1：只裁 cyffmpeg（arm64 单 ABI），cyplayer.har 直通。验证：dist 含 cyplayer.har（无 `.so`）与 cyffmpeg-arm64.har（约 10 MB、单 ABI）。
+- [x] 5.2 pack.ps1：只裁 cyffmpeg（arm64 单 ABI），cyplayer.har 直通。验证：dist 含 cyplayer.har（无 `.so`）与 cyffmpeg-arm64.har（约 10 MB、单 ABI）。
 - [ ] 5.3 fixture：声明两个 file: 依赖；spike 验证引擎 HAR 内部播放器依赖的键匹配解析（兜底：pack 时重写依赖条目）；只装画像机制（实现时定：依赖切换或第二份声明）。验证：全装画像起播本地 + 网络片源；只装画像经系统内核起播本地片源。
 - [ ] 5.4 demo entry：依赖两模块；FFmpeg 内核页（import 引擎 → 自注册）与系统内核页（kernel:'system'）。验证：demo 两页在模拟器分别起播。
 
