@@ -1,6 +1,8 @@
 {
   "src": [
     "pages/Index",
-    "pages/ListDemo"
+    "pages/ListDemo",
+    "pages/KernelFFmpeg",
+    "pages/KernelSystem"
   ]
 }

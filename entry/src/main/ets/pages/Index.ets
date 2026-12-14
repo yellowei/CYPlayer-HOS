@@ -215,6 +215,13 @@ struct Index {
       Button('list demo — the 主打场景')
         .onClick(() => { router.pushUrl({ url: 'pages/ListDemo' }); })
 
+      /* Task 5.4: the two kernel demo pages — FFmpeg (B, engine self-registers on import) vs
+       * system (A, pinned via kernel:'system').  Both autoplay the staged sample. */
+      Button('kernel demo — FFmpeg (B)')
+        .onClick(() => { router.pushUrl({ url: 'pages/KernelFFmpeg' }); })
+      Button('kernel demo — system (A)')
+        .onClick(() => { router.pushUrl({ url: 'pages/KernelSystem' }); })
+
       Button('avVersion()')
         .onClick(() => {
           this.ffmpeg = avVersion();
