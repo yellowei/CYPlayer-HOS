@@ -206,6 +206,12 @@ export { PlayerCore, PlayerState, stateName, getGlobalDefaults, setGlobalDefault
   redactUrl } from './src/main/ets/PlayerCore';
 export type { PlayerSettings, MediaOptions } from './src/main/ets/PlayerCore';
 
+/* Task 3.3 (split-cyffmpeg-engine, D2): the pure machine + the settings read/propagation hooks
+ * a kernel-B adapter in cyffmpeg needs — FfmpegKernel runs the same transition table and the
+ * same one-way propagation as PlayerCore, so the pure unit is part of the published surface
+ * (the engine package depends on the player package and consumes these). */
+export { PlaybackMachine, globalDefault, onGlobalDefaultChange } from './src/main/ets/PlaybackMachine';
+
 /* Task 3.1's control panel (ui-layer 控制面板) — the component and its testable model,
  * re-exported rather than mirrored (the rule the PlayerCore block above states). */
 export { PanelModel, ControlPanel } from './src/main/ets/ControlPanel';

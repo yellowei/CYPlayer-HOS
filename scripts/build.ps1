@@ -97,6 +97,10 @@ try {
     if ($args[0] -eq 'test') {
         & $node $hvigorw --mode module -p module=cyplayer@ohosTest genOnDeviceTestHap --no-daemon
         if ($LASTEXITCODE -ne 0) { throw "genOnDeviceTestHap failed ($LASTEXITCODE)" }
+        # split-cyffmpeg-engine (task 3.3/5.1): the engine module's own test HAP — the engine
+        # test module (cyffmpeg_test) runs kernel-B suites (shape, protocol, golden, render…).
+        & $node $hvigorw --mode module -p module=cyffmpeg@ohosTest genOnDeviceTestHap --no-daemon
+        if ($LASTEXITCODE -ne 0) { throw "cyffmpeg genOnDeviceTestHap failed ($LASTEXITCODE)" }
     }
     Write-Host 'BUILD OK' -ForegroundColor Green
 }

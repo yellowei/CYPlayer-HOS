@@ -185,3 +185,8 @@ export function bindSurface(handle: number, surfaceId: string, w: number, h: num
 }
 export function unbind(handle: number): void { native.unbind(handle); }
 export function rendererCount(): number { return native.rendererCount(); }
+
+/* Task 3.3 (split-cyffmpeg-engine, D2): kernel B's adapter — the FFmpeg kernel behind the
+ * unified control surface.  A consumer who installs this package gets kernel B available;
+ * task 3.5 registers it with the player package's registry on load. */
+export { FfmpegKernel } from './src/main/ets/FfmpegKernel';
