@@ -1,11 +1,32 @@
-/*
- * Task 3.3 (split-cyffmpeg-engine) — the engine test module's suite entry.  TestAbility calls
- * this (Hypium.hypiumTest); it imports and runs the engine's test files.  Right now that is the
- * seed the test split grows from (task 3.3: the shape contract + one prepare/play walk); tasks
- * 4.1/4.2 decide which suites live here vs. in cyplayer and move them in.
- */
 import kernelShapeTest from './KernelShape.test';
+import goldenDemuxTest from './GoldenDemux.test';
+import goldenDecodeTest from './GoldenDecode.test';
+import hwProbeTest from './HwProbe.test';
+import hwDecodeTest from './HwDecode.test';
+import codecLadderTest from './CodecLadder.test';
+import renderProbeTest from './RenderProbe.test';
+import audioSpikeTest from './AudioSpike.test';
+import subtitleGoldenTest from './SubtitleGolden.test';
+import audioTrackTest from './AudioTrack.test';
+import screenshotTest from './Screenshot.test';
+import protocolRegressionTest from './ProtocolRegression.test';
+
+/* split-cyffmpeg-engine (task 4.2): the native-heavy suites live here now — they need the
+ * engine's .so (libcyffmpeg.so) and run kernel B.  ProtocolRegression runs last: it takes the
+ * native event callback for its probes, and putting it last keeps that from stomping the
+ * bridge the other suites' kernels rely on. */
 
 export default function testsuite() {
   kernelShapeTest();
+  goldenDemuxTest();
+  goldenDecodeTest();
+  hwProbeTest();
+  hwDecodeTest();
+  codecLadderTest();
+  renderProbeTest();
+  audioSpikeTest();
+  subtitleGoldenTest();
+  audioTrackTest();
+  screenshotTest();
+  protocolRegressionTest();
 }

@@ -22,7 +22,7 @@
 ## 4. 测试分家
 
 - [x] 4.1 cyplayer ohosTest：留状态机/UI/面板/手势/可见性/断点类测试；InjectionRecorder 复制一份；产测试 HAP。验证：`genOnDeviceTestHap` 产出 cyplayer 测试 HAP，模拟器跑绿。
-- [ ] 4.2 cyffmpeg ohosTest：迁 native 重的测试（协议回归、golden、渲染、音频、hwprobe、截图、解码阶梯）；golden fixture 随迁。验证：cyffmpeg 测试 HAP 产出，模拟器 ProtocolRegression 基线 17/19 保持。
+- [x] 4.2 cyffmpeg ohosTest：迁 native 重的测试（协议回归、golden、渲染、音频、hwprobe、截图、解码阶梯）；golden fixture 随迁。验证：cyffmpeg 测试 HAP 产出，模拟器 ProtocolRegression 基线 17/19 保持。
 
 ## 5. 脚本、fixture、demo
 

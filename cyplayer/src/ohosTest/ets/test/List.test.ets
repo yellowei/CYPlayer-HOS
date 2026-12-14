@@ -1,14 +1,5 @@
-import goldenDemuxTest from './GoldenDemux.test';
-import goldenDecodeTest from './GoldenDecode.test';
-import hwProbeTest from './HwProbe.test';
-import hwDecodeTest from './HwDecode.test';
-import codecLadderTest from './CodecLadder.test';
-import renderProbeTest from './RenderProbe.test';
-import audioSpikeTest from './AudioSpike.test';
 import stateMachineTest from './StateMachine.test';
 import ffmainTest from './FfMain.test';
-import subtitleGoldenTest from './SubtitleGolden.test';
-import audioTrackTest from './AudioTrack.test';
 import claritySwitchTest from './ClaritySwitch.test';
 import controlPanelTest from './ControlPanel.test';
 import gestureLayerTest from './GestureLayer.test';
@@ -23,12 +14,16 @@ import visibilityTest from './Visibility.test';
 import multiInstanceTest from './MultiInstance.test';
 import concurrencyTest from './Concurrency.test';
 import kernelATest from './KernelA.test';
-import protocolRegressionTest from './ProtocolRegression.test';
-import screenshotTest from './Screenshot.test';
 import settingsTest from './Settings.test';
 import abilityTest from './Ability.test';
 import publicSurfaceTest from './PublicSurface.test';
 import kernelRegistryTest from './KernelRegistry.test';
+
+/* split-cyffmpeg-engine (task 4.2): the native-heavy suites moved to the engine module's
+ * ohosTest (cyffmpeg) — golden demux/decode, hw probe/decode, codec ladder, render probe,
+ * audio spike/track, screenshot, subtitle golden, protocol regression.  What stays here is
+ * the state/UI half: the state machine, the panel, gestures, visibility, breakpoints, the
+ * settings model, the kernel registry, and the promise surface. */
 
 export default function testsuite() {
   // The placeholder runs first on purpose: if the golden suite fails to even load the
@@ -38,15 +33,6 @@ export default function testsuite() {
   /* The promise surface (sdk-consumer review): pure, fast, touches no native instance — it
    * reads the module namespace and names what a consumer may call. */
   publicSurfaceTest();
-  goldenDemuxTest();
-  goldenDecodeTest();
-  hwProbeTest();
-  hwDecodeTest();
-  /* Task 1.5: the codec ladder (1080p/4K x H.265/VP9/AV1) — headless playback, 4.5 s per case,
-   * the per-instance counters are the record.  No global state, no surface: it fits here. */
-  codecLadderTest();
-  renderProbeTest();
-  audioSpikeTest();
   // Task 2.7: the state machine owns native alone (single instance until 4.1), so it runs
   // after the probes and before Settings — Settings is last because it MOVES the global
   // defaults, and a suite that mutates module state gets to be the last one to run.
@@ -55,13 +41,8 @@ export default function testsuite() {
   // keeps a live playback across its grabs).  It runs before Settings for the same reason
   // the state machine does — nothing else may hold native while it walks the lifecycle.
   ffmainTest();
-  // Task 2.9's parse is a stateless open/decode/close — it owns no player instance and holds
-  // no global state, so it only needs to be before Settings like everything else is.
-  subtitleGoldenTest();
-  // Task 3.3's two native-owning tests: the track switch (the audio thread re-opens its decoder
-  // — the fixture's two tracks share the format so the renderer holds) and the clarity switch
-  // (the ArkTS orchestration over the existing verbs — the position is the thing that survives).
-  audioTrackTest();
+  // Task 3.3's clarity switch (the ArkTS orchestration over the existing verbs — the position
+  // is the thing that survives).  Its sibling, the track switch, moved to the engine module.
   claritySwitchTest();
   // Task 3.1's panel logic is pure ArkTS (ControlPanel.ets's split) — no native, no rendering.
   controlPanelTest();
@@ -107,12 +88,6 @@ export default function testsuite() {
   // Task 5.1: the unified control surface — one code path (the PlayerKernel interface) drives
   // both kernels on the same local source; the observed sequences must match.
   kernelATest();
-  // Task 5.3: the protocol list, automated mirror of the demo's one-click regression (the
-  // demo stays the tester's harness — the 1.2 rule).  Settings still gets to be last.
-  protocolRegressionTest();
-  // Task 5.5: the spec render-pipeline 截图 requirement — both paths answer, the reference
-  // tool is the judge (the golden note's rule).
-  screenshotTest();
   /* Task 3.4's kernel registry (pure, but it REGISTERS 'ffmpeg' process-wide — it runs late so
    * nothing that resolves a kernel earlier in the suite sees the registration). */
   kernelRegistryTest();

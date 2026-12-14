@@ -25,7 +25,7 @@ import { fileIo as fs } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { describe, beforeAll, it, expect } from '@ohos/hypium';
-import { clocks, selectAudioTrack, PlayerCore, ClocksResult } from '../../../../Index';
+import { clocks, selectAudioTrack, FfmpegKernel, ClocksResult } from '../../../../Index';
 import { decodeStream, DecodeResult, FrameInfo } from '../../../../Internal';
 
 /* The shape of tests/golden/expected_audio2.json, mirrored by hand — spelled twice so a
@@ -131,8 +131,8 @@ export default function audioTrackTest() {
     it('live_track_switch_keeps_the_audio_clock_moving', 0, async () => {
       /* prepare binds the FIRST audio stream (the pipeline's rule — the fixture's eng track);
        * the switch moves the routing and re-opens the decoder on the audio thread.  The
-       * lifecycle goes through PlayerCore — the state machine is the house's path (D9). */
-      const p = new PlayerCore();
+       * lifecycle goes through FfmpegKernel — the state machine is the house's path (D9). */
+      const p = new FfmpegKernel();
       expect(p.prepare(fixturePath, 0)).assertTrue();   /* stream 0 = video; audio binds stream 1 */
       expect(p.play()).assertTrue();
       await settle(1500);                               /* let the pipeline flow before reading */

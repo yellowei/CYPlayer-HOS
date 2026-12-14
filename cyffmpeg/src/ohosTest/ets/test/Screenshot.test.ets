@@ -44,8 +44,8 @@ import { abilityDelegatorRegistry } from '@kit.TestKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { image } from '@kit.ImageKit';
-import native from 'libcyplayer_native.so';
-import { PlayerCore, ScreenshotResult, screenshot } from '../../../../Index';
+import native from 'libcyffmpeg.so';
+import { FfmpegKernel, ScreenshotResult, screenshot } from '../../../../Index';
 import { setForceFallback } from '../../../../Internal';
 import { recorder, onDevice } from '../shared/InjectionRecorder';
 
@@ -166,7 +166,7 @@ export default function screenshotTest() {
        * take the last frame the sink delivered (the displayed frame on this path). */
       expect(await waitFor(() => recorder.testSurfaces.a.id !== '', 20000)).assertTrue();
       const s = recorder.testSurfaces.a;
-      const p = new PlayerCore();
+      const p = new FfmpegKernel();
       let last: Uint8Array | null = null;
       let lastWH = [0, 0];
       p.bind(s.id, s.w, s.h);   /* the instance first — the callback routes by its handle */
@@ -206,7 +206,7 @@ export default function screenshotTest() {
        * letterbox scale is 1:1 and the readback byte-compares). */
       expect(await waitFor(() => recorder.testSurfaces.shot.id !== '', 20000)).assertTrue();
       const s = recorder.testSurfaces.shot;
-      const p = new PlayerCore();
+      const p = new FfmpegKernel();
       p.bind(s.id, s.w, s.h);
       p.prepare(path, 0);
       /* Land on frame 0 deterministically: play, pause IMMEDIATELY — the pause lands before
@@ -296,7 +296,7 @@ export default function screenshotTest() {
       const s = recorder.testSurfaces.shot;
 
       /* Run 1 — the GL path, frame 0 via the pause-before-first-draw trick. */
-      const p1 = new PlayerCore();
+      const p1 = new FfmpegKernel();
       p1.bind(s.id, s.w, s.h);
       p1.prepare(path, 0);
       p1.play();
@@ -320,7 +320,7 @@ export default function screenshotTest() {
        * The fallback answers through the SINK, and test 1 released the callback at its end
        * (the last setter wins) — so this run registers its own capture. */
       let fbFrame: Uint8Array | null = null;
-      const p2 = new PlayerCore();
+      const p2 = new FfmpegKernel();
       p2.bind(s.id, s.w, s.h);
       native.setRgbFallbackCallback((buf: ArrayBuffer, w: number, h: number, stride: number,
                                      instance: number) => {

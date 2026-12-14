@@ -33,8 +33,8 @@ import { abilityDelegatorRegistry } from '@kit.TestKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ffmpegCommand } from '../../../../Internal';
-import { MediaOptions, redactUrl } from '../../../../Index';
-import native from 'libcyplayer_native.so';
+import { MediaOptions, redactUrl } from '@cy/harmonyos-ffmpeg-player';
+import native from 'libcyffmpeg.so';
 import { onDevice } from '../shared/InjectionRecorder';
 
 /* How each platform sees the host-side bed (scratch/servers): the emulator reaches it as

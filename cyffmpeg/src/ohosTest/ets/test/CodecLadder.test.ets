@@ -12,7 +12,7 @@
  * libdav1d is linked, and the rungs assert frames — 1080p at ≥ 90/96, the 10-bit and 4K rungs
  * on "more than zero, number recorded" until a real device supplies the threshold.
  *
- * The raw handle verbs, not PlayerCore: the machine's legal-walk gate wants Idle->Prepared and
+ * The raw handle verbs, not FfmpegKernel: the machine's legal-walk gate wants Idle->Prepared and
  * would reject a case whose prepare throws, which is exactly the failure the ladder exists to
  * surface.
  */
@@ -20,7 +20,7 @@ import { describe, it, expect } from '@ohos/hypium';
 import { abilityDelegatorRegistry } from '@kit.TestKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import native from 'libcyplayer_native.so';
+import native from 'libcyffmpeg.so';
 import { decodeStream } from '../../../../Internal';
 
 const DOMAIN = 0xC123;
