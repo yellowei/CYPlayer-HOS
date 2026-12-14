@@ -13,7 +13,7 @@ import { common } from '@kit.AbilityKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { describe, beforeAll, it, expect } from '@ohos/hypium';
 import { FfmpegKernel } from '../../../../Index';
-import { AVPlayerCore, PlayerState } from '@cy/harmonyos-ffmpeg-player';
+import { AVPlayerCore, PlayerState, resolveKernel } from '@cy/harmonyos-ffmpeg-player';
 
 let ctx: common.Context;
 let sandbox: string;
@@ -74,6 +74,15 @@ export default function kernelShapeTest() {
       k.stop();
       k.reset();
       expect(k.getState()).assertEqual(PlayerState.Idle);
+    })
+
+    it('engine_self_registration_makes_default_pick_b', 0, () => {
+      /* Loading this test's module imported cyffmpeg's Index → task 3.5's registerKernel ran →
+       * the optionality default must now pick kernel B (FfmpegKernel), not fall through to the
+       * system kernel.  This is the split's promise made executable: install the engine, and
+       * the default resolution upgrades to it. */
+      const k = resolveKernel('');
+      expect(k instanceof FfmpegKernel).assertTrue();
     })
   })
 }

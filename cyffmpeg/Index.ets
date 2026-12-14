@@ -15,6 +15,8 @@
  * compile error, not a runtime undefined).
  */
 import native from 'libcyffmpeg.so';
+import { registerKernel } from '@cy/harmonyos-ffmpeg-player';
+import { FfmpegKernel } from './src/main/ets/FfmpegKernel';
 
 export interface DepsReport {
   ffmpeg: string;
@@ -189,4 +191,10 @@ export function rendererCount(): number { return native.rendererCount(); }
 /* Task 3.3 (split-cyffmpeg-engine, D2): kernel B's adapter — the FFmpeg kernel behind the
  * unified control surface.  A consumer who installs this package gets kernel B available;
  * task 3.5 registers it with the player package's registry on load. */
-export { FfmpegKernel } from './src/main/ets/FfmpegKernel';
+export { FfmpegKernel };
+
+/* Task 3.5 (split-cyffmpeg-engine, D4): self-registration — importing this package makes
+ * kernel B available to the player's registry.  The optionality made executable: install the
+ * engine and the default resolution picks kernel B; an explicit 'ffmpeg' ask errors when the
+ * engine is absent instead of silently downgrading. */
+registerKernel('ffmpeg', () => new FfmpegKernel());
