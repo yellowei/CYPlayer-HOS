@@ -13,7 +13,7 @@
 
 ## 3. PlayerCore 拆分与内核接线
 
-- [ ] 3.1 纯逻辑抽出：迁移表/状态判定自 PlayerCore.ets 抽为 cyplayer 内共享纯逻辑单元（无 native import）。验证：既有状态机测试对着纯逻辑单元通过（cyplayer ohosTest 跑）。
+- [x] 3.1 纯逻辑抽出：迁移表/状态判定自 PlayerCore.ets 抽为 cyplayer 内共享纯逻辑单元（无 native import）。验证：既有状态机测试对着纯逻辑单元通过（cyplayer ohosTest 跑）。
 - [ ] 3.2 接口扩容：PlayerKernel.ets 增 `status()`/`screenshot()`/`selectAudioTrack(i)`/`selectSubtitleTrack(i)`/`setFallbackFrameCallback(cb)`；AVPlayerCore 实现（status 取 AVPlayer currentTime；截图能力门先隐藏）。验证：形状测试——两内核成员集一致（cyplayer ohosTest）。
 - [ ] 3.3 FfmpegKernel（cyffmpeg）：`implements PlayerKernel`——native 编排（prepare*/play*/pause*/resume*/stop、bind=registerXComponent+bindSurface、unbind、destroy、seek/volume/speed、轨道选择、screenshot、status、setFallbackFrameCallback、setEventCallback、setSetting 落地 speed·renderFlip·mode）。验证：cyffmpeg ohosTest 形状测试（与 AVPlayerCore 成员集一致）+ 一条 prepare/play 走通。
 - [ ] 3.4 内核注册表与决议：cyplayer 导出 `registerKernel`；PlayerView/ControlPanel 接线——kernel 选项（'ffmpeg'|'system'|默认）、默认已注册则 B 否则 A、显式未注册报错、statusOf 注入面板、renderFlip 走 setSetting。验证：cyplayer ohosTest 两例——已注册决议为 B；显式未注册报错。
