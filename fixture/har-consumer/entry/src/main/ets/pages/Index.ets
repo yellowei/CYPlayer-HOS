@@ -18,6 +18,11 @@ import { common } from '@kit.AbilityKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { PlayerView, PlayerViewController, PlayerState, stateName, redactUrl } from '@cy/harmonyos-ffmpeg-player';
+/* Full-profile kernel: importing the engine runs its Index.ets, which self-registers
+ * 'ffmpeg' — so PlayerView's default resolution picks kernel B (FFmpeg) over A.  This is
+ * the whole point of the optional engine package: a consumer that installs it gets FFmpeg
+ * without touching the player's own resolution logic. */
+import '@cy/harmonyos-ffmpeg';
 
 const DOMAIN = 0xC0DE;
 const TAG = 'har-consumer';
@@ -72,6 +77,10 @@ struct Index {
       this.localPath = dst;
     }
     this.status = 'local fixture: ' + (this.localPath ? 'ok' : 'MISSING');
+    /* Autoplay the single player on launch so the state callback logs the kernel-B walk
+     * without needing a uitest click.  netUrl exercises the NETWORK path (the range server
+     * serves golden.mp4 with Range support); the list below still plays the local source. */
+    this.singleSrc = this.netUrl;
     /* The 5.3 export, exercised from a real consumer: a URL with a password must come back
      * masked.  If the packed HAR lost redactUrl, this file does not compile. */
     hilog.info(DOMAIN, TAG, 'redactUrl %{public}s',

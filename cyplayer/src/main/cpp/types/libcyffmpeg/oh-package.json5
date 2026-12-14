@@ -1,0 +1,6 @@
+{
+  "name": "libcyffmpeg.so",
+  "types": "./Index.d.ts",
+  "version": "1.0.0",
+  "description": "NAPI surface of the cyffmpeg engine"
+}

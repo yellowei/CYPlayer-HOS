@@ -23,7 +23,7 @@ $distDir = Join-Path $root 'dist'
 New-Item -ItemType Directory -Force -Path $distDir | Out-Null
 
 function Trim-Har {
-    param([string]$Har, [string]$Out, [string[]]$Keep)
+    param([string]$Har, [string]$Out, [string[]]$Keep, [hashtable]$RewriteDeps)
     if (-not (Test-Path -LiteralPath $Har)) { throw "HAR not found: $Har — run scripts/build.ps1 first" }
     $before = (Get-Item -LiteralPath $Har).Length
     $tmp = Join-Path $env:TEMP ('cypack_' + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -62,6 +62,23 @@ function Trim-Har {
         }
         $dropped | ForEach-Object { Write-Host ("  drop {0,-12} {1,7:N2} MB" -f $_.Abi, $_.MB) }
 
+        # 3b. rewrite dependency entries — a repo-local file: path only resolves inside the
+        # player repo; in a consumer's oh_modules the same path resolves against the .ohpm
+        # cache layout, where the sibling never exists (measured 2026-12-14: cyffmpeg's
+        # "file:../cyplayer" died there).  A version spec lets ohpm dedupe against the
+        # player package the consumer already installed (key-match).
+        if ($RewriteDeps) {
+            $pkgJson = Join-Path $x 'package\oh-package.json5'
+            if (-not (Test-Path -LiteralPath $pkgJson)) { throw "oh-package.json5 not found inside $Har" }
+            $txt = [System.IO.File]::ReadAllText($pkgJson, [System.Text.Encoding]::UTF8)
+            foreach ($k in $RewriteDeps.Keys) {
+                $pattern = '("' + [regex]::Escape($k) + '"\s*:\s*)"[^"]*"'
+                $txt = [regex]::Replace($txt, $pattern, ('${1}"' + $RewriteDeps[$k] + '"'))
+            }
+            [System.IO.File]::WriteAllText($pkgJson, $txt, (New-Object System.Text.UTF8Encoding($false)))
+            Write-Host ("  rewrite deps: " + (($RewriteDeps.Keys) -join ', '))
+        }
+
         # 4. tar+gzip again, same `package/` root
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Out) | Out-Null
         & tar -czf $Out -C $x package
@@ -83,8 +100,19 @@ $cyplayerOut = Join-Path $distDir 'cyplayer.har'
 Copy-Item -LiteralPath $cyplayerHar -Destination $cyplayerOut -Force
 Write-Host ("cyplayer.har -> dist/cyplayer.har (passthrough, {0:N2} MB)" -f ((Get-Item -LiteralPath $cyplayerOut).Length / 1MB)) -ForegroundColor Green
 
-# 2. cyffmpeg.har — trim to arm64-v8a (the engine's .so is the payload)
-Trim-Har -Har (Join-Path $root 'cyffmpeg\build\default\outputs\default\cyffmpeg.har') `
-         -Out (Join-Path $distDir 'cyffmpeg-arm64.har') -Keep @('arm64-v8a')
+# The engine's player dependency must be rewritten for the consumer context: in the repo it
+# is "file:../cyplayer" (a sibling folder), but inside a consumer's oh_modules the same
+# relative path resolves against the .ohpm cache layout, where the sibling never exists.
+# Pointing it straight at the consumer's libs/cyplayer.har (six levels up from the engine's
+# oh-package.json5 inside the cache) makes ohpm fetch the real artifact.
+$depRewrite = @{ '@cy/harmonyos-ffmpeg-player' = 'file:../../../../../../libs/cyplayer.har' }
 
-Write-Host "out: dist/cyplayer.har + dist/cyffmpeg-arm64.har" -ForegroundColor Green
+# 2. cyffmpeg.har — two artifacts from the same source: arm64-only for publishing (phones
+# are arm64), dual-ABI for the emulator fixture (the x86_64 emulator refuses an arm64-only
+# HAP — measured 2026-12-14, install error 9568347 "Abi type does not match").
+Trim-Har -Har (Join-Path $root 'cyffmpeg\build\default\outputs\default\cyffmpeg.har') `
+         -Out (Join-Path $distDir 'cyffmpeg-arm64.har') -Keep @('arm64-v8a') -RewriteDeps $depRewrite
+Trim-Har -Har (Join-Path $root 'cyffmpeg\build\default\outputs\default\cyffmpeg.har') `
+         -Out (Join-Path $distDir 'cyffmpeg.har') -Keep @('arm64-v8a','x86_64') -RewriteDeps $depRewrite
+
+Write-Host "out: dist/cyplayer.har + dist/cyffmpeg-arm64.har + dist/cyffmpeg.har" -ForegroundColor Green

@@ -28,7 +28,7 @@
 
 - [x] 5.1 build.ps1：两模块构建 + 两模块 genOnDeviceTestHap。验证：`./scripts/build.ps1 test` 产出两 HAR + 两测试 HAP。
 - [x] 5.2 pack.ps1：只裁 cyffmpeg（arm64 单 ABI），cyplayer.har 直通。验证：dist 含 cyplayer.har（无 `.so`）与 cyffmpeg-arm64.har（约 10 MB、单 ABI）。
-- [ ] 5.3 fixture：声明两个 file: 依赖；spike 验证引擎 HAR 内部播放器依赖的键匹配解析（兜底：pack 时重写依赖条目）；只装画像机制（实现时定：依赖切换或第二份声明）。验证：全装画像起播本地 + 网络片源；只装画像经系统内核起播本地片源。
+- [x] 5.3 fixture：声明两个 file: 依赖；spike 验证引擎 HAR 内部播放器依赖的键匹配解析（兜底：pack 时重写依赖条目）；只装画像机制（实现时定：依赖切换或第二份声明）。验证：全装画像起播本地 + 网络片源；只装画像经系统内核起播本地片源。（实测键匹配不成立：ohpm 把 file: 兄弟路径解析到 .ohpm 缓存里的无哈希兄弟名，落空——兜底生效，pack 时把引擎 HAR 的播放器依赖重写为直达消费方 libs/cyplayer.har 的上溯路径，引擎自带 types  likewise 改 HAR 内相对路径。只装=依赖切换：build.ps1 -Profile playeronly 摘引擎依赖 + 去引擎 import + 改播本地，构建后还原。全装 render draw + playing→completed（内核 B）；只装 kernel A state、HAP 1.18MB 无 .so（内核 A）。）
 - [ ] 5.4 demo entry：依赖两模块；FFmpeg 内核页（import 引擎 → 自注册）与系统内核页（kernel:'system'）。验证：demo 两页在模拟器分别起播。
 
 ## 6. 文档

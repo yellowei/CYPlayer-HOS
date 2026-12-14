@@ -9,6 +9,8 @@
 #
 # The DevEco PATH/JAVA_HOME facts are the player repo's (scripts/build.ps1 there):
 # bare `java` has to hit DevEco's jbr, or PackageHap dies in the Oracle javapath stub.
+param([string]$Profile = 'full')
+
 $ErrorActionPreference = 'Continue'
 
 $deveco = if ($env:DEVECO_HOME) { $env:DEVECO_HOME } else { 'C:\Program Files\Huawei\DevEco Studio' }
@@ -56,6 +58,28 @@ if (Test-Path -LiteralPath $signingFile) {
     Write-Host 'signing: none configured (the HAP will be unsigned and will not install)'
 }
 
+# Player-only profile (openspec split-cyffmpeg-engine, 5.3): the consumer installs ONLY the
+# player package — no engine.  The toggle drops the engine dependency, removes the engine's
+# side-effect import from the page (else the build demands a module that is not there), and
+# points the autoplay at the local source (the player-only story is "system kernel plays the
+# local file").  Both files are restored afterwards, so the tree always ends in full state.
+$playerOnly = ($Profile -eq 'playeronly')
+$entryPkg = Join-Path $root 'entry\oh-package.json5'
+$idxPage = Join-Path $root 'entry\src\main\ets\pages\Index.ets'
+if ($playerOnly) {
+    Copy-Item -LiteralPath $entryPkg -Destination "$entryPkg.profile.bak" -Force
+    Copy-Item -LiteralPath $idxPage -Destination "$idxPage.profile.bak" -Force
+    $pkg = [System.IO.File]::ReadAllText($entryPkg)
+    $oldDeps = '"@cy/harmonyos-ffmpeg-player": "file:../libs/cyplayer.har",' + [char]10 + '    "@cy/harmonyos-ffmpeg": "file:../libs/cyffmpeg.har"'
+    $pkg = $pkg.Replace($oldDeps, '"@cy/harmonyos-ffmpeg-player": "file:../libs/cyplayer.har"')
+    [System.IO.File]::WriteAllText($entryPkg, $pkg)
+    $idx = [System.IO.File]::ReadAllText($idxPage)
+    $idx = $idx.Replace("import '@cy/harmonyos-ffmpeg';", '')
+    $idx = $idx.Replace('this.singleSrc = this.netUrl;', 'this.singleSrc = this.localPath;')
+    [System.IO.File]::WriteAllText($idxPage, $idx)
+    Write-Host 'profile: playeronly — cyplayer dep only, engine import removed, autoplay local'
+}
+
 Push-Location $root
 try {
     & $ohpm install
@@ -66,5 +90,10 @@ try {
     Write-Host 'BUILD OK' -ForegroundColor Green
 }
 finally {
+    if ($playerOnly) {
+        Copy-Item -LiteralPath "$entryPkg.profile.bak" -Destination $entryPkg -Force
+        Copy-Item -LiteralPath "$idxPage.profile.bak" -Destination $idxPage -Force
+        Remove-Item -LiteralPath "$entryPkg.profile.bak", "$idxPage.profile.bak" -Force
+    }
     Pop-Location
 }
