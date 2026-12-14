@@ -23,7 +23,7 @@
  * because the source project's panel had the same shape and the settings-api may want it
  * host-tunable later; nothing tunes it today.
  */
-import native from 'libcyplayer_native.so';
+import native from 'libcyffmpeg.so';
 import { window } from '@kit.ArkUI';          /* the window API lives in the ArkUI kit here */
 import { BreakpointTracker, BreakpointTier, LayoutPanel, layoutFor } from './Breakpoint';
 import { attachBreakpoint } from './BreakpointObserver';

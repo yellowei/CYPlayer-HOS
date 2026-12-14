@@ -15,7 +15,7 @@ import { describe, it, expect } from '@ohos/hypium';
 import { abilityDelegatorRegistry } from '@kit.TestKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import native from 'libcyplayer_native.so';
+import native from 'libcyffmpeg.so';
 import { PlayerCore } from '../../../../Index';
 import { recorder, onDevice } from '../shared/InjectionRecorder';
 

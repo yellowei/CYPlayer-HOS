@@ -29,7 +29,7 @@
  * demo's setRenderFlip call and the screenshots behind it).  The component states that fact once
  * at startup; a consumer never has to know it.
  */
-import native from 'libcyplayer_native.so';
+import native from 'libcyffmpeg.so';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { image } from '@kit.ImageKit';
 import { MediaOptions, PlayerCore, PlayerState, redactUrl } from './PlayerCore';

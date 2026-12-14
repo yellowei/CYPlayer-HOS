@@ -11,12 +11,13 @@
  * with no consumer meaning; they stay reachable from `Internal.ets` for the ohosTest suites and
  * for on-device diagnosis, by relative path, outside the package's `main`.
  *
- * The interfaces here mirror src/main/cpp/types/libcyplayer_native/Index.d.ts by hand.
+ * The interfaces here mirror the engine package's types (cyffmpeg
+ * src/main/cpp/types/libcyffmpeg/Index.d.ts) by hand.
  * That duplication is on purpose: it keeps the published ArkTS API independent of the
  * .so's internal shape.  They are structurally identical, so the compiler accepts the
  * assignment; if they ever diverge it is a compile error, not a runtime undefined.
  */
-import native from 'libcyplayer_native.so';
+import native from 'libcyffmpeg.so';
 
 export interface DepsReport {
   ffmpeg: string;

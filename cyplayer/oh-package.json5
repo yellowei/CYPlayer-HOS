@@ -7,6 +7,6 @@
   "license": "MIT",
   "repository": "https://github.com/yellowei/CYPlayer-HOS",
   "dependencies": {
-    "libcyplayer_native.so": "file:./src/main/cpp/types/libcyplayer_native"
+    "libcyffmpeg.so": "file:../cyffmpeg/src/main/cpp/types/libcyffmpeg"
   }
 }

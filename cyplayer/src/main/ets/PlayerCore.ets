@@ -42,7 +42,7 @@
  * Thread contract (settings-api): callbacks land on the JS thread — on HarmonyOS that is what
  * the threadsafe function delivers them on (D7).  Callers must not assume main-thread-only.
  */
-import native from 'libcyplayer_native.so';
+import native from 'libcyffmpeg.so';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
   PlaybackMachine, PlayerState, stateName, PlayerSettings, ScreenshotResult, MediaOptions,

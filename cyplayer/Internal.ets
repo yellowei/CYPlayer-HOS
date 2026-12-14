@@ -9,7 +9,7 @@
  *
  * Nothing here is a compatibility promise.  When a probe's job is done, it leaves.
  */
-import native from 'libcyplayer_native.so';
+import native from 'libcyffmpeg.so';
 
 /* Mirrors the .d.ts — see the note at the top of Index.ets. */
 export interface FrameInfo {
