@@ -12,8 +12,15 @@ HarmonyOS 上的双内核视频播放器，打成 HAR 给别的工程 `ohpm inst
 "dependencies": { "@cy/harmonyos-ffmpeg-player": "file:../libs/cyplayer.har" }
 ```
 
+两包结构：播放器包 `@cy/harmonyos-ffmpeg-player` **必装**；FFmpeg 引擎包 `@cy/harmonyos-ffmpeg`
+**选配**——装上得多协议全能力（内核 B），不装走系统 AVPlayer（内核 A，能力子集：本地/HTTP(S)/HLS）。
+引擎包装上即自注册，播放器的默认内核解析自动选它，消费方不改调用点；要强制系统内核给
+`PlayerView({ kernel: 'system' })`。
+
 ```ts
 import { PlayerView } from '@cy/harmonyos-ffmpeg-player';
+// 选配：装引擎则加这一行（副作用 import，引擎自注册内核 B）
+// import '@cy/harmonyos-ffmpeg';
 
 PlayerView({ src: url, autoplay: true })
   .width('100%').height(240)
@@ -69,4 +76,6 @@ PlayerView({ src: url, active: this.vis[i] })
 
 ## 许可
 
-MIT（本仓库代码）。第三方组件各自从其许可。
+MIT（本仓库代码）。第三方组件各自从其许可。FFmpeg 静态链入（LGPL-3.0），重链义务以
+「重链能力 + 书面要约」履行：仓库带着 configure 行、交叉编译脚本与预编译对象，拿着就能重链；
+没仓库的消费方向发布者书面索取 Corresponding Source 与重链信息，应请求提供，三年有效。

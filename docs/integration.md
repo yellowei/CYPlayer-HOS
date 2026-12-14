@@ -1414,3 +1414,54 @@ tcp tee tls udp udplite unix
 - **主机密钥的首次信任**：5.3 只提供"拿 known_hosts 去校验"，没有 `addHostKey`。
 - **DASH 的 DRM / Widevine**：没有，也不在本变更的承诺面内。
 
+## 两包安装拓扑与 API 面（split-cyffmpeg-engine，任务 6.1）— measured 2026-12-15
+
+拆包把单 HAR 拆成两个：播放器包必装，FFmpeg 引擎包选配。消费方按需要选画像——这是
+拆包存在的理由（消费方可选装）。
+
+### 两包
+
+| 包 | 角色 | 内容 | 模块依赖 |
+| --- | --- | --- | --- |
+| `@cy/harmonyos-ffmpeg-player`（cyplayer） | 必装 | 播放逻辑 + 全部 UI + 内核 A（AVPlayerCore）+ KernelRegistry + 自带 libcyffmpeg.so 的 types | **零**（可选性的基础） |
+| `@cy/harmonyos-ffmpeg`（cyffmpeg） | 选配 | 内核 B（FfmpegKernel）+ cpp/ + libcyffmpeg.so + NAPI 桥 + 载入即自注册 | → 播放器包（取接口词汇 + registerKernel） |
+
+依赖方向是引擎 → 播放器（单向）。播放器包对引擎零依赖，所以只装它仍是一个完整播放器。
+
+### 两画像与 import 行
+
+```typescript
+// 只装画像（轻）：只装播放器包，HAP 无 .so
+import { PlayerView } from '@cy/harmonyos-ffmpeg-player';
+
+// 全装画像（全）：加一行副作用 import，引擎载入即自注册内核 B
+import { PlayerView } from '@cy/harmonyos-ffmpeg-player';
+import '@cy/harmonyos-ffmpeg';
+```
+
+- **只装画像**：引擎未注册 → `resolveKernel('')` 落到内核 A（系统 AVPlayer）。能力子集：
+  本地 / HTTP(S) / HLS。模拟器实测 HAP 1.18 MB、无 .so、`kernel A state idle -> prepared`。
+- **全装画像**：引擎自注册 → `resolveKernel('')` 落到内核 B（FFmpeg）。全协议 + 全能力。
+  模拟器实测 `render gl_init` + `render draw`（FFmpeg 渲染路径）。
+
+### 注册机制（KernelRegistry，D4）
+
+引擎包 Index.ets 载入即 `registerKernel('ffmpeg', () => new FfmpegKernel())`。解析规则：
+`'ffmpeg'` → 注册过的引擎（未注册则**报错点名缺装**，不静默降级）；`'system'` → 内核 A；
+默认 `''` → 引擎在则引擎，否则内核 A。PlayerView 的 `@Prop kernel` 把它暴露给消费方。
+
+### API 面表（与两个 Index.ets 逐项核对）
+
+| 面 | `@cy/harmonyos-ffmpeg-player` | `@cy/harmonyos-ffmpeg` |
+| --- | --- | --- |
+| 内核 | 内核 A：`AVPlayerCore`（系统 AVPlayer） | 内核 B：`FfmpegKernel`（FFmpeg 原生） |
+| 注册 | `registerKernel` / `resolveKernel` / `isKernelRegistered` | 载入即 `registerKernel('ffmpeg', …)`（自注册） |
+| 状态机 | `PlayerCore` / `PlaybackMachine` / `stateName` / `PlayerState` | 复用播放器包的 `PlaybackMachine`（不重复） |
+| UI 组件 | `PlayerView` / `PlayerViewController` / `ControlPanel` / `GestureLayer` / `MenuPanel` / `LoadingIndicator` / `SubtitleView` | —（引擎不含 UI） |
+| 设置/布局 | `UiSettings` / `resolveUi` / `Breakpoint` / `attachBreakpoint` / `VisibilityModel` | — |
+| 原生透传 | `avVersion` `depsReport` `smbProbe` `probeStreams` `playVideo` `setMode` `stopVideo` `setSpeed` `clocks` `playbackStatus` `instanceStatus` `seekTo` `setVolume` `selectAudioTrack` `selectSubtitleTrack` `screenshot` `subtitleEvents` `createInstance` `bindSurface` `unbind` `rendererCount` `setRenderFlip` `setRgbFallbackCallback` `registerXComponent` `RENDER_MODE_*` | 同名原生透传（直驱引擎、自定义 UI 的路径） |
+
+两包的原生透传同名同形（都 `import native from 'libcyffmpeg.so'`）：播放器层经内核接口用它们，
+引擎包再导出一份给直驱引擎的消费方。`.so` 二进制作物只随引擎包（全装画像）；只装画像里
+播放器包的 `.so` 依赖只解析 types（HAR 内自带），内核 A 走系统 AVPlayer 不需要二进制。
+
