@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this repo is
 
 CYPlayer (an iOS player) ported to HarmonyOS: a dual-kernel video player shipped as the HAR
-`@cy/harmonyos-ffmpeg-player` plus a demo `entry` module. Work is driven by the OpenSpec change
+`@cy/harmonyos-player` plus a demo `entry` module. Work is driven by the OpenSpec change
 `openspec/changes/port-cyplayer-to-harmonyos/` — `tasks.md` is the work ledger (checkboxes are
 the progress record; one commit per task), `design.md` (D1–D13) is the design record, and
 `docs/integration.md` is the measured-numbers doc the specs reference. The workflow loop is

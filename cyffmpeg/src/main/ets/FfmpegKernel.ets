@@ -55,8 +55,8 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
   PlaybackMachine, PlayerState, stateName, PlayerSettings, ScreenshotResult, MediaOptions,
   redactUrl, getGlobalDefaults, globalDefault, setGlobalDefault, onGlobalDefaultChange,
-} from '@cy/harmonyos-ffmpeg-player';
-import { PlayerKernel, KernelCaps, PlaybackStatus } from '@cy/harmonyos-ffmpeg-player';
+} from '@cy/harmonyos-player';
+import { PlayerKernel, KernelCaps, PlaybackStatus } from '@cy/harmonyos-player';
 
 
 const DOMAIN = 0xC123;

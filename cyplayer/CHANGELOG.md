@@ -3,6 +3,12 @@
 版本号是给消费方锁依赖用的；每条都写"能不能用"的变化，不写内部重构清单。
 公共 API 面见 `docs/integration.md`，那边的表与本文件同一个口径。
 
+> **2026-12-16 拆包（openspec change `split-cyffmpeg-engine`）**：单 HAR 拆成播放器包
+> `@cy/harmonyos-player`（必装，无 .so，内核 A + 全部 UI）+ FFmpeg 引擎包 `@cy/harmonyos-ffmpeg`
+> （选配，带 .so，内核 B，载入即自注册）。播放器包从 `@cy/harmonyos-ffmpeg-player` 改名，新名字开
+> 新条目、首发 1.0.0——协议面与能力即下方 1.1.0 条目，另加拆包本身：引擎独立成包、内核可选装
+> （只装播放器走系统 AVPlayer，装引擎得多协议全能力）。引擎包自己的 CHANGELOG 在 `cyffmpeg/CHANGELOG.md`。
+
 ## 1.1.0 — 2026-12-13（首个 ohpm 发布；协议面补齐）
 
 `ftp://`、`sftp://`、DASH(`.mpd`) 都能用，并且都有真实数据流过的证据。

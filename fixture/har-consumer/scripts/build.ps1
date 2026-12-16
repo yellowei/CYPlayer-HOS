@@ -70,8 +70,8 @@ if ($playerOnly) {
     Copy-Item -LiteralPath $entryPkg -Destination "$entryPkg.profile.bak" -Force
     Copy-Item -LiteralPath $idxPage -Destination "$idxPage.profile.bak" -Force
     $pkg = [System.IO.File]::ReadAllText($entryPkg)
-    $oldDeps = '"@cy/harmonyos-ffmpeg-player": "file:../libs/cyplayer.har",' + [char]10 + '    "@cy/harmonyos-ffmpeg": "file:../libs/cyffmpeg.har"'
-    $pkg = $pkg.Replace($oldDeps, '"@cy/harmonyos-ffmpeg-player": "file:../libs/cyplayer.har"')
+    $oldDeps = '"@cy/harmonyos-player": "file:../libs/cyplayer.har",' + [char]10 + '    "@cy/harmonyos-ffmpeg": "file:../libs/cyffmpeg.har"'
+    $pkg = $pkg.Replace($oldDeps, '"@cy/harmonyos-player": "file:../libs/cyplayer.har"')
     [System.IO.File]::WriteAllText($entryPkg, $pkg)
     $idx = [System.IO.File]::ReadAllText($idxPage)
     $idx = $idx.Replace("import '@cy/harmonyos-ffmpeg';", '')

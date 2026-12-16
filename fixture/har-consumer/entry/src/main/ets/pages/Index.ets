@@ -1,7 +1,7 @@
 /*
  * The consumer fixture (openspec change sdk-consumer, 6.1/6.2).
  *
- * Everything here is public API from @cy/harmonyos-ffmpeg-player — this project has no
+ * Everything here is public API from @cy/harmonyos-player — this project has no
  * source path into the player repo, no probe, no Internal.ets.  Three things the
  * change's acceptance asks for, on one page:
  *
@@ -17,7 +17,7 @@
 import { common } from '@kit.AbilityKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { PlayerView, PlayerViewController, PlayerState, stateName, redactUrl } from '@cy/harmonyos-ffmpeg-player';
+import { PlayerView, PlayerViewController, PlayerState, stateName, redactUrl } from '@cy/harmonyos-player';
 /* Full-profile kernel: importing the engine runs its Index.ets, which self-registers
  * 'ffmpeg' — so PlayerView's default resolution picks kernel B (FFmpeg) over A.  This is
  * the whole point of the optional engine package: a consumer that installs it gets FFmpeg
@@ -99,7 +99,7 @@ struct Index {
 
   build() {
     Column() {
-      Text('@cy/harmonyos-ffmpeg-player — HAR consumer').fontSize(15).margin(6)
+      Text('@cy/harmonyos-player — HAR consumer').fontSize(15).margin(6)
       Text(this.status).fontSize(12).fontColor('#666666').margin({ bottom: 6 })
 
       /* Assertions 1 and 2: one component, two sources.  defaultInstance is safe on this

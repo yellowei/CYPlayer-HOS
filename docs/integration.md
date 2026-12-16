@@ -809,7 +809,7 @@ item**（视口只放得下 1 个）。10 路解码抢不到 100 ms 的 `SYNC_BU
 ## 公共 API 面：HAR 的承诺面（2026-12-05，`sdk-consumer` D19）
 
 `cyplayer/Index.ets` 是消费方唯一该 import 的入口：
-`import { PlayerCore, ... } from '@cy/harmonyos-ffmpeg-player'`。导出面就是承诺面——探针、测试钩子、
+`import { PlayerCore, ... } from '@cy/harmonyos-player'`。导出面就是承诺面——探针、测试钩子、
 脚手架常量不在其中：它们留在 `cyplayer/Internal.ets`，只给仓库内的 ohosTest 与现场诊断用
 （相对路径可达、不在包的 `main` 里、不构成兼容承诺）。
 
@@ -898,7 +898,7 @@ hdc shell "aa test -b com.yellowei.player -m cyplayer_test -s unittest OpenHarmo
 ### 最小接入（组件形态，推荐）
 
 ```ts
-import { PlayerView, PlayerViewController } from '@cy/harmonyos-ffmpeg-player';
+import { PlayerView, PlayerViewController } from '@cy/harmonyos-player';
 
 private viewCtrl: PlayerViewController = new PlayerViewController();
 
@@ -929,7 +929,7 @@ ListItem() { /* ... */ }
 组件不合适的场合（要自定义表面、要在同一帧里叠别的渲染），回到 `PlayerCore` 这一层：
 
 ```ts
-import { PlayerCore } from '@cy/harmonyos-ffmpeg-player';
+import { PlayerCore } from '@cy/harmonyos-player';
 
 private core: PlayerCore = new PlayerCore();   // 一个 item 一个实例
 
@@ -951,7 +951,7 @@ item——`docs/integration.md` 的「列表舞台"一闪一闪"」一节是这�
 ## 消费方 fixture：打包 HAR 装进另一个工程（2026-12-05，模拟器）
 
 `fixture/har-consumer` 是一个只用打包产物的独立工程：`entry/oh-package.json5` 里唯一
-一条依赖是 `"@cy/harmonyos-ffmpeg-player": "file:../libs/cyplayer.har"`，没有源路径、没有本仓库
+一条依赖是 `"@cy/harmonyos-player": "file:../libs/cyplayer.har"`，没有源路径、没有本仓库
 的模块、没有 `Internal.ets`。它回答的问题不是"库能不能跑"，而是"别人装进去能不能用"。
 
 数字：全 ABI 时 HAR 19.78 MB → 消费方 HAP 42.00 MB；`pack.ps1` 裁成 arm64 单 ABI 后
@@ -1296,7 +1296,7 @@ curl.exe -s -o NUL -w "%{http_code} %{size_download}" "ftp://cyp:cyp-pass@127.0.
 ### 对外形状
 
 ```ts
-import { PlayerCore, PlayerView, redactUrl } from '@cy/harmonyos-ffmpeg-player';
+import { PlayerCore, PlayerView, redactUrl } from '@cy/harmonyos-player';
 
 const core = new PlayerCore();
 core.prepareAsync('sftp://10.0.2.2:2222/golden.mp4', 0, {
@@ -1423,7 +1423,7 @@ tcp tee tls udp udplite unix
 
 | 包 | 角色 | 内容 | 模块依赖 |
 | --- | --- | --- | --- |
-| `@cy/harmonyos-ffmpeg-player`（cyplayer） | 必装 | 播放逻辑 + 全部 UI + 内核 A（AVPlayerCore）+ KernelRegistry + 自带 libcyffmpeg.so 的 types | **零**（可选性的基础） |
+| `@cy/harmonyos-player`（cyplayer） | 必装 | 播放逻辑 + 全部 UI + 内核 A（AVPlayerCore）+ KernelRegistry + 自带 libcyffmpeg.so 的 types | **零**（可选性的基础） |
 | `@cy/harmonyos-ffmpeg`（cyffmpeg） | 选配 | 内核 B（FfmpegKernel）+ cpp/ + libcyffmpeg.so + NAPI 桥 + 载入即自注册 | → 播放器包（取接口词汇 + registerKernel） |
 
 依赖方向是引擎 → 播放器（单向）。播放器包对引擎零依赖，所以只装它仍是一个完整播放器。
@@ -1432,10 +1432,10 @@ tcp tee tls udp udplite unix
 
 ```typescript
 // 只装画像（轻）：只装播放器包，HAP 无 .so
-import { PlayerView } from '@cy/harmonyos-ffmpeg-player';
+import { PlayerView } from '@cy/harmonyos-player';
 
 // 全装画像（全）：加一行副作用 import，引擎载入即自注册内核 B
-import { PlayerView } from '@cy/harmonyos-ffmpeg-player';
+import { PlayerView } from '@cy/harmonyos-player';
 import '@cy/harmonyos-ffmpeg';
 ```
 
@@ -1452,7 +1452,7 @@ import '@cy/harmonyos-ffmpeg';
 
 ### API 面表（与两个 Index.ets 逐项核对）
 
-| 面 | `@cy/harmonyos-ffmpeg-player` | `@cy/harmonyos-ffmpeg` |
+| 面 | `@cy/harmonyos-player` | `@cy/harmonyos-ffmpeg` |
 | --- | --- | --- |
 | 内核 | 内核 A：`AVPlayerCore`（系统 AVPlayer） | 内核 B：`FfmpegKernel`（FFmpeg 原生） |
 | 注册 | `registerKernel` / `resolveKernel` / `isKernelRegistered` | 载入即 `registerKernel('ffmpeg', …)`（自注册） |

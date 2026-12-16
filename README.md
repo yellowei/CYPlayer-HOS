@@ -9,16 +9,16 @@ HarmonyOS 上的双内核视频播放器，打成 HAR 给别的工程 `ohpm inst
 
 ```json5
 // 消费方工程的 entry/oh-package.json5
-"dependencies": { "@cy/harmonyos-ffmpeg-player": "file:../libs/cyplayer.har" }
+"dependencies": { "@cy/harmonyos-player": "file:../libs/cyplayer.har" }
 ```
 
-两包结构：播放器包 `@cy/harmonyos-ffmpeg-player` **必装**；FFmpeg 引擎包 `@cy/harmonyos-ffmpeg`
+两包结构：播放器包 `@cy/harmonyos-player` **必装**；FFmpeg 引擎包 `@cy/harmonyos-ffmpeg`
 **选配**——装上得多协议全能力（内核 B），不装走系统 AVPlayer（内核 A，能力子集：本地/HTTP(S)/HLS）。
 引擎包装上即自注册，播放器的默认内核解析自动选它，消费方不改调用点；要强制系统内核给
 `PlayerView({ kernel: 'system' })`。
 
 ```ts
-import { PlayerView } from '@cy/harmonyos-ffmpeg-player';
+import { PlayerView } from '@cy/harmonyos-player';
 // 选配：装引擎则加这一行（副作用 import，引擎自注册内核 B）
 // import '@cy/harmonyos-ffmpeg';
 

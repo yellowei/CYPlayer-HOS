@@ -13,7 +13,7 @@ import { common } from '@kit.AbilityKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { describe, beforeAll, it, expect } from '@ohos/hypium';
 import { FfmpegKernel } from '../../../../Index';
-import { AVPlayerCore, PlayerState, resolveKernel } from '@cy/harmonyos-ffmpeg-player';
+import { AVPlayerCore, PlayerState, resolveKernel } from '@cy/harmonyos-player';
 
 let ctx: common.Context;
 let sandbox: string;

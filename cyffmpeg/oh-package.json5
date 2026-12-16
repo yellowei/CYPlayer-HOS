@@ -8,6 +8,6 @@
   "repository": "https://github.com/yellowei/CYPlayer-HOS",
   "dependencies": {
     "libcyffmpeg.so": "file:./src/main/cpp/types/libcyffmpeg",
-    "@cy/harmonyos-ffmpeg-player": "file:../cyplayer"
+    "@cy/harmonyos-player": "file:../cyplayer"
   }
 }

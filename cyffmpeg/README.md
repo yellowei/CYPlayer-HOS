@@ -1,11 +1,11 @@
 # @cy/harmonyos-ffmpeg
 
-CYPlayer 的可选 FFmpeg 引擎包（内核 B）。播放器包 `@cy/harmonyos-ffmpeg-player` 必装，本包
+CYPlayer 的可选 FFmpeg 引擎包（内核 B）。播放器包 `@cy/harmonyos-player` 必装，本包
 选配——装上即得多协议全能力，不装则播放器走系统 AVPlayer（内核 A）照样工作。这就是拆包
 存在的理由：消费方可选装。
 
 - ohpm 包名：`@cy/harmonyos-ffmpeg`
-- 依赖：`@cy/harmonyos-ffmpeg-player`（引擎取它的接口词汇 + registerKernel；方向是引擎 → 播放器，单向）
+- 依赖：`@cy/harmonyos-player`（引擎取它的接口词汇 + registerKernel；方向是引擎 → 播放器，单向）
 - 源码仓库：<https://github.com/yellowei/CYPlayer-HOS>
 
 ## 安装
@@ -15,7 +15,7 @@ CYPlayer 的可选 FFmpeg 引擎包（内核 B）。播放器包 `@cy/harmonyos-
 ```json5
 // 消费方工程的 entry/oh-package.json5
 "dependencies": {
-  "@cy/harmonyos-ffmpeg-player": "^1.1.0",
+  "@cy/harmonyos-player": "^1.0.0",
   "@cy/harmonyos-ffmpeg": "^1.0.0"
 }
 ```
@@ -25,7 +25,7 @@ CYPlayer 的可选 FFmpeg 引擎包（内核 B）。播放器包 `@cy/harmonyos-
 装了就生效——引擎包载入即自注册内核 B，播放器的默认内核解析自动选它，消费方不改任何调用点：
 
 ```ts
-import { PlayerView } from '@cy/harmonyos-ffmpeg-player';
+import { PlayerView } from '@cy/harmonyos-player';
 import '@cy/harmonyos-ffmpeg';   // 副作用 import：registerKernel('ffmpeg', …)
 
 PlayerView({ src: url, autoplay: true })   // 默认内核 → 引擎 B（FFmpeg）

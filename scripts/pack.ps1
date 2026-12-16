@@ -113,7 +113,7 @@ Write-Host ("cyplayer.har -> dist/cyplayer.har (passthrough, {0:N2} MB)" -f ((Ge
 # relative path resolves against the .ohpm cache layout, where the sibling never exists.
 # Pointing it straight at the consumer's libs/cyplayer.har (six levels up from the engine's
 # oh-package.json5 inside the cache) makes ohpm fetch the real artifact.
-$depRewrite = @{ '@cy/harmonyos-ffmpeg-player' = 'file:../../../../../../libs/cyplayer.har' }
+$depRewrite = @{ '@cy/harmonyos-player' = 'file:../../../../../../libs/cyplayer.har' }
 
 # The engine package's three-piece set ships together (6.2): hvigor's HAR carries LICENSE but
 # not README/CHANGELOG, so inject them into the package/ root at pack time.

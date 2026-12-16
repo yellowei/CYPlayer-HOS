@@ -2,7 +2,7 @@
 
 HarmonyOS 上的双内核视频播放器，打成 HAR 给别的工程 `ohpm install`。
 
-- ohpm 包名：`@cy/harmonyos-ffmpeg-player`
+- ohpm 包名：`@cy/harmonyos-player`
 - 源码仓库：<https://github.com/yellowei/CYPlayer-HOS>
 
 内核是 FFmpeg（软解为主，协议面在 FFmpeg 里），另有一个系统 AVPlayer 适配器（`AVPlayerCore`）
@@ -12,7 +12,7 @@ HarmonyOS 上的双内核视频播放器，打成 HAR 给别的工程 `ohpm inst
 
 ```json5
 // 消费方工程的 entry/oh-package.json5
-"dependencies": { "@cy/harmonyos-ffmpeg-player": "^1.1.0" }
+"dependencies": { "@cy/harmonyos-player": "^1.0.0" }
 ```
 
 两包结构：本包（播放器）**必装**；FFmpeg 引擎包 `@cy/harmonyos-ffmpeg` **选配**——装上得多协议
@@ -20,7 +20,7 @@ HarmonyOS 上的双内核视频播放器，打成 HAR 给别的工程 `ohpm inst
 默认内核解析自动选它；要强制系统内核给 `PlayerView({ kernel: 'system' })`。
 
 ```ts
-import { PlayerView } from '@cy/harmonyos-ffmpeg-player';
+import { PlayerView } from '@cy/harmonyos-player';
 // 选配：装引擎则加这一行（副作用 import，引擎自注册内核 B）
 // import '@cy/harmonyos-ffmpeg';
 

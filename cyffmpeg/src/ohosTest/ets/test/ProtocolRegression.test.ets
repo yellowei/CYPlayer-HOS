@@ -33,7 +33,7 @@ import { abilityDelegatorRegistry } from '@kit.TestKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ffmpegCommand } from '../../../../Internal';
-import { MediaOptions, redactUrl } from '@cy/harmonyos-ffmpeg-player';
+import { MediaOptions, redactUrl } from '@cy/harmonyos-player';
 import native from 'libcyffmpeg.so';
 import { onDevice } from '../shared/InjectionRecorder';
 

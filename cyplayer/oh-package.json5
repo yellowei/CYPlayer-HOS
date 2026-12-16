@@ -1,6 +1,6 @@
 {
-  "name": "@cy/harmonyos-ffmpeg-player",
-  "version": "1.1.0",
+  "name": "@cy/harmonyos-player",
+  "version": "1.0.0",
   "description": "CYPlayer for HarmonyOS — dual-kernel video player HAR",
   "main": "Index.ets",
   "author": "smileai",

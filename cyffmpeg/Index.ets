@@ -1,6 +1,6 @@
 /*
  * Public surface of the cyffmpeg engine HAR — the optional kernel-B package of the
- * CYPlayer player (@cy/harmonyos-ffmpeg-player).
+ * CYPlayer player (@cy/harmonyos-player).
  *
  * What lives here (task 2.3, design D5):
  *   - native passthroughs: probe/probe/status/screenshot/registry + the raw control
@@ -15,7 +15,7 @@
  * compile error, not a runtime undefined).
  */
 import native from 'libcyffmpeg.so';
-import { registerKernel } from '@cy/harmonyos-ffmpeg-player';
+import { registerKernel } from '@cy/harmonyos-player';
 import { FfmpegKernel } from './src/main/ets/FfmpegKernel';
 
 export interface DepsReport {

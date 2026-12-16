@@ -1,10 +1,10 @@
 # har-consumer — the packaged-HAR fixture
 
-An independent HarmonyOS project that consumes `@cy/harmonyos-ffmpeg-player` the way another
+An independent HarmonyOS project that consumes `@cy/harmonyos-player` the way another
 team would: **one dependency, the `.har` file, no source path into the player repo**.
 
 ```
-entry/oh-package.json5   ->  "@cy/harmonyos-ffmpeg-player": "file:../libs/cyplayer.har"
+entry/oh-package.json5   ->  "@cy/harmonyos-player": "file:../libs/cyplayer.har"
 ```
 
 `libs/cyplayer.har` is not tracked — it is copied from the player repo's build output

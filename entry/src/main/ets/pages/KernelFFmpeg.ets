@@ -16,7 +16,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
 import { router } from '@kit.ArkUI';
-import { PlayerView, isKernelRegistered } from '@cy/harmonyos-ffmpeg-player';
+import { PlayerView, isKernelRegistered } from '@cy/harmonyos-player';
 import '@cy/harmonyos-ffmpeg';   /* ← the engine self-registers kernel B on this import */
 
 const DOMAIN = 0xC123;

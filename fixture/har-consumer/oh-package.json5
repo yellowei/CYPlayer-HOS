@@ -2,7 +2,7 @@
   "modelVersion": "6.0.0",
   "name": "har-consumer",
   "version": "1.0.0",
-  "description": "An independent project that consumes @cy/harmonyos-ffmpeg-player as a packaged HAR — no source dependency on the player repo",
+  "description": "An independent project that consumes @cy/harmonyos-player as a packaged HAR — no source dependency on the player repo",
   "dependencies": {},
   "devDependencies": {}
 }

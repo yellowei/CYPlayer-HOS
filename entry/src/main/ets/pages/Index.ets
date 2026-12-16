@@ -13,7 +13,7 @@ import { avVersion, depsReport, smbProbe, DepsReport, SmbProbeResult,
   playVideo, playbackStatus, setMode, stopVideo, setSpeed, clocks, ClocksResult,
   RENDER_MODE_LETTERBOX, RENDER_MODE_CROPFILL, RENDER_MODE_STRETCH,
   BreakpointTracker, BreakpointTier, LayoutPanel, attachBreakpoint,
-  PlayerView, PlayerViewController } from '@cy/harmonyos-ffmpeg-player';
+  PlayerView, PlayerViewController } from '@cy/harmonyos-player';
 
 const DOMAIN = 0xC123;
 const TAG = 'cyplayer-demo';
