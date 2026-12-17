@@ -65,6 +65,23 @@ PlayerView({ src: url, active: this.vis[i] })
 - 实例上限 8、表面槽 8，超了报 `the surface registry is full`。
 - 兼容 SDK：`compatibleSdkVersion 26.0.0`。
 
+## 依赖版本
+
+静态链入交付 `.so` 的第三方组件（逐项读各自 LICENSE/COPYING 实测，非 GitHub spdx 字段；文本随包在 `LICENSES/`）：
+
+| 组件 | 版本 | 许可 | 用途 |
+| --- | --- | --- | --- |
+| FFmpeg | 7.1.5 | LGPL-3.0-or-later | 软解核心 + 协议面（mbedtls 强制 `--enable-version3`，落 lgplv3） |
+| libsmb2 | 6.2 | LGPL-2.1-or-later | SMB2（`smbp://`，含 `smbProbe`） |
+| mbedtls | 3.6.7 | Apache-2.0（取 Apache 侧） | TLS（sftp 的 crypto 后端，不引第二套 TLS） |
+| libssh | 0.11.5 | LGPL-2.1 | `sftp://` |
+| libxml2 | 2.12.10 | MIT | DASH `.mpd` 解析 |
+| dav1d | 1.5.4 | BSD-2-Clause | AV1 软解（FFmpeg 7.1.5 无原生 AV1 解码器，不挂则 AV1 解出 0 帧） |
+| sonic | pinned commit（2026-10-20） | Apache-2.0 | 变速不变调（x86_64 上 `SONIC_BYPASS`，arm64 走出货路径） |
+| zlib | 1.3.1 | zlib | FFmpeg 依赖 |
+
+账本与重链义务见 `THIRD_PARTY_LICENSES.md`（下方「许可」节摘要）。
+
 ## 构建与打包
 
 ```powershell
@@ -74,6 +91,29 @@ PlayerView({ src: url, active: this.vis[i] })
 ```
 
 消费方样例在 `fixture/har-consumer`：它只依赖 `file:../libs/cyplayer.har`，没有任何源码路径。
+
+构建过程钉住的两条机器事实（`scripts/build.ps1` 编码，换机器即生效）：
+- **DevEco 的 `jbr\bin` 必须排 PATH 最前**——PackageHap 调裸 `java`，Oracle javapath 桩走注册表找 JRE 会死（`could not find java.dll`），`JAVA_HOME` 救不了（桩不读它）。
+- **`DEVECO_SDK_HOME` 指向 SDK；`ohpm install` 须先跑过**（HAR 依赖才解析）。
+- 许可文本每次构建镜像进 `resources/rawfile/licenses`（hvigor 只打包模块自身资源，`LICENSES/` 里的到不了 `package/`）。
+- 签名：`signing.local.json` 或 `CYP_SIGN_*` 环境变量；都没有 = 无签名构建（HAR 本就不需要签名，demo HAP 故意留 debug）。
+
+## 发布要求
+
+ohpm 发布校验（[publishrequirefile](https://ohpm.openharmony.cn/#/cn/help/publishrequirefile)）要求 `package/` 目录内含 4 个文件，后三者**非空**：
+
+| 文件 | 要求 |
+| --- | --- |
+| `oh-package.json5` | 必选字段 name / version / description / main；**author 须含 `email` 或 `url`**；license |
+| `README.md` | 非空，且含一条 `ohpm install <pkg>` 命令 |
+| `LICENSE` | 非空 |
+| `CHANGELOG.md` | 非空 |
+
+两条实测坑（2026-12-17，发布 `@cy/harmonyos-player` + `@cy/harmonyos-ffmpeg` 1.0.0 时踩出）：
+- **发布件的依赖不能用 `file:` 本地路径**——ohpm 报 `00630022 Local dependency cannot be configured in the package during release`。引擎包对播放器的依赖在发布件里要用版本规格 `^1.0.0`；`scripts/pack.ps1` 因此分两套依赖重写：arm64 发布件用版本规格，双 ABI fixture 件用 `file:` 重写（fixture 直读 `libs/`，无 registry）。
+- **debug 构建的 HAR 含源码**（发布时弹 "code asset leakage" 警告）——这是预期：消费方要 `.so` 与重链信息，确认即可，不是错误。
+
+凭据侧：`.ohpmrc` 配 `key_path` / `publish_id` / `crypto_path` / `key_passphrase`（个人中心【认证管理】贴公钥、【复制发布码】得 publish_id）。组织 `cy` 须已认证——否则报 `Failed to verify the OHPM package group`。
 
 ## 文档
 

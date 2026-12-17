@@ -66,6 +66,19 @@ PlayerView({ src: url, kernel: 'system' })   // → 内核 A（AVPlayerCore）
 ./scripts/pack.ps1             # dist/cyffmpeg-arm64.har（发布形态，arm64）+ cyffmpeg.har（双 ABI，供 fixture）
 ```
 
+## 发布要求
+
+本包是独立 ohpm 包，发布校验与播放器包同口径（[publishrequirefile](https://ohpm.openharmony.cn/#/cn/help/publishrequirefile)）：`package/` 目录内含 `oh-package.json5`（必选字段 + author 含 `email`/`url`）、`README.md`、`LICENSE`、`CHANGELOG.md`，后三者非空。
+
+本包特有的一条（2026-12-17 实测）：**发布件的对播放器依赖不能用 `file:` 本地路径**——ohpm 报 `00630022 Local dependency cannot be configured in the package during release`。`scripts/pack.ps1` 因此分两套依赖重写：
+
+| 产物 | 用途 | 对 `@cy/harmonyos-player` 的依赖 |
+| --- | --- | --- |
+| `dist/cyffmpeg-arm64.har` | **发布 / 真机** | 版本规格 `^1.0.0` |
+| `dist/cyffmpeg.har` | fixture（x86_64 模拟器） | `file:` 重写（直读 `libs/`，无 registry） |
+
+依赖版本与构建机器事实（DevEco `jbr\bin` 排 PATH 最前、`DEVECO_SDK_HOME`、许可文本镜像进 rawfile）见播放器包 README 的「依赖版本」「构建与打包」节——两包共享同一套第三方账本。
+
 ## 许可
 
 MIT（本仓库代码）。FFmpeg 静态链入（LGPL-3.0），重链义务这样履行：仓库带着 FFmpeg 的 configure 行、
