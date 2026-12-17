@@ -10,6 +10,10 @@ CYPlayer 的可选 FFmpeg 引擎包（内核 B）。播放器包 `@cy/harmonyos-
 
 ## 安装
 
+```bash
+ohpm install @cy/harmonyos-ffmpeg
+```
+
 播放器包必装，本包选配：
 
 ```json5

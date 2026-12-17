@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "CYPlayer for HarmonyOS — dual-kernel video player HAR",
   "main": "Index.ets",
-  "author": "smileai",
+  "author": { "name": "smileai", "url": "https://github.com/yellowei" },
   "license": "MIT",
   "repository": "https://github.com/yellowei/CYPlayer-HOS",
   "dependencies": {

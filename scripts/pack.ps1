@@ -115,6 +115,13 @@ Write-Host ("cyplayer.har -> dist/cyplayer.har (passthrough, {0:N2} MB)" -f ((Ge
 # oh-package.json5 inside the cache) makes ohpm fetch the real artifact.
 $depRewrite = @{ '@cy/harmonyos-player' = 'file:../../../../../../libs/cyplayer.har' }
 
+# The PUBLISH form needs a version spec, not a local path — ohpm rejects a local (file:)
+# dependency in a released package ("Local dependency cannot be configured in the package
+# during release", measured 2026-12-17).  The arm64 artifact is the publish/device form, so it
+# depends on the player package by version; the dual-ABI artifact stays the fixture form (file:
+# rewrite, because the fixture consumes it straight from libs/ with no registry).
+$depRewritePublish = @{ '@cy/harmonyos-player' = '^1.0.0' }
+
 # The engine package's three-piece set ships together (6.2): hvigor's HAR carries LICENSE but
 # not README/CHANGELOG, so inject them into the package/ root at pack time.
 $docsInject = @{ 'README.md' = (Join-Path $root 'cyffmpeg\README.md')
@@ -124,7 +131,7 @@ $docsInject = @{ 'README.md' = (Join-Path $root 'cyffmpeg\README.md')
 # are arm64), dual-ABI for the emulator fixture (the x86_64 emulator refuses an arm64-only
 # HAP — measured 2026-12-14, install error 9568347 "Abi type does not match").
 Trim-Har -Har (Join-Path $root 'cyffmpeg\build\default\outputs\default\cyffmpeg.har') `
-         -Out (Join-Path $distDir 'cyffmpeg-arm64.har') -Keep @('arm64-v8a') -RewriteDeps $depRewrite -Inject $docsInject
+         -Out (Join-Path $distDir 'cyffmpeg-arm64.har') -Keep @('arm64-v8a') -RewriteDeps $depRewritePublish -Inject $docsInject
 Trim-Har -Har (Join-Path $root 'cyffmpeg\build\default\outputs\default\cyffmpeg.har') `
          -Out (Join-Path $distDir 'cyffmpeg.har') -Keep @('arm64-v8a','x86_64') -RewriteDeps $depRewrite -Inject $docsInject
 
