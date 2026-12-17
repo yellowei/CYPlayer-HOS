@@ -1,6 +1,6 @@
 {
   "name": "@cy/harmonyos-player",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "CYPlayer for HarmonyOS — dual-kernel video player HAR",
   "main": "Index.ets",
   "author": { "name": "smileai", "url": "https://github.com/yellowei" },

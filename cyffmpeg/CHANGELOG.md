@@ -1,5 +1,9 @@
 # Changelog — @cy/harmonyos-ffmpeg
 
+## 1.0.1 — 2026-12-17（文档）
+
+纯文档版，代码与 `.so` 不变：README 补「发布要求」节（4 文件 + 本包特有的发布件/fixture 件依赖分两套表）。播放器包 `@cy/harmonyos-player` 同步发 1.0.1。
+
 ## 1.0.0 — 2026-12-15
 
 拆包首发（openspec change `split-cyffmpeg-engine`）。把单 HAR 拆成播放器包（必装）+ 本引擎包

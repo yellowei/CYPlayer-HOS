@@ -16,7 +16,7 @@ ohpm install @cy/harmonyos-player
 
 ```json5
 // 消费方工程的 entry/oh-package.json5
-"dependencies": { "@cy/harmonyos-player": "^1.0.0" }
+"dependencies": { "@cy/harmonyos-player": "^1.0.1" }
 ```
 
 两包结构：本包（播放器）**必装**；FFmpeg 引擎包 `@cy/harmonyos-ffmpeg` **选配**——装上得多协议
