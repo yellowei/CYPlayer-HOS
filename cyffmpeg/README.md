@@ -63,7 +63,7 @@ PlayerView({ src: url, kernel: 'system' })   // → 内核 A（AVPlayerCore）
 
 ```powershell
 ./scripts/build.ps1            # 源码构建（HAR + demo HAP，调试带 x86_64）
-./scripts/pack.ps1             # dist/cyffmpeg-arm64.har（发布形态，arm64）+ cyffmpeg.har（双 ABI，供 fixture）
+./scripts/pack.ps1             # dist/cyffmpeg-dual.har（发布形态，双 ABI）+ cyffmpeg.har（双 ABI，供 fixture）
 ```
 
 ## 发布要求
@@ -74,7 +74,7 @@ PlayerView({ src: url, kernel: 'system' })   // → 内核 A（AVPlayerCore）
 
 | 产物 | 用途 | 对 `@cy/harmonyos-player` 的依赖 |
 | --- | --- | --- |
-| `dist/cyffmpeg-arm64.har` | **发布 / 真机** | 版本规格 `^1.0.0` |
+| `dist/cyffmpeg-dual.har` | **发布（模拟器+真机）** | 版本规格 `^1.0.0` |
 | `dist/cyffmpeg.har` | fixture（x86_64 模拟器） | `file:` 重写（直读 `libs/`，无 registry） |
 
 依赖版本与构建机器事实（DevEco `jbr\bin` 排 PATH 最前、`DEVECO_SDK_HOME`、许可文本镜像进 rawfile）见播放器包 README 的「依赖版本」「构建与打包」节——两包共享同一套第三方账本。

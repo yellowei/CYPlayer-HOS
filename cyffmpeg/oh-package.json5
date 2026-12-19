@@ -1,6 +1,6 @@
 {
   "name": "@cy/harmonyos-ffmpeg",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "CYPlayer FFmpeg engine — optional kernel-B package for the CYPlayer HAR (FFmpeg core, protocols, render, NAPI bridge)",
   "main": "Index.ets",
   "author": { "name": "smileai", "url": "https://github.com/yellowei" },

@@ -5,10 +5,10 @@
 #   dist/cyplayer.har        — the player package, PASSTHROUGH.  It carries no .so: the engine's
 #                             .so belongs to cyffmpeg, and the player package is the light half
 #                             (UI + state machine + kernel A + the registry).  Nothing to trim.
-#   dist/cyffmpeg-arm64.har  — the engine package trimmed to arm64-v8a.  The .so IS the payload
-#                             (libs/arm64-v8a/libcyffmpeg.so); a consumer never runs x86_64, so
-#                             the emulator ABI is dropped — the same WHY as the original single-HAR
-#                             packer: every phone app otherwise carries ~22 MB of emulator code.
+#   dist/cyffmpeg-dual.har   — the engine package, DUAL-ABI (arm64-v8a + x86_64), the PUBLISH form.
+#                             The .so IS the payload (libs/<abi>/libcyffmpeg.so).  Shipping both
+#                             ABIs means a phone app AND an emulator consumer both work straight
+#                             from the registry; the cost is the x86_64 .so (~10 MB) riding along.
 #
 # WHY the trim is a repack, not a rebuild.  The .har is a gzipped tar (magic 1f 8b — not a zip),
 # so the trim is gunzip -> drop the ABI dirs -> tar+gzip again with the same `package/` root.  No
@@ -127,12 +127,15 @@ $depRewritePublish = @{ '@cy/harmonyos-player' = '^1.0.0' }
 $docsInject = @{ 'README.md' = (Join-Path $root 'cyffmpeg\README.md')
                  'CHANGELOG.md' = (Join-Path $root 'cyffmpeg\CHANGELOG.md') }
 
-# 2. cyffmpeg.har — two artifacts from the same source: arm64-only for publishing (phones
-# are arm64), dual-ABI for the emulator fixture (the x86_64 emulator refuses an arm64-only
-# HAP — measured 2026-12-14, install error 9568347 "Abi type does not match").
+# 2. cyffmpeg.har — two artifacts from the same source, BOTH now dual-ABI.  They differ only in
+# the player dependency: the PUBLISH form carries a version spec (ohpm rejects a file: local dep in
+# a released package), the FIXTURE form keeps the file: rewrite so it resolves the sibling player
+# with no registry.  The publish form ships both ABIs so an emulator consumer works off the
+# registry too (the x86_64 emulator refuses an arm64-only HAP — measured 2026-12-14, install
+# error 9568347 "Abi type does not match"); the cost is the x86_64 .so (~10 MB) riding along.
 Trim-Har -Har (Join-Path $root 'cyffmpeg\build\default\outputs\default\cyffmpeg.har') `
-         -Out (Join-Path $distDir 'cyffmpeg-arm64.har') -Keep @('arm64-v8a') -RewriteDeps $depRewritePublish -Inject $docsInject
+         -Out (Join-Path $distDir 'cyffmpeg-dual.har') -Keep @('arm64-v8a','x86_64') -RewriteDeps $depRewritePublish -Inject $docsInject
 Trim-Har -Har (Join-Path $root 'cyffmpeg\build\default\outputs\default\cyffmpeg.har') `
          -Out (Join-Path $distDir 'cyffmpeg.har') -Keep @('arm64-v8a','x86_64') -RewriteDeps $depRewrite -Inject $docsInject
 
-Write-Host "out: dist/cyplayer.har + dist/cyffmpeg-arm64.har + dist/cyffmpeg.har" -ForegroundColor Green
+Write-Host "out: dist/cyplayer.har + dist/cyffmpeg-dual.har + dist/cyffmpeg.har" -ForegroundColor Green
