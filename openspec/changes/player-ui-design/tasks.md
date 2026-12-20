@@ -63,7 +63,7 @@ interaction skeleton. Stacking order: `refine-player-ux` archives BEFORE `player
 
 ## 5. Theme application
 
-- [ ] 5.1 Thread the theme through components (D-design1): ControlPanel/MenuPanel/GestureLayer read
+- [x] 5.1 Thread the theme through components (D-design1): ControlPanel/MenuPanel/GestureLayer read
   `accentColor`/`panelBg`/`chipBg`/`activeBg` from the resolved style and render with them — accent on
   the knob/played bar/active states, panel bg on the sheet, chip bg on tabs/chips. Verify: the build
   compiles clean; an on-device screenshot shows the design look (green accent, dark panel, rounded

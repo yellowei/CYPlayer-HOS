@@ -346,7 +346,8 @@ export struct MenuPanel {
     }
     .width(this.layout.menuSidePanel ? this.layout.menuWidthVp : '100%')
     .padding({ left: this.layout.hPaddingVp, right: this.layout.hPaddingVp })
-    .backgroundColor('#CC000000')
+    .backgroundColor(this.style.panelBg)   /* 5.1 (D-design1): the sheet carries the theme's dark
+                                                 * panel background (was a flat '#CC000000') */
     .visibility(this.visible ? Visibility.Visible : Visibility.None)
   }
 }

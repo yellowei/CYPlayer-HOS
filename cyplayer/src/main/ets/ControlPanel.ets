@@ -431,6 +431,8 @@ export struct ControlPanel {
             Button({ type: ButtonType.Circle }) { Text(this.state === 2 ? this.style.iconPause : this.style.iconPlay).fontSize(18) }
               .onClick(() => { if (this.locked) return; this.model.activity(); if (this.callbacks) this.callbacks.onPlayPause(); })
               .size({ width: this.layout.buttonSizeVp, height: this.layout.buttonSizeVp })
+              .backgroundColor(this.style.accentColor)   /* 5.1 (D-design1): the center play is the
+                                                           * accent — the design's green circle */
               .margin({ right: this.layout.gapVp })
             /* The progress bar WITH the buffered segment — track, buffered, progress, in
              * order; the numbers are the bridge's (playbackStatus), polled while visible.
@@ -449,11 +451,12 @@ export struct ControlPanel {
                 .backgroundColor(this.style.progressBufferedColor)
                 .borderRadius(this.style.progressThickness / 2)
               Row().width(this.frac(this.playedPos())).height(this.style.progressThickness)
-                .backgroundColor(this.style.progressPlayedColor)
+                .backgroundColor(this.style.accentColor)   /* 5.1 (D-design1): the played bar
+                                                             * carries the theme accent (green) */
                 .borderRadius(this.style.progressThickness / 2)
               /* The knob — at the played fraction, following the preview while dragging. */
               Circle().width(14).height(14)
-                .fill(this.style.progressPlayedColor)
+                .fill(this.style.accentColor)   /* 5.1 (D-design1): the knob carries the accent */
                 .position({ x: this.knobX(), y: 5 })   /* 5 = (24 − 14) / 2: vertically centered */
               /* The preview bubble — human time, ONLY while dragging (D-ux3).  -40 centers the
                * ~80 vp bubble on the knob; HitTestMode.None is the standing overlay lesson —
