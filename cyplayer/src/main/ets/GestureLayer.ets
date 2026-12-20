@@ -49,6 +49,10 @@ export class GestureModel {
   progressGesture: boolean = true;  /* the settings-api 进度手势开关 — the component mirrors it
                                      * from the resolved style; off vetoes the seek gesture alone
                                      * (the gate stays the host's own knob, separate mechanism) */
+  doubleTapStep: number = 10;    /* 双击快进步长（秒）— refine-player-ux 3.1 (D-ux5): the
+                                   component mirrors the resolved style into this, so the zone
+                                   double-tap's step reads from the settings key; 10 is the
+                                   shipped default (UiSettings' uiDefaults.doubleTapStep) */
   feedback: string = '';         /* the spec's 反馈 text; 3.5 styles the component that shows it */
   private verbs: GestureVerbs;
   private gate: GestureGate = () => true;
@@ -185,14 +189,39 @@ export class GestureModel {
     this.verbs.panelTap();
   }
 
-  doubleTap(): void {
+  /* refine-player-ux 3.1 — D-ux5's zone double-tap: left 1/3 seeks back one step, right 1/3
+   * seeks forward one step, the center keeps the existing play/pause.  Position is OPTIONAL:
+   * a caller without coordinates is the center zone, so the pre-3.1 call shape (and the host
+   * delegate test) stands untouched.  The gate answers FIRST — 'doubleTap' covers all three
+   * zones as ONE gesture name: a host vetoing it vetoes the whole zone vocabulary, which is
+   * the honest reading of one gesture.  The step reads from 双击快进步长 (doubleTapStep). */
+  doubleTap(xPx?: number, widthPx?: number): void {
     if (this.locked) {
       this.feedback = 'locked';
       return;
     }
     if (!this.gate('doubleTap'))
       return;
-    this.verbs.doubleTap();
+    const w: number = widthPx ?? 0;
+    const x: number = xPx ?? w / 2;      /* no position info = the center */
+    if (w > 0 && x >= 0) {
+      const stepUs: number = this.doubleTapStep * 1000000;   /* the key is in seconds */
+      if (x < w / 3) {
+        let t: number = this.positionUs - stepUs;
+        if (t < 0)
+          t = 0;                        /* clamp >= 0 */
+        this.verbs.seekTo(t);
+        return;
+      }
+      if (x > w * 2 / 3) {
+        let t: number = this.positionUs + stepUs;
+        if (this.durationUs > 0 && t > this.durationUs)
+          t = this.durationUs;          /* clamp <= duration */
+        this.verbs.seekTo(t);
+        return;
+      }
+    }
+    this.verbs.doubleTap();             /* the center: today's play/pause delegate */
   }
 
   /* The 锁屏 requirement: locked = gestures and panel input dead, only unlock works. */
@@ -215,6 +244,10 @@ export struct GestureLayer {
 
   aboutToAppear(): void {
     this.model.progressGesture = this.style.progressGesture;
+    this.model.doubleTapStep = this.style.doubleTapStep;   /* 3.1: the step reads from
+                                                             * 双击快进步长 — the per-instance
+                                                             * override or the global default,
+                                                             * resolved by the style above */
   }
 
   build() {
@@ -252,7 +285,14 @@ export struct GestureLayer {
         )
         .priorityGesture(
           TapGesture({ count: 2 })
-            .onAction(() => { this.model.doubleTap(); this.feedback = this.model.feedback; })
+            /* D-ux5's zones need the finger's x; the Stack is full-bleed, so globalX is the
+             * component's x — the same coordinate space the vertical drag's side detection
+             * already reads.  No finger info = -1 = the center zone (play/pause). */
+            .onAction((e: GestureEvent) => {
+              const fx: number = e.fingerList.length > 0 ? e.fingerList[0].globalX : -1;
+              this.model.doubleTap(fx, this.midline * 2);
+              this.feedback = this.model.feedback;
+            })
         )
 
       if (this.feedback !== '') {

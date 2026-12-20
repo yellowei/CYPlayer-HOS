@@ -115,5 +115,63 @@ export default function gestureLayerTest() {
       m.doubleTap();
       expect(fired).assertEqual(1);
     })
+
+    /* refine-player-ux 3.1 — D-ux5's zone double-tap tests. */
+    it('zone_double_tap_seeks_back_forward_or_plays_pause', 0, () => {
+      const seeks: number[] = [];
+      let taps: number = 0;
+      const m = new GestureModel({
+        seekTo: (t: number) => { seeks.push(t); },
+        setVolume: (_v: number) => {}, setBrightness: (_l: number) => {},
+        panelTap: () => {}, doubleTap: () => { taps++; },
+      } as GestureVerbs);
+      m.doubleTapStep = 15;                            /* 双击快进步长, in seconds */
+      m.setStatus(30000000, 60000000);                 /* position 30 s, duration 60 s */
+      m.doubleTap(100, 900);                           /* left 1/3: 30 - 15 = 15 s */
+      expect(seeks[0]).assertEqual(15000000);
+      m.doubleTap(800, 900);                           /* right 1/3: 30 + 15 = 45 s */
+      expect(seeks[1]).assertEqual(45000000);
+      m.doubleTap(450, 900);                           /* center: play/pause, no seek */
+      expect(taps).assertEqual(1);
+      expect(seeks.length).assertEqual(2);
+    })
+
+    it('zone_double_tap_clamps_at_both_ends', 0, () => {
+      const seeks: number[] = [];
+      const m = new GestureModel({
+        seekTo: (t: number) => { seeks.push(t); },
+        setVolume: (_v: number) => {}, setBrightness: (_l: number) => {},
+        panelTap: () => {}, doubleTap: () => {},
+      } as GestureVerbs);
+      m.setStatus(3000000, 60000000);                  /* position 3 s */
+      m.doubleTap(100, 900);                           /* left: 3 - 10 = -7 -> 0 */
+      expect(seeks[0]).assertEqual(0);
+      m.setStatus(55000000, 60000000);                 /* position 55 s */
+      m.doubleTap(800, 900);                           /* right: 55 + 10 = 65 -> 60 s */
+      expect(seeks[1]).assertEqual(60000000);
+    })
+
+    it('one_double_tap_veto_covers_all_zones_as_one_gesture_name', 0, () => {
+      const seeks: number[] = [];
+      let taps: number = 0;
+      const m = new GestureModel({
+        seekTo: (t: number) => { seeks.push(t); },
+        setVolume: (_v: number) => {}, setBrightness: (_l: number) => {},
+        panelTap: () => {}, doubleTap: () => { taps++; },
+      } as GestureVerbs);
+      m.setStatus(30000000, 60000000);
+      m.setGate((g: string) => g !== 'doubleTap');
+      m.doubleTap(100, 900);                           /* left: vetoed */
+      m.doubleTap(800, 900);                           /* right: vetoed */
+      m.doubleTap(450, 900);                           /* center: vetoed */
+      m.doubleTap();                                   /* no position = center: vetoed too */
+      expect(seeks.length).assertEqual(0);
+      expect(taps).assertEqual(0);
+      /* The veto is scoped to the doubleTap name — the rest of the vocabulary is untouched. */
+      m.setGate(() => true);
+      m.swipeHorizontal(540, 1080);
+      m.release();
+      expect(seeks.length).assertEqual(1);             /* seek still answers */
+    })
   })
 }
