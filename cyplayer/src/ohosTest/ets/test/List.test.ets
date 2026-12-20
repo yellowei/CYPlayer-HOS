@@ -3,6 +3,7 @@ import ffmainTest from './FfMain.test';
 import claritySwitchTest from './ClaritySwitch.test';
 import controlPanelTest from './ControlPanel.test';
 import gestureLayerTest from './GestureLayer.test';
+import seekPreviewTest from './SeekPreview.test';
 import gestureInjectionTest from './GestureInjection.test';
 import menuPanelTest from './MenuPanel.test';
 import breakpointTest from './Breakpoint.test';
@@ -50,6 +51,9 @@ export default function testsuite() {
   // Task 3.2's gesture logic is pure ArkTS too (GestureLayer.ets's split) — same placement
   // rule as the panel's: before Settings, which gets to be last.
   gestureLayerTest();
+  // refine-player-ux 2.2: the seek-preview shape (D-ux3) — pure, no native, same placement
+  // rule as the layer above: before Settings gets to be last.
+  seekPreviewTest();
   // The injection test drives the test module's own page (the stage the GestureLayer hosts) —
   // it needs the UI up, so it runs with the other UI tests, before Settings gets to be last.
   gestureInjectionTest();

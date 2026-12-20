@@ -30,12 +30,15 @@ export default function gestureLayerTest() {
       m.setStatus(0, 10000000);
       /* Full width = full duration (the model's stated mapping); half width = half of it. */
       const fb = m.swipeHorizontal(540, 1080);
-      expect(seeks.length).assertEqual(1);
+      expect(seeks.length).assertEqual(0);             /* the drag previews — no seek yet */
+      m.release();
+      expect(seeks.length).assertEqual(1);             /* 松手即生效: ONE seek at the preview */
       expect(seeks[0]).assertEqual(5000000);
       expect(fb.indexOf('seek') >= 0).assertTrue();   /* 过程中显示进度反馈 */
       /* And back: from 5 s, a half-width left swipe lands on 0. */
       m.setStatus(5000000, 10000000);
       m.swipeHorizontal(-540, 1080);
+      m.release();
       expect(seeks.length).assertEqual(2);
       expect(seeks[1]).assertEqual(0);
     })
@@ -74,6 +77,7 @@ export default function gestureLayerTest() {
       expect(calls.length).assertEqual(0);             /* 该手势不生效 */
       m.dragVertical(-600, 1200, 'left');              /* brightness: not vetoed, commits live */
       m.swipeHorizontal(540, 1080);                   /* seek: not vetoed */
+      m.release();                                     /* its commit lands on the release */
       m.tap();                                        /* tap: not vetoed */
       m.doubleTap();                                  /* doubleTap: not vetoed */
       expect(calls.join(',')).assertEqual('brightness,seek,tap,doubleTap');  /* 其余手势不受影响 */
@@ -96,6 +100,7 @@ export default function gestureLayerTest() {
       expect(taps.length).assertEqual(0);              /* 锁定后…输入失效 — the panel's too */
       m.unlock();
       m.swipeHorizontal(540, 1080);
+      m.release();
       expect(seeks.length).assertEqual(1);             /* 仅解锁按钮可用 — and after unlock,
                                                         * everything works again */
     })

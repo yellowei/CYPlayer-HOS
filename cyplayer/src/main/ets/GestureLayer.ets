@@ -55,6 +55,9 @@ export class GestureModel {
   private positionUs: number = 0;
   private durationUs: number = 0;
   private previewVolume: number = -1;   /* the drag's running value; release commits it */
+  private previewSeekUs: number = -1;   /* the swipe's preview position; release commits it */
+  private seekBaseUs: number = -1;      /* the drag-start position anchor — a mid-drag status
+                                         * poll must not shift the preview's base (D-ux3) */
 
   /* verbs is optional so the @Component below can give `model` a default (ArkTS wants the
    * initializer); the no-op fallback is what a host that wires nothing gets. */
@@ -86,13 +89,34 @@ export class GestureModel {
     if (this.durationUs <= 0 || widthPx <= 0)
       return '';
     const deltaUs = Math.round(dxPx / widthPx * this.durationUs);
-    let target = this.positionUs + deltaUs;
+    if (this.seekBaseUs < 0)
+      this.seekBaseUs = this.positionUs;   /* anchor at drag start — a poll cannot shift it */
+    let target = this.seekBaseUs + deltaUs;
     if (target < 0) target = 0;
     if (target > this.durationUs) target = this.durationUs;
-    this.verbs.seekTo(target);
+    this.previewSeekUs = target;           /* the swipe PREVIEWs; release() fires the ONE seek
+                                            * (D-ux3: a 1 s drag at 60 fps would otherwise be
+                                            * ~60 flush+reseeks — a seek storm) */
     this.feedback = 'seek ' + Math.round(deltaUs / 1000) + ' ms';
     return this.feedback;
   }
+
+  /* Entry point 2 (D-ux3, one shape two entry points): ControlPanel's progress drag feeds the
+   * SAME preview — the panel gates with its own touch handling, so this is ungated. */
+  previewSeek(targetUs: number): void {
+    let t = targetUs;
+    if (t < 0) t = 0;
+    if (this.durationUs > 0 && t > this.durationUs) t = this.durationUs;
+    this.previewSeekUs = t;
+  }
+
+  /* The render read: while dragging, the knob and the played bar show the PREVIEW position,
+   * not the 500 ms-polled one (task 2.3's component consumes this). */
+  previewPositionUs(): number {
+    return this.previewSeekUs >= 0 ? this.previewSeekUs : this.positionUs;
+  }
+
+  seeking(): boolean { return this.previewSeekUs >= 0; }
 
   /* 上下滑动 — right side volume, left side brightness (the spec's split).  dy positive =
    * finger moved DOWN = value down.  The drag previews; release() commits (松手即生效). */
@@ -132,6 +156,23 @@ export class GestureModel {
       this.verbs.setVolume(this.volume);    /* 松手即生效 — the commit lives here */
       this.previewVolume = -1;
     }
+    if (this.previewSeekUs >= 0) {
+      let target = this.previewSeekUs;      /* D-ux3: release fires exactly ONE seekTo, at the
+                                             * previewed target, clamped to [0, duration] */
+      this.previewSeekUs = -1;
+      this.seekBaseUs = -1;
+      if (target < 0) target = 0;
+      if (this.durationUs > 0 && target > this.durationUs) target = this.durationUs;
+      this.verbs.seekTo(target);
+    }
+  }
+
+  /* A canceled pan commits nothing but must not leave a STALE anchor either — otherwise the
+   * NEXT drag would anchor to the canceled one's base. */
+  cancel(): void {
+    this.previewSeekUs = -1;
+    this.seekBaseUs = -1;
+    this.previewVolume = -1;
   }
 
   tap(): void {
@@ -184,11 +225,15 @@ export struct GestureLayer {
         .width('100%').height('100%')
         .gesture(
           PanGesture({ direction: PanDirection.Horizontal })
-            .onActionEnd((e: GestureEvent) => {
-              if (e.fingerList.length === 0)
-                return;
+            .onActionUpdate((e: GestureEvent) => {
+              /* D-ux3: every move updates the PREVIEW, no kernel seek — release commits once */
               this.feedback = this.model.swipeHorizontal(e.offsetX, this.midline * 2);
             })
+            .onActionEnd((e: GestureEvent) => {
+              this.feedback = this.model.swipeHorizontal(e.offsetX, this.midline * 2);
+              this.model.release();   /* 松手即生效 — the ONE seekTo fires here */
+            })
+            .onActionCancel(() => { this.model.cancel(); })
         )
         .gesture(
           PanGesture({ direction: PanDirection.Vertical })
@@ -199,6 +244,7 @@ export struct GestureLayer {
               this.feedback = this.model.dragVertical(e.offsetY, this.midline, side);
               this.model.release();   /* one-shot drags: the release IS the end */
             })
+            .onActionCancel(() => { this.model.cancel(); })
         )
         .gesture(
           TapGesture({ count: 1 })

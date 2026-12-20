@@ -136,7 +136,9 @@ export default function uiSettingsTest() {
       expect(fired.join(',')).assertEqual('vol:0.8');
       m.progressGesture = true;
       m.swipeHorizontal(100, 1000);
-      expect(fired.join(',')).assertEqual('vol:0.8,seek:1000000');
+      expect(fired.join(',')).assertEqual('vol:0.8');   /* the swipe previews only (D-ux3) */
+      m.release();
+      expect(fired.join(',')).assertEqual('vol:0.8,seek:1000000');  /* release commits the one */
     })
 
     /* The ui-layer 加载与提示 scenario's shape on the pure model: 缓冲 → 显示, 恢复 → 自动消失;
