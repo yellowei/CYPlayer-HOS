@@ -42,7 +42,7 @@ export default function uiSettingsTest() {
       expect(s.progressTrackColor).assertEqual('#40FFFFFF');
       expect(s.progressPlayedColor).assertEqual('#FFFFFF');
       expect(s.progressBufferedColor).assertEqual('#80FFFFFF');
-      expect(s.progressThickness).assertEqual(4);
+      expect(s.progressThickness).assertEqual(6);   /* refine-player-ux 2.3: thicker + rounded */
       expect(s.sliderIcon).assertEqual('');           /* the platform thumb */
       expect(s.loadingColor).assertEqual('#FFFFFF');
       expect(s.feedbackFontSize).assertEqual(14);
@@ -67,7 +67,7 @@ export default function uiSettingsTest() {
       expect(s.progressPlayedColor).assertEqual('#FF0000');
       expect(s.replayFontSize).assertEqual(40);
       expect(s.iconPause).assertEqual('⏸');           /* the untouched neighbours */
-      expect(s.progressThickness).assertEqual(4);
+      expect(s.progressThickness).assertEqual(6);
     })
 
     /* (3) D8's mechanism, now carrying strings: the spec's two scenarios (覆盖仅作用于单实例 /

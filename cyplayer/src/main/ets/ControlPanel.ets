@@ -29,6 +29,8 @@ import { BreakpointTracker, BreakpointTier, LayoutPanel, layoutFor } from './Bre
 import { attachBreakpoint } from './BreakpointObserver';
 import { UiStyle, resolveUi, uiDefault } from './UiSettings';
 import { GestureModel } from './GestureLayer';
+import { formatTimeUs } from './TimeFormat';   /* refine-player-ux 2.1's formatter — the panel's
+                                                * both-ends time text and the drag bubble (2.3) */
 
 /* The .d.ts's PlaybackStatus, mirrored by hand — PlayerCore.ets's convention for crossing the
  * bridge from inside the HAR (importing the HAR's own Index would cycle: Index re-exports this
@@ -157,6 +159,20 @@ export struct ControlPanel {
    * the default. */
   statusOf: (() => PanelStatus) | null = null;
   @State locked: boolean = false;
+  /* refine-player-ux 2.3 (D-ux3): the progress bar IS a drag target — D-ux3's layout target:
+   * | 01:23:45  =====O=====buffered====  02:05:10  [⛶] |.  The @State pair mirrors the model's
+   * preview while dragging so EVERY progress read (knob, played bar, left-end time text)
+   * renders the PREVIEW position — not the 500 ms-polled one. */
+  @State dragging: boolean = false;
+  @State previewUs: number = -1;
+  private barWidth: number = 0;            /* vp, from the bar Stack's onAreaChange.  NOT @State:
+                                            * it is stable during a drag (the re-renders come from
+                                            * previewUs), and a state write per layout tick would
+                                            * re-render for nothing */
+  private fallbackModel: GestureModel = new GestureModel();
+                                            /* drag sink for hosts that wire no gestureModel: the
+                                            * preview/knob still work, the commit lands on the
+                                            * model's no-op verbs.  PlayerView wires the real one. */
 
   aboutToAppear(): void {
     this.visible = this.model.visible;
@@ -175,6 +191,10 @@ export struct ControlPanel {
         const s = this.statusOf ? this.statusOf() : native.playbackStatus();
         this.status = { position_us: s.position_us, buffered_us: s.buffered_us,
           duration_us: s.duration_us };
+        /* 2.3: the poll feeds the drag model too — previewSeek clamps against durationUs and
+         * the anchor keeps the preview stable across polls, but the model must KNOW the fresh
+         * duration (D-ux3's two entry points share one model; the host's verbs get the commit) */
+        (this.gestureModel ?? this.fallbackModel).setStatus(s.position_us, s.duration_us);
       }
     }, 500);
   }
@@ -195,6 +215,59 @@ export struct ControlPanel {
       return '0%';
     const f = v / this.status.duration_us;
     return (f > 1 ? 1 : f) * 100 + '%';
+  }
+
+  /* D-ux3's render read (task 2.3): while dragging, every progress read shows the preview
+   * position — not the 500 ms-polled one. */
+  private playedPos(): number {
+    return this.dragging ? this.previewUs : this.status.position_us;
+  }
+
+  private playedFrac(): number {
+    const d = this.status.duration_us;
+    const p = this.playedPos();
+    if (d <= 0 || !(p > 0))
+      return 0;
+    return p > d ? 1 : p / d;
+  }
+
+  private knobX(): number {
+    return this.barWidth * this.playedFrac() - 7;   /* 7 = half the 14 vp knob */
+  }
+
+  /* The drag's three edges — the simulated drag ControlPanel.test drives, live.  dragTo maps
+   * finger x (ArkUI gesture coords are vp, the same unit as barWidth) to an ABSOLUTE target
+   * and previews it: every move previews, ZERO kernel seeks per move (D-ux3 — kernel B's seek
+   * is flush+reseek, a 1 s drag at 60 fps would be ~60 of them).  dragEnd commits the ONE
+   * seekTo; dragCancel commits nothing.  The host's gestureModel is the real commit path
+   * (PlayerView wires it); the fallback keeps an unwired host draggable. */
+  private dragTo(xPx: number): void {
+    if (this.locked || !this.style.progressGesture)
+      return;
+    if (this.barWidth <= 0 || this.status.duration_us <= 0)
+      return;
+    const gm = this.gestureModel ?? this.fallbackModel;
+    gm.previewSeek(xPx / this.barWidth * this.status.duration_us);
+    this.previewUs = gm.previewPositionUs();
+    this.dragging = true;
+  }
+
+  private dragEnd(): void {
+    const target = this.previewUs;
+    this.dragging = false;
+    this.previewUs = -1;
+    (this.gestureModel ?? this.fallbackModel).release();   /* 松手即生效 — the ONE seekTo */
+    if (target >= 0)
+      /* Optimistic: the bar sits at the committed target now — the 500 ms poll corrects it to
+       * the true position once the seek lands, so it does not snap back to a stale poll. */
+      this.status = { position_us: target, buffered_us: this.status.buffered_us,
+        duration_us: this.status.duration_us };
+  }
+
+  private dragCancel(): void {
+    this.dragging = false;
+    this.previewUs = -1;
+    (this.gestureModel ?? this.fallbackModel).cancel();
   }
 
   private fullscreen(): void {
@@ -283,17 +356,52 @@ export struct ControlPanel {
               .size({ width: this.layout.buttonSizeVp, height: this.layout.buttonSizeVp })
               .margin({ right: this.layout.gapVp })
             /* The progress bar WITH the buffered segment — track, buffered, progress, in
-             * order; the numbers are the bridge's (playbackStatus), polled while visible. */
-            Stack({ alignContent: Alignment.TopStart }) {
+             * order; the numbers are the bridge's (playbackStatus), polled while visible.
+             * D-ux3's layout target (task 2.3): | 01:23:45  =====O=====buffered====  02:05:10 |
+             * — human-readable time text at BOTH ends, a knob at the played fraction that
+             * follows the preview, a preview bubble showing human time ONLY while dragging,
+             * and the bar itself IS the drag target (same preview shape as the gesture swipe). */
+            Text(formatTimeUs(this.playedPos()))
+              .fontSize(11).fontColor(this.style.feedbackColor)
+              .margin({ right: this.layout.gapVp })
+            Stack({ alignContent: Alignment.Center }) {
               Row().width('100%').height(this.style.progressThickness)
-                .backgroundColor(this.style.progressTrackColor).borderRadius(2)
+                .backgroundColor(this.style.progressTrackColor)
+                .borderRadius(this.style.progressThickness / 2)   /* rounded, per 2.3 */
               Row().width(this.frac(this.status.buffered_us)).height(this.style.progressThickness)
-                .backgroundColor(this.style.progressBufferedColor).borderRadius(2)
-              Row().width(this.frac(this.status.position_us)).height(this.style.progressThickness)
-                .backgroundColor(this.style.progressPlayedColor).borderRadius(2)
+                .backgroundColor(this.style.progressBufferedColor)
+                .borderRadius(this.style.progressThickness / 2)
+              Row().width(this.frac(this.playedPos())).height(this.style.progressThickness)
+                .backgroundColor(this.style.progressPlayedColor)
+                .borderRadius(this.style.progressThickness / 2)
+              /* The knob — at the played fraction, following the preview while dragging. */
+              Circle().width(14).height(14)
+                .fill(this.style.progressPlayedColor)
+                .position({ x: this.knobX(), y: 5 })   /* 5 = (24 − 14) / 2: vertically centered */
+              /* The preview bubble — human time, ONLY while dragging (D-ux3).  -40 centers the
+               * ~80 vp bubble on the knob; HitTestMode.None is the standing overlay lesson —
+               * an overlay that eats the click breaks the next tap. */
+              if (this.dragging) {
+                Text(formatTimeUs(this.previewUs))
+                  .fontSize(this.style.feedbackFontSize)
+                  .fontColor(this.style.feedbackColor)
+                  .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                  .backgroundColor('#CC000000').borderRadius(4)
+                  .position({ x: this.knobX() - 40, y: -28 })
+                  .hitTestBehavior(HitTestMode.None)
+              }
             }
-            .layoutWeight(1).height(20)
+            .layoutWeight(1).height(24)
             .margin({ right: this.layout.gapVp })
+            .onAreaChange((_o: Area, n: Area) => { this.barWidth = n.width as number; })
+            .gesture(
+              PanGesture({ direction: PanDirection.Horizontal })
+                .onActionUpdate((e: GestureEvent) => { this.dragTo(e.offsetX); })
+                .onActionEnd(() => { this.dragEnd(); })
+                .onActionCancel(() => { this.dragCancel(); })
+            )
+            Text(formatTimeUs(this.status.duration_us))
+              .fontSize(11).fontColor(this.style.feedbackColor)
             Button({ type: ButtonType.Circle }) { Text(this.style.iconFullscreen).fontSize(16) }
               .onClick(() => { if (this.locked) return; this.model.activity(); this.fullscreen(); })
               .size({ width: this.layout.buttonSizeVp, height: this.layout.buttonSizeVp })

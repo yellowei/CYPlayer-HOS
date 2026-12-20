@@ -9,7 +9,7 @@
  * (the panel rides the XComponent; tap, watch it hide at 3 s, tap, watch it return).
  */
 import { describe, it, expect } from '@ohos/hypium';
-import { PanelModel } from '../../../../Index';
+import { PanelModel, GestureModel, GestureVerbs } from '../../../../Index';
 
 function settle(ms: number): Promise<void> {
   return new Promise<void>((resolve) => setTimeout(() => resolve(), ms));
@@ -47,6 +47,30 @@ export default function controlPanelTest() {
       m.tap();                                  /* the toggle's other edge (单击切换显隐) */
       expect(m.visible).assertFalse();
       m.dispose();
+    })
+
+    /* refine-player-ux 2.3 — the simulated drag.  The component's dragTo maps finger x (vp,
+     * bar-relative) to an ABSOLUTE target — previewSeek(x / barWidth * duration) — and
+     * dragEnd's release() commits exactly ONE seekTo.  Simulated at 1/4, 1/2 and 3/4 of a
+     * 400 vp bar over a 60 s duration: three moves drive the preview and produce ZERO kernel
+     * seeks; the release commits the one (D-ux3's whole point). */
+    it('simulated_drag_drives_preview_and_commits_exactly_one_seek', 0, () => {
+      const seeks: number[] = [];
+      const m = new GestureModel({
+        seekTo: (t: number) => { seeks.push(t); },
+        setVolume: (_v: number) => {}, setBrightness: (_l: number) => {},
+        panelTap: () => {}, doubleTap: () => {},
+      } as GestureVerbs);
+      m.setStatus(0, 60000000);
+      m.previewSeek(100 / 400 * 60000000);      /* x = 100 vp → 15 s */
+      m.previewSeek(200 / 400 * 60000000);      /* x = 200 vp → 30 s */
+      m.previewSeek(300 / 400 * 60000000);      /* x = 300 vp → 45 s */
+      expect(m.previewPositionUs()).assertEqual(45000000);   /* the knob follows the finger */
+      expect(seeks.length).assertEqual(0);                   /* three moves: no kernel seek */
+      m.release();                                           /* commit: the one seekTo */
+      expect(seeks.length).assertEqual(1);                   /* exactly ONE commit */
+      expect(seeks[0]).assertEqual(45000000);
+      expect(m.previewPositionUs()).assertEqual(0);          /* reads fall back to the polled 0 */
     })
   })
 }

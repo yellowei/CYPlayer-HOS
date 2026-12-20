@@ -77,7 +77,8 @@ const uiDefaults: UiStyle = {
   progressTrackColor: '#40FFFFFF',
   progressPlayedColor: '#FFFFFF',
   progressBufferedColor: '#80FFFFFF',
-  progressThickness: 4,
+  progressThickness: 6,   /* refine-player-ux 2.3: the drag-target bar is thicker AND rounded
+                          * (the component's borderRadius halves it); 4 vp was the pre-2.3 look */
   sliderIcon: '',
   loadingColor: '#FFFFFF',
   feedbackFontSize: 14,
