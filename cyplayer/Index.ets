@@ -253,6 +253,10 @@ export function rendererCount(): number { return native.rendererCount(); }
 
 export { LoadingModel, resolveUi, uiDefault, setUiDefault, isUiKey, UI_KEYS } from './src/main/ets/UiSettings';
 export type { UiStyle } from './src/main/ets/UiSettings';
+
+/* refine-player-ux 2.1 (D-ux3): the pure human-readable time formatter (µs → 01:23:45 shape,
+ * --:-- when the duration is unknown) — both panel ends and the seek preview bubble consume it. */
+export { formatTimeUs } from './src/main/ets/TimeFormat';
 export { LoadingIndicator } from './src/main/ets/LoadingIndicator';
 
 /* Task 3.6's subtitle display end (the 字幕轨 requirement's other half) — same split, same

@@ -6,7 +6,7 @@
 
 ## 2. Seek interaction shape (D-ux3)
 
-- [ ] 2.1 Add a pure human-readable time formatter (µs → `01:23:45` shape for both position and total-duration ends, with a fallback when duration is unknown) as an ArkUI-free helper; verify with unit tests covering sub-hour, ≥1-hour, and unknown-duration cases.
+- [x] 2.1 Add a pure human-readable time formatter (µs → `01:23:45` shape for both position and total-duration ends, with a fallback when duration is unknown) as an ArkUI-free helper; verify with unit tests covering sub-hour, ≥1-hour, and unknown-duration cases.
 - [ ] 2.2 Rework GestureModel's horizontal swipe from per-event `seekTo` (the live-seek shape) to preview+commit: the swipe updates a preview position — one shape, two entry points, also fed by ControlPanel's progress drag — and `release()` fires exactly ONE `seekTo(targetUs)` clamped to [0, duration]; add a pure seek-preview test class asserting N move events produce 0 kernel seeks, release produces 1 seek at the previewed target, clamping at both ends, and that a status poll during an active drag does not overwrite the preview.
 - [ ] 2.3 Rebuild ControlPanel's progress bar as a drag target per D-ux3's layout target: bump the `progressThickness` default (rounded, thicker than today's 4 vp), a knob at the played fraction that follows the preview, a preview bubble showing human time only while dragging, and human-readable time text at both ends; the component renders the preview position — not the 500 ms-polled position — while dragging; extend ControlPanel.test so a simulated drag drives the preview and commits exactly one seek.
 
