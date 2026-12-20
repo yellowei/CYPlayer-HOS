@@ -97,22 +97,25 @@ export default function panelStickyTest() {
       m.dispose();
     })
 
-    it('locked_panel_does_not_time_away_and_unlock_restores_the_timer', 0, async () => {
-      /* 4.2 (D-ux4's other risk, the lock half): lock lands while a hide is pending — the
-       * pending hide dies and arm() is gated, so the panel (and the unlock button inside it)
-       * cannot time away and strand the lock.  Unlock does NOT arm — same shape as resume: the
-       * next activity() re-arms and the normal timeout rule takes over again. */
+    it('locking_hides_the_overlay_and_unlocking_restores_it', 0, async () => {
+      /* player-ui-design 2.4 (D-design5), on top of 4.2 (D-ux4's lock half): locking now HIDES
+       * the overlay (setVisible(false)) instead of only cancelling the pending hide — the unlock
+       * pill (gated on the lock, not on `visible`) is the one live control, and the tap target's
+       * locked guard keeps taps from revealing the overlay.  Unlocking RESTORES: show() brings
+       * the overlay back and re-arms, and the normal timeout rule takes over again. */
       const m = new PanelModel(TIMEOUT_MS);
       m.show();                    /* arms the hide timer */
-      m.setLocked(true);           /* lock lands mid-countdown */
-      await settle(SETTLE_MS);     /* 5x the timeout: a plain timer would have hidden */
-      expect(m.visible).assertTrue();   /* no strand — the unlock button survived */
-      m.activity();                /* interactions while locked schedule nothing */
-      await settle(SETTLE_MS);
       expect(m.visible).assertTrue();
-      m.setLocked(false);          /* unlock — no countdown starts under a watching user */
+      m.setLocked(true);           /* lock lands mid-countdown — the overlay hides */
+      expect(m.visible).assertFalse();          /* 锁定后全隐藏 */
+      await settle(SETTLE_MS);     /* 5x the timeout: nothing re-shows it while locked */
+      expect(m.visible).assertFalse();
+      m.activity();                /* interactions while locked schedule nothing (and the tap
+                                    * target's locked guard keeps taps from revealing it) */
       await settle(SETTLE_MS);
-      expect(m.visible).assertTrue();
+      expect(m.visible).assertFalse();
+      m.setLocked(false);          /* unlock — show() returns the overlay and re-arms */
+      expect(m.visible).assertTrue();           /* 解锁恢复 */
       m.activity();                /* the next interaction re-arms */
       await settle(SETTLE_MS);
       expect(m.visible).assertFalse();  /* the normal timeout rule resumes */

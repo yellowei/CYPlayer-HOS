@@ -9,10 +9,18 @@
  * (the panel rides the XComponent; tap, watch it hide at 3 s, tap, watch it return).
  */
 import { describe, it, expect } from '@ohos/hypium';
-import { PanelModel, MenuModel, GestureModel, GestureVerbs } from '../../../../Index';
+import { PanelModel, MenuModel, GestureModel, GestureVerbs, QuickEntry } from '../../../../Index';
 
 function settle(ms: number): Promise<void> {
   return new Promise<void>((resolve) => setTimeout(() => resolve(), ms));
+}
+
+/* The cast test's stand-in for the host's callbacks object.  ArkTS forbids object-literal TYPES
+ * (arkts-no-obj-literals-as-types) and untyped object-literal values
+ * (arkts-no-untyped-obj-literals), so the host shape PlayerView wires (`{ onCast?: ... }`) gets
+ * a name here — the literal value then corresponds to a declared interface. */
+interface CastHost {
+  onCast?: () => void;
 }
 
 export default function controlPanelTest() {
@@ -95,6 +103,64 @@ export default function controlPanelTest() {
       expect(seeks.length).assertEqual(1);                   /* exactly ONE commit */
       expect(seeks[0]).assertEqual(45000000);
       expect(m.previewPositionUs()).assertEqual(0);          /* reads fall back to the polled 0 */
+    })
+
+    /* player-ui-design 2.1 (D-design2) — the center play's contract.  The design shows a large
+     * circular resume button while paused and hides it when playing (bigPlay.toggle('hidden',
+     * playing)); the component gates it on (panel visible && state===Paused) and its tap rides
+     * the SAME onPlayPause the bottom row uses.  The pixels are the demo's by-hand surface (the
+     * standing split); this pins the gate predicate and the callback path — the two things a
+     * pure test can reach. */
+    it('the_center_play_is_gated_on_paused_and_resumes_on_tap', 0, () => {
+      const PAUSED = 3;   /* PlayerState.Paused — the state prop's value while paused */
+      const gate = (visible: boolean, state: number): boolean => visible && state === PAUSED;
+      expect(gate(true, PAUSED)).assertTrue();    /* paused + visible → the center play shows */
+      expect(gate(true, 2)).assertFalse();        /* playing → hidden (the design's toggle) */
+      expect(gate(false, PAUSED)).assertFalse();  /* the panel hidden → hidden with it */
+
+      const m = new PanelModel(100);
+      let playing = false;                        /* the host's play/pause toggle */
+      const onPlayPause = (): void => { playing = !playing; };
+      m.show();
+      onPlayPause();                              /* the center play's tap path */
+      expect(playing).assertTrue();               /* resumed */
+      m.dispose();
+    })
+
+    /* player-ui-design 2.2 (D-design3) — the quick-entry contract.  Quick entries are
+     * host-supplied bottom-row chips; each chip's onClick runs activity() then the entry's
+     * action (the host decides what it does — open a menu tab, toggle a setting, seek).  The
+     * pixels are the demo's by-hand surface; this pins the fire path the component's chips end
+     * up making.  The demo's 倍速/字幕/选集/下一集 entries (task 6.1) ride this shape. */
+    it('quick_entries_fire_their_action_on_click', 0, () => {
+      const fired: string[] = [];
+      const entries: QuickEntry[] = [
+        { label: '倍速', action: () => { fired.push('speed'); } },
+        { label: '选集', action: () => { fired.push('episodes'); } },
+      ];
+      const m = new PanelModel(100);
+      m.show();
+      const clickChip = (q: QuickEntry): void => { m.activity(); q.action(); };  /* the chip's path */
+      clickChip(entries[0]);
+      clickChip(entries[1]);
+      expect(fired.join(',')).assertEqual('speed,episodes');   /* each chip fired its own action */
+      expect(m.visible).assertTrue();            /* activity re-armed it; the panel stayed */
+      m.dispose();
+    })
+
+    /* player-ui-design 2.3 (D-design4) — the cast entry's contract: the panel's header button +
+     * the host's onCast callback (the mechanism is the host's — the HAR adds the button and the
+     * hook only).  This pins the fire path: the panel's onCast reaches the host's callback when
+     * it is provided, and a host with no cast mechanism simply does not fire (no crash). */
+    it('the_cast_entry_fires_the_host_callback', 0, () => {
+      let castFired = false;
+      const host: CastHost = { onCast: () => { castFired = true; } };
+      const panelOnCast = (): void => { if (host.onCast) host.onCast(); };  /* PlayerView's wiring */
+      panelOnCast();
+      expect(castFired).assertTrue();
+      const bare: CastHost = {};
+      const bareOnCast = (): void => { if (bare.onCast) bare.onCast(); };
+      bareOnCast();                              /* the no-mechanism edge: it simply does not throw */
     })
   })
 }

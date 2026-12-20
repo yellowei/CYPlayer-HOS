@@ -91,17 +91,22 @@ export class PanelModel {
       this.cancel();
   }
 
-  /* The lock's panel-suppression input (4.2): while locked, arm() is gated, so the panel —
-   * and the unlock button inside it — cannot time away and strand the lock.  Locking
-   * CANCELS a pending hide (the panel was shown and armed before the lock; the lock kills
-   * the countdown).  Unlocking does NOT arm — same shape as resume: the next activity()
-   * re-arms, no countdown starts under a user who is just watching. */
+  /* The lock's panel-suppression input.  4.2: while locked, arm() is gated (nothing times away
+   * to strand the lock) and a pending hide is cancelled.  player-ui-design 2.4 (D-design5):
+   * locking now HIDES the overlay outright — the unlock pill (gated on the lock, not on
+   * `visible`) is the one live control — and unlocking RESTORES it (show + arm, the normal
+   * timeout rule resumes). */
   setLocked(locked: boolean): void {
     if (this.locked === locked)
       return;
     this.locked = locked;
-    if (locked)
+    if (locked) {
       this.cancel();
+      /* 2.4: the overlay hides; the tap target's locked guard keeps taps from revealing it */
+      this.setVisible(false);
+    } else {
+      this.show();   /* 2.4: unlocking restores — the overlay returns and re-arms */
+    }
   }
 
   show(): void {
@@ -179,6 +184,18 @@ export interface ControlPanelCallbacks {
   onScreenshot: () => void;
   onReplay: () => void;
   onFullscreen?: () => void;
+  onCast?: () => void;            /* player-ui-design 2.3 (D-design4): the cast entry's hook —
+                                   * the mechanism is the host's; the HAR adds the button only */
+}
+
+/* player-ui-design 2.2 (D-design3): a host-supplied quick entry — a bottom-row chip that fires
+ * its action on click.  Mirrors MenuEntry's host-supplied shape (the host builds the array, the
+ * view renders it); the design's [1.0x][字幕][选集] are the demo's first.  label is the chip's
+ * text; action is what the click does — the host decides (it may open a menu tab, toggle a
+ * setting, or seek).  Plain field on the panel, host-set-once like menuEntries. */
+export interface QuickEntry {
+  label: string;
+  action: () => void;
 }
 
 /* The component.  `model` carries the show/hide logic (the test drives the model, this mirrors
@@ -193,6 +210,9 @@ export struct ControlPanel {
   title: string = '';
   state: number = 0;                       /* PlayerState — Completed (4) shows the replay entry */
   callbacks: ControlPanelCallbacks | null = null;
+  /* player-ui-design 2.2 (D-design3): the host's quick entries — bottom-row chips that fire
+   * their action on click.  Plain field (host-set-once, like menuEntries); null = no chips. */
+  quickEntries: QuickEntry[] | null = null;
   @State visible: boolean = false;
   @State status: PanelStatus = { position_us: -1, buffered_us: -1, duration_us: -1 };
   private poll: number = -1;
@@ -378,6 +398,13 @@ export struct ControlPanel {
             Text(this.title).fontSize(16).fontColor(Color.White).layoutWeight(1)
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
               .margin({ right: this.layout.gapVp })
+            /* player-ui-design 2.3 (D-design4): the cast entry — a button + the host's onCast
+             * callback (the mechanism is the host's; the HAR adds the button and the hook only).
+             * The design's top bar is back/title/cast/⋯, so it sits before the more button. */
+            Button({ type: ButtonType.Circle }) { Text('📶').fontSize(16) }
+              .onClick(() => { if (this.locked) return; this.model.activity(); if (this.callbacks && this.callbacks.onCast) this.callbacks.onCast(); })
+              .size({ width: this.layout.buttonSizeVp, height: this.layout.buttonSizeVp })
+              .margin({ right: this.layout.gapVp })
             Button({ type: ButtonType.Circle }) { Text(this.style.iconMore).fontSize(18) }
               .onClick(() => { if (this.locked) return; this.model.activity(); if (this.callbacks) this.callbacks.onMore(); })
               .size({ width: this.layout.buttonSizeVp, height: this.layout.buttonSizeVp })
@@ -385,29 +412,6 @@ export struct ControlPanel {
             Button({ type: ButtonType.Circle }) { Text('◉').fontSize(16) }
               .onClick(() => { if (this.locked) return; this.model.activity(); if (this.callbacks) this.callbacks.onScreenshot(); })
               .size({ width: this.layout.buttonSizeVp, height: this.layout.buttonSizeVp })
-            /* The lock button — the 锁屏 requirement's entry, fullscreen only (the spec scopes
-             * 锁定 to 全屏播放).  It is the one control that lives while locked (it becomes the
-             * unlock button; the settings-api names both icons). */
-            if (this.isFullscreen) {
-              Button({ type: ButtonType.Circle }) {
-                Text(this.locked ? this.style.iconUnlock : this.style.iconLock).fontSize(16)
-              }
-              .onClick(() => {
-                if (!this.gestureModel)
-                  return;
-                this.locked = !this.locked;
-                if (this.locked) {
-                  this.gestureModel.lock();
-                  this.model.setLocked(true);   /* 4.2: the panel-suppression half — the pending
-                                                 * hide dies and arm() is gated while locked, or
-                                                 * the unlock button would time away */
-                } else {
-                  this.gestureModel.unlock();
-                  this.model.setLocked(false);
-                }
-              })
-              .size({ width: this.layout.buttonSizeVp, height: this.layout.buttonSizeVp })
-            }
           }
           .width('100%').padding({ left: this.layout.hPaddingVp, right: this.layout.hPaddingVp,
             top: 8, bottom: 8 })
@@ -475,6 +479,18 @@ export struct ControlPanel {
             )
             Text(formatTimeUs(this.status.duration_us))
               .fontSize(11).fontColor(this.style.feedbackColor)
+            /* player-ui-design 2.2 (D-design3): the host's quick entries as bottom-row chips.
+             * Each fires its action on click (the host decides what it does).  chipBg is the
+             * theme's chip background; the row's layoutWeight progress bar shrinks to make room. */
+            ForEach(this.quickEntries ?? [], (q: QuickEntry) => {
+              Text(q.label)
+                .fontSize(12).fontColor(Color.White)
+                .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                .backgroundColor(this.style.chipBg)
+                .borderRadius(14)
+                .margin({ left: this.layout.gapVp })
+                .onClick(() => { if (this.locked) return; this.model.activity(); q.action(); })
+            }, (q: QuickEntry) => q.label)
             Button({ type: ButtonType.Circle }) { Text(this.style.iconFullscreen).fontSize(16) }
               .onClick(() => { if (this.locked) return; this.model.activity(); this.fullscreen(); })
               .size({ width: this.layout.buttonSizeVp, height: this.layout.buttonSizeVp })
@@ -493,6 +509,64 @@ export struct ControlPanel {
          * animates what appears and disappears).  No new gesture verbs: the tap toggle still
          * drives the model, the pixels just catch up smoothly instead of snapping. */
         .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseInOut }))
+      }
+
+      /* player-ui-design 2.1 (D-design2): the paused-state center play — a large circular resume
+       * button centered over the picture.  The design hides it when playing (bigPlay.toggle(
+       * 'hidden', playing)); the gate here is (panel visible && state===Paused), so it rides the
+       * panel's visibility and shows only while paused.  Rendering-only — the paused state
+       * already flows via the `state` prop — and its tap rides the SAME onPlayPause the bottom
+       * row uses.  HitTestMode stays the DEFAULT on purpose: unlike a feedback overlay, this
+       * control SHOULD eat the click inside its circle. */
+      if (this.visible && this.state === 3) {   /* 3 = PlayerState.Paused */
+        Button({ type: ButtonType.Circle }) { Text(this.style.iconPlay).fontSize(30) }
+          .onClick(() => {
+            if (this.locked) return;
+            this.model.activity();
+            if (this.callbacks) this.callbacks.onPlayPause();
+          })
+          .width(74).height(74)
+          .backgroundColor(this.style.chipBg)
+          .fontColor(Color.White)
+          .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseInOut }))
+      }
+
+      /* player-ui-design 2.4 (D-design5): the side rail — the lock button moved OUT of the header
+       * to a vertical rail on the side, rendered when fullscreen and NOT locked.  Locking hides
+       * the overlay (PanelModel.setLocked) and this rail with it; the unlock pill below is the one
+       * live control.  Transparent hit-test on the rail container: it positions the button but
+       * does not eat the taps the GestureLayer behind needs — only the button consumes. */
+      if (this.isFullscreen && !this.locked) {
+        Row() {
+          Button({ type: ButtonType.Circle }) { Text(this.style.iconLock).fontSize(16) }
+            .onClick(() => {
+              if (!this.gestureModel) return;
+              this.locked = true;
+              this.gestureModel.lock();
+              this.model.setLocked(true);   /* 2.4: the overlay hides; the unlock pill takes over */
+            })
+            .size({ width: this.layout.buttonSizeVp, height: this.layout.buttonSizeVp })
+        }
+        .width('100%').height('100%')
+        .justifyContent(FlexAlign.End)
+        .alignItems(VerticalAlign.Center)
+        .hitTestBehavior(HitTestMode.Transparent)
+      }
+
+      /* player-ui-design 2.4 (D-design5): the unlock pill — the ONE live control while locked,
+       * centered.  Normal HitTestMode on purpose: it SHOULD eat the click (it is the click).
+       * Unlocking restores the overlay (setLocked(false) → show) and the rail returns. */
+      if (this.locked) {
+        Button({ type: ButtonType.Circle }) { Text(this.style.iconUnlock).fontSize(20) }
+          .onClick(() => {
+            if (!this.gestureModel) return;
+            this.locked = false;
+            this.gestureModel.unlock();
+            this.model.setLocked(false);   /* 2.4: the overlay returns + re-arms */
+          })
+          .width(56).height(56)
+          .backgroundColor(this.style.chipBg)
+          .fontColor(Color.White)
       }
     }
     .width('100%').height('100%')

@@ -35,7 +35,7 @@ import { image } from '@kit.ImageKit';
 import { MediaOptions, PlayerCore, PlayerState, redactUrl } from './PlayerCore';
 import { PlayerKernel } from './PlayerKernel';
 import { resolveKernel } from './KernelRegistry';
-import { PanelModel, ControlPanel, ControlPanelCallbacks } from './ControlPanel';
+import { PanelModel, ControlPanel, ControlPanelCallbacks, QuickEntry } from './ControlPanel';
 import { MenuModel, MenuPanel, MenuEntry } from './MenuPanel';
 import { GestureModel, GestureLayer } from './GestureLayer';
 import { LoadingModel } from './UiSettings';
@@ -51,6 +51,8 @@ export interface PlayerViewCallbacks {
   onEvent?: (type: string, code: number, message: string) => void;
   onBack?: () => void;
   onFullscreen?: () => void;
+  onCast?: () => void;   /* player-ui-design 2.3 (D-design4): the host's cast mechanism — the
+                          * panel's header button fires it; the HAR supplies button + hook only */
 }
 
 /* The host's handle on a view it did not build.  ArkUI components cannot be called into from a
@@ -88,6 +90,9 @@ export struct PlayerView {
    * renders it.  Plain field (set once, like sourceOptions); null = the menu opens empty until
    * a host fills it (4.5's 画面比例 entry is the demo's first). */
   menuEntries: MenuEntry[] | null = null;
+  /* player-ui-design 2.2 (D-design3): the host's quick entries — bottom-row chips (mirroring
+   * menuEntries' host-supplied shape).  Plain field, host-set-once; null = no chips. */
+  quickEntries: QuickEntry[] | null = null;
   @Prop title: string = '';
   @Prop autoplay: boolean = true;
   @Prop showControls: boolean = true;
@@ -205,6 +210,7 @@ export struct PlayerView {
       },
       onScreenshot: () => { this.saveShot(); },
       onReplay: () => { this.replay(); },
+      onCast: () => { if (this.callbacks && this.callbacks.onCast) this.callbacks.onCast(); },
     };
     if (this.controller) {
       this.controller.play = () => { this.playOrOpen(); };
@@ -410,7 +416,7 @@ export struct PlayerView {
         GestureLayer({ model: this.gestures, style: this.style })
         ControlPanel({ model: this.panelModel, title: this.title, state: this.state,
           callbacks: this.panelCallbacks, style: this.style, gestureModel: this.gestures,
-          statusOf: () => { return this.core.status(); } })
+          quickEntries: this.quickEntries, statusOf: () => { return this.core.status(); } })
         /* 4.3: the menu rides ABOVE the panel in the Stack — the panel's tap target is always
          * present and would eat every sheet tap from beneath.  Opening hides the panel (see
          * onMore), so the sheet is the only overlay while it is up; taps outside the sheet fall

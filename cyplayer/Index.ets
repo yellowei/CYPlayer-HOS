@@ -222,7 +222,7 @@ export { registerKernel, resolveKernel, isKernelRegistered } from './src/main/et
 /* Task 3.1's control panel (ui-layer 控制面板) — the component and its testable model,
  * re-exported rather than mirrored (the rule the PlayerCore block above states). */
 export { PanelModel, ControlPanel } from './src/main/ets/ControlPanel';
-export type { ControlPanelCallbacks } from './src/main/ets/ControlPanel';
+export type { ControlPanelCallbacks, QuickEntry } from './src/main/ets/ControlPanel';
 
 /* Task 3.2's gesture layer (ui-layer 手势控制) — the component and its testable model,
  * re-exported on the same rule as the two blocks above. */
