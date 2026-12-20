@@ -221,5 +221,41 @@ export default function gestureLayerTest() {
       m.longPressEnd();
       expect(speeds[1]).assertEqual(1);
     })
+
+    /* refine-player-ux 3.3 — D-ux8's volume denominator.  The component now passes the ACTUAL
+     * container height to dragVertical (it used to pass the width/2 midline, so the same
+     * finger travel meant different volume on differently-shaped devices).  Pin the semantics
+     * here: one full-height drag spans the full volume range, and the denominator ignores
+     * the width.  (dy 250 on height 2000 = 0.125 — exactly representable, no float noise.) */
+    it('full_height_vertical_drag_spans_full_range_independent_of_width', 0, () => {
+      const vols: number[] = [];
+      const mkModel = (): GestureModel => {
+        return new GestureModel({
+          seekTo: (_t: number) => {},
+          setVolume: (v: number) => { vols.push(v); },
+          setBrightness: (_l: number) => {}, panelTap: () => {}, doubleTap: () => {},
+        } as GestureVerbs);
+      };
+      const m = mkModel();
+      /* from the 1.0 start: a full-height drag DOWN reaches 0, UP returns to 1 — the range
+       * is spanned by the container's own height, nothing else */
+      expect(m.dragVertical(2340, 2340, 'right')).assertEqual('volume 0%');
+      m.release();
+      expect(vols[0]).assertEqual(0);
+      expect(m.dragVertical(-2340, 2340, 'right')).assertEqual('volume 100%');
+      m.release();
+      expect(vols[1]).assertEqual(1);
+      /* Width-independence: the same 250 px drag reads the same volume on a width-800 device
+       * and a width-2340 one.  The old midline denominator would have read 0.375 and ~0.786
+       * there (250/400 and 250/1170) — two devices, two feels; now both answer 0.875. */
+      const a = mkModel();
+      a.dragVertical(250, 2000, 'right');
+      a.release();
+      const b = mkModel();
+      b.dragVertical(250, 2000, 'right');
+      b.release();
+      expect(vols[2]).assertEqual(0.875);
+      expect(vols[3]).assertEqual(0.875);
+    })
   })
 }

@@ -277,6 +277,13 @@ export struct GestureLayer {
                                             * "样式可经设置 API 定制" lands through UiSettings) */
   @State feedback: string = '';
   private midline: number = 0;
+  private containerHeight: number = 0;      /* the ACTUAL container height — 3.3 (D-ux8): the vertical
+                                    * drag's denominator, so one full-height drag = the full
+                                    * volume range on every device (the old midline denominator
+                                    * coupled the feel to the width).  Named containerHeight, NOT height: an @Component struct
+                                    * inherits CustomComponent's own 'height' property, and the
+                                    * first landing hit exactly that ('not assignable to the same
+                                    * property in base type CustomComponent') */
 
   aboutToAppear(): void {
     this.model.progressGesture = this.style.progressGesture;
@@ -312,7 +319,10 @@ export struct GestureLayer {
               if (e.fingerList.length === 0)
                 return;
               const side = e.fingerList[0].globalX > this.midline ? 'right' : 'left';
-              this.feedback = this.model.dragVertical(e.offsetY, this.midline, side);
+              /* D-ux8: the denominator is the container's HEIGHT, not the width/2 midline —
+               * the side detection above still reads the midline; only the sensitivity
+               * denominator changed (full-height drag = full range, device-independent). */
+              this.feedback = this.model.dragVertical(e.offsetY, this.containerHeight, side);
               this.model.release();   /* one-shot drags: the release IS the end */
             })
             .onActionCancel(() => { this.model.cancel(); })
@@ -361,6 +371,7 @@ export struct GestureLayer {
     .onAreaChange((_o: Area, n: Area) => {
       const s = n.width as number;
       this.midline = s / 2;   /* the spec's 左/右 halves are screen halves */
+      this.containerHeight = n.height as number;   /* 3.3 (D-ux8): the sensitivity denominator */
     })
   }
 }
