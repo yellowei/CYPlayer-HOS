@@ -488,6 +488,11 @@ export struct ControlPanel {
         /* 5.1 (D-ux1): the gradient scrim replaces the flat '#99000000' — vertical, top/bottom
          * dark → middle transparent; the stops are the typed file-scope array (see SCRIM_STOPS). */
         .linearGradient({ angle: 180, colors: SCRIM_STOPS })
+        /* 5.2: the show/hide motion — an opacity transition on the existing structure, enter and
+         * exit both (the if(this.visible) mount/unmount keeps its shape; the transition only
+         * animates what appears and disappears).  No new gesture verbs: the tap toggle still
+         * drives the model, the pixels just catch up smoothly instead of snapping. */
+        .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseInOut }))
       }
     }
     .width('100%').height('100%')
