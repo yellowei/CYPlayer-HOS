@@ -9,6 +9,11 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
 import { router } from '@kit.ArkUI';
+/* 4.5 (D-ux7): the engine side-effect import (the KernelFFmpeg page's mechanism, D4) — the
+ * registry's optionality default then resolves this page's PlayerView to kernel B, the kernel
+ * that HAS the mode knob (kernel A stores renderMode, AVPlayer exposes no such knob, so the
+ * 画面比例 entry could not change the picture's shape there).  The proof needs the knob. */
+import '@cy/harmonyos-ffmpeg';
 import { avVersion, depsReport, smbProbe, DepsReport, SmbProbeResult,
   playVideo, playbackStatus, setMode, stopVideo, setSpeed, clocks, ClocksResult,
   RENDER_MODE_LETTERBOX, RENDER_MODE_CROPFILL, RENDER_MODE_STRETCH,
@@ -310,6 +315,16 @@ struct Index {
             { title: '0.5×', icon: '', action: () => { setSpeed(0.5); } },
             { title: '1×', icon: '', action: () => { setSpeed(1.0); } },
             { title: '2×', icon: '', action: () => { setSpeed(2.0); } },
+          ] },
+          /* 4.5 (D-ux7): the aspect entry — the demo's proof of the per-instance mode path.
+           * The action rides the SETTINGS channel (viewCtrl.setRenderMode -> the core's
+           * setSetting -> 4.4's gate routes it by handle: a registry instance gets its own
+           * setModeH, the owner the legacy setMode), and keeps the page's playMode in step so
+           * the mode buttons below and the protocol regression share one truth. */
+          { title: '画面比例', icon: '▣', subTitle: '画面比例', subItems: [
+            { title: '自适应', icon: '', action: () => { this.playMode = RENDER_MODE_LETTERBOX; this.viewCtrl.setRenderMode(RENDER_MODE_LETTERBOX); } },
+            { title: '填充', icon: '', action: () => { this.playMode = RENDER_MODE_CROPFILL; this.viewCtrl.setRenderMode(RENDER_MODE_CROPFILL); } },
+            { title: '拉伸', icon: '', action: () => { this.playMode = RENDER_MODE_STRETCH; this.viewCtrl.setRenderMode(RENDER_MODE_STRETCH); } },
           ] },
         ],
         callbacks: {

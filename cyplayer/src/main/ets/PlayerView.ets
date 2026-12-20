@@ -62,6 +62,10 @@ export class PlayerViewController {
   stop: () => void = () => {};
   seekTo: (targetUs: number) => void = () => {};
   state: () => PlayerState = () => PlayerState.Idle;
+  /* 4.5 (D-ux7): the aspect entry's verb — it rides the per-instance SETTINGS channel
+   * (4.4's gate routes it: a registry instance's own handle gets setModeH, the owner the
+   * legacy setMode).  The host writes into the instance the same way the menu does. */
+  setRenderMode: (mode: number) => void = () => {};
 }
 
 /* The RGB fallback is a PROCESS-level callback with an instance field (native's shape), so the
@@ -208,6 +212,9 @@ export struct PlayerView {
       this.controller.stop = () => { this.close(); };
       this.controller.seekTo = (targetUs: number) => { this.core.seek(targetUs); };
       this.controller.state = () => { return this.core.getState(); };
+      /* 4.5 (D-ux7): the aspect entry's verb — the settings channel, so 4.4's gate routes it
+       * (registry instance -> its own handle; owner -> the legacy verb). */
+      this.controller.setRenderMode = (mode: number) => { this.core.setSetting('renderMode', mode); };
     }
   }
 
