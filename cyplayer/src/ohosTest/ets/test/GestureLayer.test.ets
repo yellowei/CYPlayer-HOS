@@ -18,6 +18,12 @@ import { describe, it, expect } from '@ohos/hypium';
 import { GestureModel } from '../../../../Index';
 import { GestureVerbs } from '../../../../Index';
 
+/* player-ui-design 4.3 needs the clock: the confirmation toast auto-fades on the model's own
+ * ~1 s timer, so the test settles past it (same local helper every other test file carries). */
+function settle(ms: number): Promise<void> {
+  return new Promise<void>((resolve) => setTimeout(() => resolve(), ms));
+}
+
 export default function gestureLayerTest() {
   describe('GestureLayer', () => {
     it('swipe_moves_progress_by_the_swipe_amount', 0, () => {
@@ -306,6 +312,63 @@ export default function gestureLayerTest() {
       m.activity();                                   /* unwired: must not throw */
       m.tap();                                        /* the center path still answers */
       expect(m.locked).assertFalse();
+    })
+
+    /* player-ui-design 4.1 (D-design7) — the zone double-tap used to fire seekTo and set NO
+     * feedback, so the flash was silent.  Now the zone names the step on the side it happened. */
+    it('zone_double_tap_flashes_the_step_on_that_side', 0, () => {
+      const seeks: number[] = [];
+      const m = new GestureModel({
+        seekTo: (t: number) => { seeks.push(t); },
+        setVolume: (_v: number) => {}, setBrightness: (_l: number) => {},
+        panelTap: () => {}, doubleTap: () => {},
+      } as GestureVerbs);
+      m.setStatus(20000000, 30000000);
+      m.doubleTap(100, 900);                 /* left zone: x < w/3 */
+      expect(m.feedback).assertEqual('⏪ 10 秒');
+      expect(seeks[0]).assertEqual(10000000);   /* 20 s − 10 s step */
+      m.doubleTap(800, 900);                 /* right zone: x > 2w/3 */
+      expect(m.feedback).assertEqual('⏩ 10 秒');
+      expect(seeks[1]).assertEqual(30000000);   /* 20 s + 10 s step */
+      /* The center still delegates to the host's double-tap (no zone flash). */
+      let dbl: number = 0;
+      const m2 = new GestureModel({
+        seekTo: (_t: number) => {}, setVolume: (_v: number) => {},
+        setBrightness: (_l: number) => {}, panelTap: () => {}, doubleTap: () => { dbl++; },
+      } as GestureVerbs);
+      m2.doubleTap(450, 900);                /* center zone */
+      expect(dbl).assertEqual(1);
+    })
+
+    /* player-ui-design 4.2 (D-design7) — the 快进中 flag renders from the model's speedBoosted:
+     * the hold sets it, the lift clears it. */
+    it('long_press_sets_the_speed_flag_and_release_clears_it', 0, () => {
+      const speeds: number[] = [];
+      const m = new GestureModel({
+        seekTo: (_t: number) => {}, setVolume: (_v: number) => {},
+        setBrightness: (_l: number) => {}, panelTap: () => {}, doubleTap: () => {},
+        setSpeed: (s: number) => { speeds.push(s); },
+      } as GestureVerbs);
+      expect(m.speedBoosted).assertFalse();
+      m.longPress();
+      expect(m.speedBoosted).assertTrue();          /* the flag shows while held */
+      expect(speeds[0]).assertEqual(m.longPressSpeed);   /* the boost verb fired */
+      m.longPressEnd();
+      expect(m.speedBoosted).assertFalse();         /* gone on the lift */
+      expect(speeds[1]).assertEqual(1.0);           /* restored to normal speed */
+    })
+
+    /* player-ui-design 4.3 (D-design7) — the confirmation toast auto-fades after ~1 s with no
+     * following gesture; the model owns the timer so the fade is testable, not just visible. */
+    it('confirmation_toast_appears_and_auto_fades', 0, async () => {
+      const m = new GestureModel({
+        seekTo: (_t: number) => {}, setVolume: (_v: number) => {},
+        setBrightness: (_l: number) => {}, panelTap: () => {}, doubleTap: () => {},
+      } as GestureVerbs);
+      m.confirm('锁定');
+      expect(m.toastText).assertEqual('锁定');        /* the toast appears */
+      await settle(1200);
+      expect(m.toastText).assertEqual('');            /* auto-faded, no gesture followed */
     })
   })
 }

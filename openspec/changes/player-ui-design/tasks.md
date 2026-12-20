@@ -48,14 +48,14 @@ interaction skeleton. Stacking order: `refine-player-ux` archives BEFORE `player
 
 ## 4. Feedback shapes — D-design7
 
-- [ ] 4.1 Zone flash: a zone double-tap (left/right) flashes a radial hint on that side ("⏪ 10 秒" /
+- [x] 4.1 Zone flash: a zone double-tap (left/right) flashes a radial hint on that side ("⏪ 10 秒" /
   "⏩ 10 秒") — today the zone seek fires `verbs.seekTo` and sets NO feedback. `GestureModel.doubleTap`
   gains zone feedback; the component renders the zone flash (HitTestMode.None). Verify:
   GestureLayer.test — a zone double-tap produces the zone feedback string; on device the flash shows.
-- [ ] 4.2 Speed flag: a top pill ("2.0x 快进中") shows while the long-press boost is held, fades on
+- [x] 4.2 Speed flag: a top pill ("2.0x 快进中") shows while the long-press boost is held, fades on
   release. The model already tracks `speedBoosted`; the component renders the flag. Verify:
   GestureLayer.test — a long press shows the speed flag; on device it shows over the picture.
-- [ ] 4.3 Toast (auto-fade): transient confirmations (锁定/倍速切换/清晰度切换) render as auto-fading
+- [x] 4.3 Toast (auto-fade): transient confirmations (锁定/倍速切换/清晰度切换) render as auto-fading
   toasts, replacing the sticky centered label FOR confirmations (gesture feedback like
   volume/brightness keeps tracking the finger). New behavior: the toast auto-fades after ~1 s.
   Verify: GestureLayer.test — a confirmation toast appears and auto-fades without a following

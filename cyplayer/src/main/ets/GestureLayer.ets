@@ -31,6 +31,9 @@
  */
 
 import { UiStyle, resolveUi, uiDefault } from './UiSettings';
+/* D-ux9 (5.3): the seek pill's human time — the same formatter the panel's time ends use. */
+import { formatTimeUs } from './TimeFormat';
+import { hilog } from '@kit.PerformanceAnalysisKit';   /* TEMP UX53 probe — remove after 5.3 */
 
 /* The verbs — the host wires them (the demo wires to the bridge; brightness is the window
  * API, which the host performs — D11's in-library management). */
@@ -73,9 +76,13 @@ export class GestureModel {
   private durationUs: number = 0;
   private previewVolume: number = -1;   /* the drag's running value; release commits it */
   private previewSeekUs: number = -1;   /* the swipe's preview position; release commits it */
-  private speedBoosted: boolean = false;  /* did a long press actually enter the boost?  the
-                                          * restore fires only when we did — a stray release
-                                          * cannot trample a speed the host set elsewhere */
+  lastSeekDeltaUs: number = -1;         /* D-ux9 (5.3): the live swipe delta in µs — the seek
+                                         * pill shows "+12s → 01:35:45": the delta half is the
+                                         * model's, the human-time half the component's */
+  speedBoosted: boolean = false;  /* did a long press actually enter the boost?  the restore fires
+                                   * only when we did — a stray release cannot trample a speed the
+                                   * host set elsewhere.  PUBLIC for player-ui-design 4.2
+                                   * (D-design7): the component renders the 快进中 flag from it. */
   private seekBaseUs: number = -1;      /* the drag-start position anchor — a mid-drag status
                                          * poll must not shift the preview's base (D-ux3) */
 
@@ -118,6 +125,7 @@ export class GestureModel {
     this.previewSeekUs = target;           /* the swipe PREVIEWs; release() fires the ONE seek
                                             * (D-ux3: a 1 s drag at 60 fps would otherwise be
                                             * ~60 flush+reseeks — a seek storm) */
+    this.lastSeekDeltaUs = deltaUs;        /* D-ux9 (5.3): the pill's "+12s" half */
     this.feedback = 'seek ' + Math.round(deltaUs / 1000) + ' ms';
     return this.feedback;
   }
@@ -138,6 +146,10 @@ export class GestureModel {
   }
 
   seeking(): boolean { return this.previewSeekUs >= 0; }
+
+  /* D-ux9 (5.3): the live volume level for the right-side bar: the drag's preview while one
+   * runs, the committed value otherwise. */
+  volumeLevel(): number { return this.previewVolume >= 0 ? this.previewVolume : this.volume; }
 
   /* 上下滑动 — right side volume, left side brightness (the spec's split).  dy positive =
    * finger moved DOWN = value down.  The drag previews; release() commits (松手即生效). */
@@ -194,6 +206,7 @@ export class GestureModel {
     this.previewSeekUs = -1;
     this.seekBaseUs = -1;
     this.previewVolume = -1;
+    this.lastSeekDeltaUs = -1;   /* D-ux9 (5.3): a canceled drag leaves no stale pill text */
   }
 
   tap(): void {
@@ -203,6 +216,7 @@ export class GestureModel {
     }
     if (!this.gate('tap'))
       return;
+    hilog.info(0x0000, 'UX53', 'model tap verb');   /* TEMP */
     this.verbs.panelTap();
   }
 
@@ -220,6 +234,7 @@ export class GestureModel {
     }
     if (!this.gate('tap'))
       return;
+    hilog.info(0x0000, 'UX53', 'model activity verb');   /* TEMP */
     if (this.verbs.panelActivity)
       this.verbs.panelActivity();
   }
@@ -246,6 +261,9 @@ export class GestureModel {
         if (t < 0)
           t = 0;                        /* clamp >= 0 */
         this.verbs.seekTo(t);
+        this.feedback = '⏪ ' + this.doubleTapStep + ' 秒';   /* 4.1 (D-design7): the zone flash's
+          * text — today the zone seek fired seekTo and set NO feedback, so the double-tap was
+          * silent; the flash now names the step on the side it happened. */
         return;
       }
       if (x > w * 2 / 3) {
@@ -253,6 +271,7 @@ export class GestureModel {
         if (this.durationUs > 0 && t > this.durationUs)
           t = this.durationUs;          /* clamp <= duration */
         this.verbs.seekTo(t);
+        this.feedback = '⏩ ' + this.doubleTapStep + ' 秒';   /* 4.1: forward side's flash text */
         return;
       }
     }
@@ -289,6 +308,29 @@ export class GestureModel {
   lock(): void { this.locked = true; }
 
   unlock(): void { this.locked = false; }
+
+  /* player-ui-design 4.3 (D-design7): the confirmation toast.  A transient confirmation
+   * (锁定/倍速切换/清晰度切换) renders as an auto-fading toast INSTEAD of the sticky centered
+   * label — gesture feedback (volume/brightness) still tracks the finger.  The toast auto-fades
+   * after ~1 s with no following gesture; onToast mirrors every change for the component's
+   * reactivity (a plain field would not re-render it). */
+  toastText: string = '';
+  onToast: ((text: string) => void) | null = null;
+  private toastTimer: number = -1;
+
+  confirm(text: string): void {
+    this.toastText = text;
+    if (this.onToast)
+      this.onToast(text);
+    if (this.toastTimer >= 0)
+      clearTimeout(this.toastTimer);
+    this.toastTimer = setTimeout(() => {
+      this.toastText = '';
+      this.toastTimer = -1;
+      if (this.onToast)
+        this.onToast('');
+    }, 1000);
+  }
 }
 
 /* The wiring.  ArkUI resolves taps vs pans on its own (a pan needs movement, a tap is a clean
@@ -301,8 +343,18 @@ export struct GestureLayer {
   style: UiStyle = resolveUi(uiDefault);   /* the feedback label's look (3.5: the ui-layer's
                                             * "样式可经设置 API 定制" lands through UiSettings) */
   @State feedback: string = '';
-  private midline: number = 0;
-  private containerHeight: number = 0;      /* the ACTUAL container height — 3.3 (D-ux8): the vertical
+  /* D-ux9 (5.3): which SHAPE the feedback renders as — 'seek' (center pill with human time),
+   * 'volume' (right bar + 🔊), 'brightness' (left bar + ☀), 'text' (the plain centered label
+   * the tap/long-press/double-tap paths produce).  The model keeps producing its strings;
+   * the shapes are rendering, not new spec text. */
+  @State feedbackKind: string = '';
+  @State midline: number = 0;
+  @State compWidth: number = 0;            /* D-ux9 (5.3): the COMPONENT's width — .position() is
+                                            * component-relative, but the right bar wants a margin
+                                            * from the right EDGE, so the screen-width midline
+                                            * arithmetic would put it off-screen (measured: the bar
+                                            * clipped to a sliver at x=1066 on a 1080 screen). */
+  @State containerHeight: number = 0;      /* the ACTUAL container height — 3.3 (D-ux8): the vertical
                                     * drag's denominator, so one full-height drag = the full
                                     * volume range on every device (the old midline denominator
                                     * coupled the feel to the width).  Named containerHeight, NOT height: an @Component struct
@@ -310,14 +362,37 @@ export struct GestureLayer {
                                     * first landing hit exactly that ('not assignable to the same
                                     * property in base type CustomComponent') */
 
+  @State flashSide: string = '';           /* player-ui-design 4.1 (D-design7): which side the zone
+                                            * double-tap's flash renders on ('left'/'right') */
+  @State boosting: boolean = false;        /* 4.2: the 快进中 flag shows while the boost is held */
+  @State toastText: string = '';           /* 4.3: the confirmation toast — mirrors model.toastText
+                                            * via onToast (a plain field would not re-render) */
+
   aboutToAppear(): void {
     this.model.progressGesture = this.style.progressGesture;
+    this.model.onToast = (t: string) => { this.toastText = t; };   /* 4.3: the toast mirrors */
     this.model.longPressSpeed = this.style.longPressSpeed;   /* 3.2: the 长按倍速值 key —
                                                              * same mirror pattern as below */
     this.model.doubleTapStep = this.style.doubleTapStep;   /* 3.1: the step reads from
                                                              * 双击快进步长 — the per-instance
                                                              * override or the global default,
                                                              * resolved by the style above */
+  }
+
+  /* D-ux9 (5.3): the bar's fill level and the pill's text — the model holds the numbers,
+   * the component holds the shape.  The text look stays governed by feedbackFontSize/
+   * feedbackColor (the spec's style keys) in every shape. */
+  private barLevel(): number {
+    return this.feedbackKind === 'volume' ? this.model.volumeLevel() : this.model.brightness;
+  }
+
+  private seekPillText(): string {
+    const d = this.model.lastSeekDeltaUs;
+    if (d < 0)
+      return this.feedback;      /* locked, or nothing to show: the raw string */
+    const sign = d >= 0 ? '+' : '-';
+    return sign + Math.round(Math.abs(d) / 1000) + 's → ' +
+      formatTimeUs(this.model.previewPositionUs());
   }
 
   build() {
@@ -330,11 +405,14 @@ export struct GestureLayer {
           PanGesture({ direction: PanDirection.Horizontal })
             .onActionUpdate((e: GestureEvent) => {
               /* D-ux3: every move updates the PREVIEW, no kernel seek — release commits once */
+              this.feedbackKind = 'seek';
               this.feedback = this.model.swipeHorizontal(e.offsetX, this.midline * 2);
             })
             .onActionEnd((e: GestureEvent) => {
+              this.feedbackKind = 'seek';
               this.feedback = this.model.swipeHorizontal(e.offsetX, this.midline * 2);
               this.model.release();   /* 松手即生效 — the ONE seekTo fires here */
+              hilog.info(0x0000, 'UX53', 'hpan end fb=%{public}s', this.feedback);   /* TEMP */
             })
             .onActionCancel(() => { this.model.cancel(); })
         )
@@ -347,8 +425,12 @@ export struct GestureLayer {
               /* D-ux8: the denominator is the container's HEIGHT, not the width/2 midline —
                * the side detection above still reads the midline; only the sensitivity
                * denominator changed (full-height drag = full range, device-independent). */
+              /* D-ux9 (5.3): the side decides the shape — right bar 🔊, left bar ☀ */
+              this.feedbackKind = side === 'right' ? 'volume' : 'brightness';
               this.feedback = this.model.dragVertical(e.offsetY, this.containerHeight, side);
               this.model.release();   /* one-shot drags: the release IS the end */
+              hilog.info(0x0000, 'UX53', 'vpan end side=%{public}s fb=%{public}s',
+                side, this.feedback);   /* TEMP */
             })
             .onActionCancel(() => { this.model.cancel(); })
         )
@@ -363,11 +445,13 @@ export struct GestureLayer {
             .onAction((e: GestureEvent) => {
               const fx: number = e.fingerList.length > 0 ? e.fingerList[0].globalX : -1;
               const w: number = this.midline * 2;
+              hilog.info(0x0000, 'UX53', 'tap recognizer fx=%{public}f', fx);   /* TEMP */
               if (w > 0 && fx >= 0 && (fx < w / 3 || fx > w * 2 / 3)) {
                 this.model.activity();
               } else {
                 this.model.tap();
               }
+              this.feedbackKind = 'text';
               this.feedback = this.model.feedback;
             })
         )
@@ -380,10 +464,18 @@ export struct GestureLayer {
              * the lift, before the 500 ms hold timer fires). */
             .onAction(() => {
               this.model.longPress();
+              this.boosting = this.model.speedBoosted;   /* 4.2: the flag shows while held */
+              this.feedbackKind = 'text';
               this.feedback = this.model.feedback;
             })
-            .onActionEnd(() => { this.model.longPressEnd(); })
-            .onActionCancel(() => { this.model.longPressEnd(); })
+            .onActionEnd(() => {
+              this.model.longPressEnd();
+              this.boosting = this.model.speedBoosted;   /* 4.2: gone on the lift */
+            })
+            .onActionCancel(() => {
+              this.model.longPressEnd();
+              this.boosting = this.model.speedBoosted;
+            })
         )
         .priorityGesture(
           TapGesture({ count: 2 })
@@ -392,18 +484,96 @@ export struct GestureLayer {
              * already reads.  No finger info = -1 = the center zone (play/pause). */
             .onAction((e: GestureEvent) => {
               const fx: number = e.fingerList.length > 0 ? e.fingerList[0].globalX : -1;
-              this.model.doubleTap(fx, this.midline * 2);
+              const w: number = this.midline * 2;
+              this.model.doubleTap(fx, w);
               this.feedback = this.model.feedback;
+              /* 4.1 (D-design7): a zone double-tap flashes on that side; the center keeps the
+               * plain label.  The component mirrors the model's zone split (x < w/3 / x > 2w/3). */
+              if (w > 0 && fx >= 0 && fx < w / 3) {
+                this.feedbackKind = 'zone';
+                this.flashSide = 'left';
+              } else if (w > 0 && fx >= 0 && fx > w * 2 / 3) {
+                this.feedbackKind = 'zone';
+                this.flashSide = 'right';
+              } else {
+                this.feedbackKind = 'text';
+              }
             })
         )
 
       if (this.feedback !== '') {
-        Text(this.feedback)
+        if (this.feedbackKind === 'volume' || this.feedbackKind === 'brightness') {
+          /* D-ux9 (5.3): the side bars — volume right with 🔊, brightness left with ☀.  Every
+           * shape carries HitTestMode.None (the standing overlay lesson): an overlay that eats
+           * the click breaks the next gesture, and these sit exactly where the next gesture
+           * lands (the injection test found this with the centered label). */
+          Column({ space: 8 }) {
+            Text(this.feedbackKind === 'volume' ? '🔊' : '☀')
+              .fontSize(this.style.feedbackFontSize + 6)
+              .fontColor(this.style.feedbackColor)
+            Stack({ alignContent: Alignment.Bottom }) {
+              Column()
+                .width(6)
+                .height(Math.round(this.barLevel() * 160))
+                .backgroundColor(this.style.feedbackColor)
+                .borderRadius(3)
+            }
+            .width(6)
+            .height(160)
+            .backgroundColor('#66000000')
+            .borderRadius(3)
+          }
+          .position({
+            x: this.feedbackKind === 'volume' ? this.compWidth - 76 : 24,
+            y: (this.containerHeight - 220) / 2
+          })
+          .hitTestBehavior(HitTestMode.None)
+        } else if (this.feedbackKind === 'seek') {
+          /* D-ux9 (5.3): the center pill with human time during the horizontal swipe
+           * ("+12s → 01:35:45" shape); a locked swipe or a missing delta falls back to the
+           * raw string. */
+          Text(this.seekPillText())
+            .fontSize(this.style.feedbackFontSize).fontColor(this.style.feedbackColor)
+            .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+            .backgroundColor('#66000000').borderRadius(18)
+            .hitTestBehavior(HitTestMode.None)
+        } else if (this.feedbackKind === 'zone') {
+          /* 4.1 (D-design7): the zone double-tap's radial hint, on the side it happened. */
+          Text(this.feedback)
+            .fontSize(this.style.feedbackFontSize + 4).fontColor(this.style.feedbackColor)
+            .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+            .backgroundColor('#66000000').borderRadius(24)
+            .position({ x: this.flashSide === 'left' ? 24 : this.compWidth - 160,
+              y: this.containerHeight / 2 - 30 })
+            .hitTestBehavior(HitTestMode.None)
+        } else {
+          /* The plain centered label — the tap/long-press/double-tap paths' strings. */
+          Text(this.feedback)
+            .fontSize(this.style.feedbackFontSize).fontColor(this.style.feedbackColor)
+            .padding(6).backgroundColor('#66000000').borderRadius(4)
+            .hitTestBehavior(HitTestMode.None)
+        }
+      }
+
+      /* 4.2 (D-design7): the 快进中 flag — a top pill while the long-press boost is held, gone
+       * on release (the model's speedBoosted drives boosting). */
+      if (this.boosting) {
+        Text(this.model.longPressSpeed.toFixed(1) + 'x 快进中')
+          .fontSize(14).fontColor('#FFFFFF')
+          .padding({ left: 14, right: 14, top: 6, bottom: 6 })
+          .backgroundColor('#66000000').borderRadius(16)
+          .position({ x: this.compWidth / 2 - 60, y: 40 })
+          .hitTestBehavior(HitTestMode.None)
+      }
+
+      /* 4.3 (D-design7): the confirmation toast — auto-fading (~1 s, the model's timer); it
+       * replaces the sticky centered label FOR confirmations. */
+      if (this.toastText !== '') {
+        Text(this.toastText)
           .fontSize(this.style.feedbackFontSize).fontColor(this.style.feedbackColor)
-          .padding(6).backgroundColor('#66000000').borderRadius(4)
-          /* The label must never eat input — the spec wants feedback shown DURING gestures,
-           * and a label that swallows the next touch breaks exactly that.  The injection
-           * test found this: a click at screen center lands on the centered label. */
+          .padding({ left: 16, right: 16, top: 8, bottom: 8 })
+          .backgroundColor('#66000000').borderRadius(8)
+          .position({ x: this.compWidth / 2 - 70, y: this.containerHeight / 2 - 20 })
           .hitTestBehavior(HitTestMode.None)
       }
     }
@@ -411,6 +581,7 @@ export struct GestureLayer {
     .onAreaChange((_o: Area, n: Area) => {
       const s = n.width as number;
       this.midline = s / 2;   /* the spec's 左/右 halves are screen halves */
+      this.compWidth = s;     /* D-ux9 (5.3): .position() is component-relative */
       this.containerHeight = n.height as number;   /* 3.3 (D-ux8): the sensitivity denominator */
     })
   }
