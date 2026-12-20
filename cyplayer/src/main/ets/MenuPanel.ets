@@ -33,6 +33,12 @@ export interface MenuSubItem {
   action: () => void;
 }
 
+/* player-ui-design 3.1 (D-design6): the presentation vocabulary the design adds on top of the
+ * data-driven menu — 'tabs' makes the FIRST level a persistent tab bar (the selected entry's
+ * sub-items render beneath it); 'chips'/'grid' render an entry's sub-items as a pill row /
+ * episode grid (3.2); 'rows' (default) is today's look. */
+export type MenuLayout = 'tabs' | 'chips' | 'grid' | 'rows';
+
 export interface MenuEntry {
   title: string;
   icon: string;
@@ -42,6 +48,8 @@ export interface MenuEntry {
   subTitle?: string;            /* the second level's top title (带顶部标题) */
   requires?: string;            /* task 5.2 (the shared-UI gate): the capability key the
                                    * instance must answer true — else the entry is hidden */
+  layout?: MenuLayout;          /* player-ui-design 3.1 (D-design6): how this entry presents —
+                                   * see MenuLayout.  Default 'rows' = today's look. */
 }
 
 export interface MenuSlider {
@@ -65,6 +73,17 @@ export class MenuModel {
 
   toggleOpen(): void {
     this.open = !this.open;
+    if (this.onOpenChange)
+      this.onOpenChange(this.open);
+  }
+
+  /* player-ui-design 3.1 (D-design6): open the sheet AT a tab — 2.2's quick entries use this
+   * (a 倍速 quick entry opens the menu with the 倍速 tab already selected).  In tabs mode
+   * openIndex is the SELECTED tab (the bar stays visible); in rows mode it is the drill-down
+   * level (the first level hides) — the same field, the component reads it per mode. */
+  openAt(tabIndex: number): void {
+    this.open = true;
+    this.openIndex = tabIndex;
     if (this.onOpenChange)
       this.onOpenChange(this.open);
   }
@@ -182,9 +201,56 @@ export struct MenuPanel {
     }
   }
 
+  /* player-ui-design 3.1 (D-design6): is the first level a tabbed sheet?  The host marks the
+   * first-level entries layout='tabs'; the panel then renders them as a persistent tab bar with
+   * the selected entry's sub-items beneath (instead of the row list / drill-down). */
+  private isTabsFirstLevel(): boolean {
+    const v = this.model.visibleEntries();
+    return v.length > 0 && v[0].layout === 'tabs';
+  }
+
   build() {
     Column() {
-      if (this.openIndex < 0) {
+      if (this.isTabsFirstLevel()) {
+        /* D-design6: the first level is a persistent horizontal tab bar; the selected entry's
+         * sub-items render beneath it (the tabbed sheet — the tabs stay visible while you pick).
+         * On device this decides persistent-vs-drill-down; the fallback (drill-down) is the rows
+         * path below, reached when the entries are not marked 'tabs'. */
+        Row() {
+          ForEach(this.model.visibleEntries(), (e: MenuEntry, i: number) => {
+            Column() {
+              Text(e.icon).fontSize(16)
+              Text(e.title).fontSize(13).margin({ top: 2 })
+            }
+            .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+            .backgroundColor(this.openIndex === i ? this.style.activeBg : '#00000000')
+            .onClick(() => {
+              this.model.click(i);
+              this.openIndex = this.model.openIndex;
+              this.current = this.model.currentLevel();
+            })
+          }, (e: MenuEntry, i: number) => 't' + i)
+        }
+        .width('100%')
+        .justifyContent(FlexAlign.Start)
+
+        if (this.openIndex >= 0) {
+          /* the selected tab's sub-items, beneath the bar */
+          ForEach(this.model.visibleEntries()[this.openIndex].subItems ?? [], (s: MenuSubItem, i: number) => {
+            Row() {
+              Text(s.icon).fontSize(16).margin({ right: 8 })
+              Text(s.title).fontSize(15).layoutWeight(1)
+            }
+            .width('100%').padding(12)
+            .onClick(() => {
+              const r = this.model.clickSub(this.openIndex, i);
+              this.current = this.model.currentLevel();
+              if (r === 'fired')
+                this.model.toggleOpen();
+            })
+          }, (s: MenuSubItem, i: number) => 'ts' + i)
+        }
+      } else if (this.openIndex < 0) {
         ForEach(this.model.visibleEntries(), (e: MenuEntry, i: number) => {
           Row() {
             Text(e.icon).fontSize(16).margin({ right: 8 })

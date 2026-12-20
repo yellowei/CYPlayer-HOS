@@ -35,7 +35,7 @@ interaction skeleton. Stacking order: `refine-player-ux` archives BEFORE `player
 
 ## 3. Menu presentation — D-design6
 
-- [ ] 3.1 Layout metadata + tabs first level (D-design6): `MenuEntry` gains
+- [x] 3.1 Layout metadata + tabs first level (D-design6): `MenuEntry` gains
   `layout?: 'tabs'|'chips'|'grid'|'rows'` (default `rows` = today's look). A first level with
   `layout='tabs'` renders as a persistent horizontal tab bar with the selected entry's sub-items
   beneath (the design's tabbed sheet); the drill-down fallback (tabs = first level, entering hides

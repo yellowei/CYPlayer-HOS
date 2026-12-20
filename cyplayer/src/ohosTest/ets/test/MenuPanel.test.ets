@@ -106,5 +106,35 @@ export default function menuPanelTest() {
       expect(fired.join(',')).assertEqual('80');
       expect(m.slider ? m.slider.value : -1).assertEqual(80);
     })
+
+    /* player-ui-design 3.1 (D-design6) — the tabs first level: the host marks the first-level
+     * entries layout='tabs', and MenuModel.openAt(tabIndex) opens the sheet AT a tab (2.2's
+     * quick entries use it — a 倍速 quick entry opens the menu with the 倍速 tab selected).
+     * The model's half: openAt selects the tab (openIndex) and opens; the selected entry's
+     * sub-items are the content beneath.  The component's half (tab bar + content beneath) is
+     * verified by hand in the demo; on-device decides persistent-vs-drill-down (tasks.md). */
+    it('a_tabs_first_level_opens_at_a_tab_with_its_content_beneath', 0, () => {
+      const m = new MenuModel();
+      const entries: MenuEntry[] = [
+        { title: '倍速', icon: '⏩', layout: 'tabs', subItems: [
+          { title: '0.5×', icon: '', action: () => {} },
+          { title: '1.0×', icon: '', action: () => {} },
+        ] },
+        { title: '选集', icon: '📺', layout: 'tabs', subItems: [
+          { title: '第 1 集', icon: '', action: () => {} },
+        ] },
+      ];
+      m.setEntries(entries);
+      expect(m.openIndex).assertEqual(-1);                 /* first level, nothing selected yet */
+      m.openAt(0);                                         /* the quick entry opens at the 倍速 tab */
+      expect(m.open).assertTrue();
+      expect(m.openIndex).assertEqual(0);                  /* the tab is selected */
+      const sel = m.visibleEntries()[m.openIndex];         /* the content beneath = the tab's sub-items */
+      expect(sel.title).assertEqual('倍速');
+      expect(sel.subItems ? sel.subItems.length : 0).assertEqual(2);
+      m.openAt(1);                                         /* switching tabs re-selects */
+      expect(m.openIndex).assertEqual(1);
+      expect(m.visibleEntries()[m.openIndex].title).assertEqual('选集');
+    })
   })
 }
