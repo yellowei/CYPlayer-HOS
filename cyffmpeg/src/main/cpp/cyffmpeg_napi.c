@@ -854,6 +854,40 @@ static napi_value setMode(napi_env env, napi_callback_info info) {
   return NULL;
 }
 
+/* Task 4.4 (D-ux7): the per-instance mode verb + its reader.  The legacy setMode reaches the
+ * owner's renderer only (xcomp's slot 0); setModeH scopes the change to the instance's own
+ * handle — the field survives unbind, the renderer is re-fed on bind.  modeH answers the
+ * instance's current mode (-1 = no such instance). */
+static napi_value setModeH(napi_env env, napi_callback_info info) {
+  size_t argc = 2;
+  napi_value argv[2];
+  int32_t handle, mode;
+
+  napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
+  if (argc < 2 || napi_get_value_int32(env, argv[0], &handle) != napi_ok ||
+      napi_get_value_int32(env, argv[1], &mode) != napi_ok) {
+    napi_throw_error(env, NULL, "setModeH(handle: number, mode: number)");
+    return NULL;
+  }
+  playback_set_mode_h(handle, mode);
+  return NULL;
+}
+
+static napi_value modeH(napi_env env, napi_callback_info info) {
+  size_t argc = 1;
+  napi_value argv[1];
+  napi_value out;
+  int32_t handle;
+
+  napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
+  if (argc < 1 || napi_get_value_int32(env, argv[0], &handle) != napi_ok) {
+    napi_throw_error(env, NULL, "modeH(handle: number)");
+    return NULL;
+  }
+  napi_create_int32(env, playback_mode_h(handle), &out);
+  return out;
+}
+
 static napi_value stopVideo(napi_env env, napi_callback_info info) {
   (void)info;
   playback_stop();   /* joins the playback thread — a local file never blocks long there */
@@ -1779,6 +1813,8 @@ static napi_value Init(napi_env env, napi_value exports) {
     { "stopH", NULL, stopH, NULL, NULL, NULL, napi_default, NULL },
     { "destroyInstance", NULL, destroyH, NULL, NULL, NULL, napi_default, NULL },
     { "setSpeedH", NULL, setSpeedH, NULL, NULL, NULL, napi_default, NULL },
+    { "setModeH",  NULL, setModeH,  NULL, NULL, NULL, napi_default, NULL },
+    { "modeH",     NULL, modeH,     NULL, NULL, NULL, napi_default, NULL },
     { "setVolumeH", NULL, setVolumeH, NULL, NULL, NULL, napi_default, NULL },
     { "seekH", NULL, seekH, NULL, NULL, NULL, napi_default, NULL },
     { "selectAudioTrackH", NULL, selectAudioTrackH, NULL, NULL, NULL, napi_default, NULL },

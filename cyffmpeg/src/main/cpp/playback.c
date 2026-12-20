@@ -105,6 +105,9 @@ struct playback {
                                      * verb asks this to answer from the live path */
   int force_fallback;            /* task 6.2 test hook: even yuv420p takes the RGB path (playback.h) */
   int render_flip;               /* 1 = mirror V in the renderer (playback_set_render_flip) */
+  int mode;                      /* task 4.4 (D-ux7): this instance's render mode — the field is
+                                  * the instance's (survives unbind like speed/volume); the
+                                  * renderer's mode is applied from it on bind and on set */
   volatile int shot_req;
   pthread_mutex_t shot_m;
   unsigned char *shot_px;         /* malloc'd RGBA, as glReadPixels answered it (bottom-up) */
@@ -147,6 +150,8 @@ static void init_defaults(struct playback *p) {
   p->audio_index = -1;
   p->volume = 1.0;
   p->speed = 1.0;
+  p->mode = 0;                   /* task 4.4: LETTERBOX — the renderer's calloc'd default, so the
+                                  * field and the renderer agree before anyone sets anything */
   p->shot_req = 0;               /* task 5.5: no shot pending (0 = none — no sentinel needed) */
   pthread_mutex_init(&p->shot_m, NULL);   /* the struct's zero is not a valid mutex — init here
                                            * (the 3.6 sentinel lesson reads the same way) */
@@ -219,6 +224,10 @@ int playback_bind(int handle, const char *surface_id, int w, int h, char *err, s
    * here — the renderer did not exist when the setter ran. */
   if (r && p->render_flip)
     renderer_set_flip(r, 1);
+  /* Task 4.4: the mode lands here the same way — the renderer died on the last unbind (the
+   * survival boundary), the field on the instance did not. */
+  if (r)
+    renderer_set_mode(r, p->mode);
   return 0;
 }
 
@@ -1075,7 +1084,9 @@ int playback_is_preparing(int handle) {
 
 /* Task 2.7's play — the prepared -> playing edge: start the audio path, start the thread.
  * The renderer is optional here (headless); if one exists its mode is whatever
- * playback_set_mode last set (the demo's) — mode is the renderer's, not the instance's. */
+ * playback_set_mode / playback_set_mode_h last set — and since task 4.4 that ask is ALSO the
+ * instance's own field (bind re-applies it onto the renderer it creates, so the mode survives
+ * the recycle boundary like speed/volume do). */
 static int play_core(struct playback *p, char *err, size_t errlen) {
   err[0] = '\0';
   if (!p || !p->prepared) {
@@ -1138,6 +1149,8 @@ int playback_start(const char *url, int stream_index, int mode, char *err, size_
   }
   if (playback_prepare(url, stream_index, NULL, err, errlen) != 0)
     return -1;
+  if (g_pb)
+    g_pb->mode = mode;   /* task 4.4: the field follows the renderer */
   renderer_set_mode(r, mode);
   return playback_play(err, errlen);
 }
@@ -1173,8 +1186,36 @@ void playback_resume_h(int handle) { resume_core(resolve(handle)); }
 void playback_set_mode(int mode) {
   struct renderer *r = xcomp_renderer();
   OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "playback: set mode %{public}d", mode);
+  if (g_pb)
+    g_pb->mode = mode;   /* task 4.4: the field follows the renderer — bind re-applies it */
   if (r)
     renderer_set_mode(r, mode);
+}
+
+/* Task 4.4 (D-ux7): the per-instance mode verb.  The field is the instance's (it survives
+ * unbind — the renderer does not); the renderer gets it now if it exists, and bind re-applies
+ * the field if it does not.  The default-slot fallback for the pre-bind edge is the same shape
+ * playback_set_render_flip uses (an unbound instance still draws through the default slot —
+ * the loop's own fallback — so its mode must reach that renderer too). */
+void playback_set_mode_h(int handle, int mode) {
+  struct playback *p = resolve(handle);
+  struct renderer *r;
+
+  if (!p)
+    return;
+  p->mode = mode;
+  r = p->r ? p->r : xcomp_renderer();
+  OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
+               "playback: set mode %{public}d on instance %{public}d", mode, handle);
+  if (r)
+    renderer_set_mode(r, mode);
+}
+
+/* Task 4.4: the instance's current mode — the host reads it (the demo's aspect entry marks the
+ * current selection with it; -1 = no such instance). */
+int playback_mode_h(int handle) {
+  struct playback *p = resolve(handle);
+  return p ? p->mode : -1;
 }
 
 /* Tear the resources down; the struct itself survives for a registry instance (the instance

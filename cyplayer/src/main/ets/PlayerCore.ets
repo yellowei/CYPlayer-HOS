@@ -441,9 +441,8 @@ export class PlayerCore implements PlayerKernel {
 
   /* Apply to native where a primitive exists — task 4.2 routes this by handle: the registry's
    * instances apply their own settings (the spec's 实例设置互不覆盖), the legacy default (the
-   * nativeOwner, handle 0) keeps the legacy verbs.  renderMode stays nativeOwner-only (no
-   * per-instance mode verb yet; the spec's isolation scenario is speed).  The rest are stored;
-   * the pipeline that consumes them is 2.8's (header note). */
+   * nativeOwner, handle 0) keeps the legacy verbs.  The rest are stored; the pipeline that
+   * consumes them is 2.8's (header note). */
   private applySetting(key: string, value: number | boolean | string): void {
     if (key === 'speed' && this.machine.getState() !== PlayerState.Idle) {
       if (this.handle !== 0)
@@ -451,8 +450,18 @@ export class PlayerCore implements PlayerKernel {
       else if (this === nativeOwner)
         native.setSpeed(value as number);
     }
-    if (key === 'renderMode' && this === nativeOwner)
-      native.setMode(value as number);
+    /* Task 4.4 (D-ux7): the mode gate was nativeOwner-only because mode lived on the renderer
+     * (xcomp's slot 0) and only the owner could reach it.  A registry instance now has its own
+     * mode verb: the override is written HERE (machine.setOverride in setSetting — the
+     * instance's own field) and native.setModeH scopes the change to this instance's handle
+     * (the native field survives unbind; bind re-feeds the renderer).  The owner keeps the
+     * legacy verb; a handle-0 non-owner stores the override and applies it when it owns. */
+    if (key === 'renderMode') {
+      if (this.handle !== 0)
+        native.setModeH(this.handle, value as number);
+      else if (this === nativeOwner)
+        native.setMode(value as number);
+    }
     /* Task 3.2 (D5): renderFlip rides the settings channel — the V-flip is a surface fact the
      * kernel applies per handle (the emulator's GL stack draws the quad upside down; real
      * devices do not — PlayerView's header states the platform fact). */

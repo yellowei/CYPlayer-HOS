@@ -92,6 +92,32 @@ export default function multiInstanceTest() {
       a.stop(); a.destroy(); b.stop(); b.destroy();
     })
 
+    it('rendermode_isolated_per_instance', 0, async () => {
+      /* Task 4.4 (D-ux7): mode was reachable only through the owner's legacy verb — a second
+       * instance's renderMode change did nothing.  Now the registry instance has its own verb:
+       * the change moves THAT instance's mode and leaves the owner's alone.  The owner is the
+       * handle-0 nativeOwner (prepare claims it, stop releases it); the second binds its own
+       * surface — its own renderer — and plays, so the verb lands on a live renderer too. */
+      const path = await stage('listfixture.mkv');
+      const owner = new PlayerCore();
+      const second = new PlayerCore();
+      const sb = recorder.testSurfaces.b;
+      expect(await waitFor(() => sb.id !== '', 20000)).assertTrue();
+      owner.prepare(path, 0);            /* claims nativeOwner — g_pb exists, mode 0 (LETTERBOX) */
+      second.bind(sb.id, sb.w, sb.h);    /* handle 1+ — its own renderer (the registry's) */
+      second.prepare(path, 0);
+      second.play();                     /* live path: the loop draws through the instance's renderer */
+      await settle(1000);
+      expect(native.modeH(0)).assertEqual(0);          /* the owner starts at LETTERBOX */
+      second.setSetting('renderMode', 2);              /* STRETCH — scoped to its own handle */
+      await settle(500);
+      expect(native.modeH(second.handle)).assertEqual(2);  /* that instance's mode MOVED */
+      expect(native.modeH(0)).assertEqual(0);               /* the owner's did not */
+      second.stop();
+      second.destroy();
+      owner.stop();                   /* the handle-0 stop releases nativeOwner — no pollution */
+    })
+
     it('survival_boundary_position_survives_unbind', 0, async () => {
       const path = await stage('golden-audio2.mkv');   /* two audio tracks — the track case */
       const p = new PlayerCore();

@@ -195,6 +195,12 @@ export function audioSpike(): AudioSpikeResult;
 export function registerXComponent(surfaceId: string, width: number, height: number): void;
 export function playVideo(url: string, streamIndex: number, mode: number): void;
 export function setMode(mode: number): void;
+/* Task 4.4 (D-ux7): the per-instance mode verb — setModeH scopes the change to the instance's
+ * own handle (the field survives unbind, the same list as speed/volume; bind re-feeds the
+ * renderer).  modeH answers the instance's current mode (-1 = no such instance) — the host reads
+ * it (the demo's aspect entry marks the current selection with it). */
+export function setModeH(handle: number, mode: number): void;
+export function modeH(handle: number): number;
 export function stopVideo(): void;
 
 /* Task 2.5's RGB fallback bridge: the callback runs on the JS thread once per frame whose format

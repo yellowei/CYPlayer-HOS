@@ -131,6 +131,16 @@ int playback_start(const char *url, int stream_index, int mode, char *err, size_
  * frame uses it. */
 void playback_set_mode(int mode);
 
+/* Task 4.4 (D-ux7): the per-instance mode verb.  Mode used to be reachable only through the
+ * owner's legacy verb (xcomp's slot-0 renderer); a registry instance now carries its OWN mode —
+ * the field is the instance's (it survives unbind, the same survival list as speed/volume), the
+ * verb applies it to the instance's renderer (falling back to the default slot for the pre-bind
+ * edge — the same shape as playback_set_render_flip), and bind re-applies the field onto the
+ * renderer it creates.  modeH answers the instance's current mode (-1 = no such instance) — the
+ * host reads it (the demo's aspect entry marks the current selection with it). */
+void playback_set_mode_h(int handle, int mode);
+int  playback_mode_h(int handle);
+
 /* The RGB fallback path (task 2.5, D4's "回退路径用 ArkUI Image + PixelMap"): a frame whose
  * format is not yuv420p is converted to RGBA (swscale) and handed to this sink — the UI layer
  * displays it.  The per-frame copy to the UI layer is the fallback's cost; the YUV main path is
