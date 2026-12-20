@@ -302,6 +302,16 @@ struct Index {
       PlayerView({ src: this.viewSrc, streamIndex: this.playStream,
         title: 'golden.mp4', autoplay: false, showControls: true,
         defaultInstance: true, controller: this.viewCtrl,
+        /* 4.3: the host-supplied menu — the spec's 更多设置面板（数据驱动）shape: the page
+         * builds the entries, the view owns the model.  4.5 adds the 画面比例 entry here. */
+        menuEntries: [
+          { title: '回到开头', icon: '⏮', action: () => { this.viewCtrl.seekTo(0); } },
+          { title: '倍速', icon: '▶', subTitle: '播放倍速', subItems: [
+            { title: '0.5×', icon: '', action: () => { setSpeed(0.5); } },
+            { title: '1×', icon: '', action: () => { setSpeed(1.0); } },
+            { title: '2×', icon: '', action: () => { setSpeed(2.0); } },
+          ] },
+        ],
         callbacks: {
           onBack: () => { hilog.info(DOMAIN, TAG, 'panel: back'); },
           onFullscreen: () => { hilog.info(DOMAIN, TAG, 'panel: fullscreen'); },

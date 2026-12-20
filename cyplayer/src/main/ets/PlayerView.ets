@@ -36,6 +36,7 @@ import { MediaOptions, PlayerCore, PlayerState, redactUrl } from './PlayerCore';
 import { PlayerKernel } from './PlayerKernel';
 import { resolveKernel } from './KernelRegistry';
 import { PanelModel, ControlPanel, ControlPanelCallbacks } from './ControlPanel';
+import { MenuModel, MenuPanel, MenuEntry } from './MenuPanel';
 import { GestureModel, GestureLayer } from './GestureLayer';
 import { LoadingModel } from './UiSettings';
 import { LoadingIndicator } from './LoadingIndicator';
@@ -78,6 +79,11 @@ export struct PlayerView {
   /* Task 5.3: credentials/switch injection for this source, so src can stay clean enough to
    * log and display.  Plain (not @Prop): a host sets it once, next to src. */
   sourceOptions: MediaOptions = {};
+  /* 4.3: the host-supplied menu entries — the spec's 更多设置面板（数据驱动）shape: the HOST
+   * builds the first level from an array (标题 + 图标 + 点击动作), the view owns the model that
+   * renders it.  Plain field (set once, like sourceOptions); null = the menu opens empty until
+   * a host fills it (4.5's 画面比例 entry is the demo's first). */
+  menuEntries: MenuEntry[] | null = null;
   @Prop title: string = '';
   @Prop autoplay: boolean = true;
   @Prop showControls: boolean = true;
@@ -88,6 +94,9 @@ export struct PlayerView {
   callbacks: PlayerViewCallbacks | null = null;
 
   @State state: number = PlayerState.Idle as number;
+  /* 4.3: the menu's render mirror — MenuModel.open is the authority (the more button's path and
+   * the test drive it), this @State is what ArkUI re-renders on. */
+  @State menuOpen: boolean = false;
   @State errLine: string = '';
   @State fallbackPix: image.PixelMap | null = null;
   @State showFallback: boolean = false;
@@ -99,6 +108,11 @@ export struct PlayerView {
   private core: PlayerKernel = resolveKernel(this.kernel);
   private ctrl: XComponentController = new XComponentController();
   private panelModel: PanelModel = new PanelModel();
+  /* 4.3: the view OWNS the menu model — the more button's dead onMore finally has something to
+   * open.  The host supplies entries (menuEntries); the view supplies the model, the open state
+   * and the panel step-aside (the panel's tap target is always present and would eat the
+   * sheet's taps, so opening the menu hides the panel first). */
+  private menu: MenuModel = new MenuModel();
   private gestures: GestureModel = new GestureModel();
   private loading: LoadingModel = new LoadingModel();
   private subs: SubtitleModel = new SubtitleModel();
@@ -166,10 +180,25 @@ export struct PlayerView {
                                                                     * re-arms the panel, no flash */
     });
     this.style = resolveUi(uiDefault);
+    /* 4.3: host entries land in the owned model; the open state mirrors into @State so the
+     * sheet re-renders whether the open came from the more button or from a leaf action
+     * closing the menu (MenuPanel's row onClick calls toggleOpen too). */
+    if (this.menuEntries)
+      this.menu.setEntries(this.menuEntries);
+    this.menu.onOpenChange = (o: boolean) => { this.menuOpen = o; };
     this.panelCallbacks = {
       onPlayPause: () => { this.togglePlayPause(); },
       onBack: () => { if (this.callbacks && this.callbacks.onBack) this.callbacks.onBack(); },
-      onMore: () => { /* the data-driven menu is the host's (3.3's model, 4.1 keeps it out) */ },
+      onMore: () => {
+        /* 4.3: the dead end is wired.  Toggle the owned model; opening hides the panel so the
+         * sheet's rows receive taps (the panel's tap target Column is always present and sits
+         * over the sheet's area otherwise).  The mirror rides onOpenChange; menuOpen re-renders. */
+        this.menu.toggleOpen();
+        hilog.info(DOMAIN, TAG, '%{public}s onMore -> open=%{public}s entries=%{public}d',
+          this.viewTag, this.menu.open.toString(), this.menu.entries.length);
+        if (this.menu.open)
+          this.panelModel.hide();
+      },
       onScreenshot: () => { this.saveShot(); },
       onReplay: () => { this.replay(); },
     };
@@ -375,6 +404,13 @@ export struct PlayerView {
         ControlPanel({ model: this.panelModel, title: this.title, state: this.state,
           callbacks: this.panelCallbacks, style: this.style, gestureModel: this.gestures,
           statusOf: () => { return this.core.status(); } })
+        /* 4.3: the menu rides ABOVE the panel in the Stack — the panel's tap target is always
+         * present and would eat every sheet tap from beneath.  Opening hides the panel (see
+         * onMore), so the sheet is the only overlay while it is up; taps outside the sheet fall
+         * through to the tap target (the sheet Column is content-sized: Visibility.None while
+         * closed removes it from hit-testing entirely).  Position is the Stack's default
+         * (centered card); D11's bottom-sheet/side placement is a 5.x follow-up. */
+        MenuPanel({ model: this.menu, visible: this.menuOpen, style: this.style })
         LoadingIndicator({ model: this.loading, style: this.style })
         SubtitleView({ model: this.subs })
       }

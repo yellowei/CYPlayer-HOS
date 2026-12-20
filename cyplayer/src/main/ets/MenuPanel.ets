@@ -55,8 +55,19 @@ export class MenuModel {
   entries: MenuEntry[] = [];
   slider: MenuSlider | null = null;
   openIndex: number = -1;              /* -1 = first level; >= 0 = inside that entry's sub-items */
+  /* refine-player-ux 4.3: the open state now lives HERE, not only in a host's @State — the
+   * more button's path (PlayerView's onMore) flips it, and the test drives the same call the
+   * component's more button ends up making.  onOpenChange mirrors it for hosts that render. */
+  open: boolean = false;
+  onOpenChange: ((open: boolean) => void) | null = null;
   private currentCb: (() => number) | null = null;   /* settings-api: the last-selected index */
   private kernelCaps: KernelCaps | null = null;      /* task 5.2: the gate's answer (null = no gate) */
+
+  toggleOpen(): void {
+    this.open = !this.open;
+    if (this.onOpenChange)
+      this.onOpenChange(this.open);
+  }
 
   setEntries(entries: MenuEntry[]): void { this.entries = entries; }
   setSlider(slider: MenuSlider | null): void { this.slider = slider; }
@@ -104,11 +115,16 @@ export class MenuModel {
     return '';
   }
 
-  clickSub(index: number, subIndex: number): void {
+  /* Returns 'fired' when a sub-item's action ran — the component closes the sheet on that
+   * (4.3: 即时生效 then 收起, the VLC shape).  '' = nothing to fire. */
+  clickSub(index: number, subIndex: number): string {
     const e = this.visibleEntries()[index];
     const s = e && e.subItems ? e.subItems[subIndex] : null;
-    if (s && s.action)
+    if (s && s.action) {
       s.action();
+      return 'fired';
+    }
+    return '';
   }
 
   back(): void { this.openIndex = -1; }
@@ -131,7 +147,11 @@ export struct MenuPanel {
   @State openIndex: number = -1;
   @State current: number = -1;
   @State sliderValue: number = 0;
-  visible: boolean = false;
+  /* 4.3: @Prop, not plain — a plain member's value updates on parent re-render but does NOT
+   * put the child back on the re-render path, so the visibility attribute below would stay
+   * frozen at None (measured on device 2026-12-20: the menu opened in state, the sheet never
+   * rendered).  @Prop syncs parent -> child AND re-renders. */
+  @Prop visible: boolean = false;
   /* Task 3.4 (D11): the same split as the control panel — the tracker is the model's, @State
    * mirrors it, the pixels read the layout.  The panel's half of the reflow is its SHAPE: the
    * bottom sheet it has always been on xs/sm, a fixed-width right-side panel from md up (the
@@ -174,9 +194,11 @@ export struct MenuPanel {
           }
           .width('100%').padding(12)
           .onClick(() => {
-            this.model.click(i);
+            const r = this.model.click(i);
             this.openIndex = this.model.openIndex;
             this.current = this.model.currentLevel();
+            if (r === 'fired')
+              this.model.toggleOpen();   /* 4.3: leaf fires → the sheet folds away */
           })
         }, (e: MenuEntry, i: number) => 'e' + i)
       } else {
@@ -190,7 +212,12 @@ export struct MenuPanel {
             Text(s.title).fontSize(15).layoutWeight(1)
           }
           .width('100%').padding(12)
-          .onClick(() => { this.model.clickSub(this.openIndex, i); this.current = this.model.currentLevel(); })
+          .onClick(() => {
+            const r = this.model.clickSub(this.openIndex, i);
+            this.current = this.model.currentLevel();
+            if (r === 'fired')
+              this.model.toggleOpen();   /* 4.3: sub-item fires → the sheet folds away too */
+          })
         }, (s: MenuSubItem, i: number) => 's' + i)
         Text('‹ 返回').fontSize(14).padding(12).onClick(() => {
           this.model.back();

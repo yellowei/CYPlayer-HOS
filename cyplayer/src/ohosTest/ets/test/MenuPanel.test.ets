@@ -60,6 +60,43 @@ export default function menuPanelTest() {
       expect(m.currentLevel()).assertEqual(1);              /* the host's answer moved with it */
     })
 
+    /* refine-player-ux 4.3 — the dead onMore is wired: PlayerView owns a MenuModel and the
+     * panel's more button opens it.  The wiring's model-level shape (the component mirrors it):
+     * toggleOpen flips the model's open state and fires onOpenChange (the host's @State render
+     * mirror); a leaf's action folding the sheet away (即时生效 then 收起) is the same
+     * toggleOpen call from the row's onClick. */
+    it('more_opens_the_model_and_host_entries_render', 0, () => {
+      const entries: MenuEntry[] = [
+        { title: '回到开头', icon: '⏮', action: () => {} },
+        { title: '倍速', icon: '▶', subTitle: '播放倍速', subItems: [
+          { title: '1×', icon: '', action: () => {} },
+        ] },
+      ];
+      const m = new MenuModel();
+      let mirrored: boolean = false;
+      m.onOpenChange = (o: boolean) => { mirrored = o; };
+      m.setEntries(entries);
+      /* Tap more — the same call PlayerView's onMore makes. */
+      m.toggleOpen();
+      expect(m.open).assertTrue();                 /* 点击更多 → the model opens */
+      expect(mirrored).assertTrue();               /* the host's render mirror fired */
+      /* The entries RENDER FROM HOST-SUPPLIED DATA — the model renders what it is GIVEN. */
+      const vis = m.visibleEntries();
+      expect(vis.length).assertEqual(2);
+      expect(vis[0].title).assertEqual('回到开头');
+      expect(vis[1].title).assertEqual('倍速');
+      /* A leaf's action fires AND folds the sheet away (the row's onClick calls toggleOpen). */
+      expect(m.click(0)).assertEqual('fired');
+      m.toggleOpen();                              /* fold-away */
+      expect(m.open).assertFalse();
+      expect(mirrored).assertFalse();
+      /* Tap more again — reopens; second level: a sub-item fires and returns 'fired'. */
+      m.toggleOpen();
+      expect(m.open).assertTrue();
+      m.click(1);                                  /* enter the sub-items */
+      expect(m.clickSub(1, 0)).assertEqual('fired');
+    })
+
     it('the_slider_area_fires_the_host_on_change', 0, () => {
       const fired: number[] = [];
       const m = new MenuModel();

@@ -9,7 +9,7 @@
  * (the panel rides the XComponent; tap, watch it hide at 3 s, tap, watch it return).
  */
 import { describe, it, expect } from '@ohos/hypium';
-import { PanelModel, GestureModel, GestureVerbs } from '../../../../Index';
+import { PanelModel, MenuModel, GestureModel, GestureVerbs } from '../../../../Index';
 
 function settle(ms: number): Promise<void> {
   return new Promise<void>((resolve) => setTimeout(() => resolve(), ms));
@@ -46,6 +46,30 @@ export default function controlPanelTest() {
       m.show();
       m.tap();                                  /* the toggle's other edge (单击切换显隐) */
       expect(m.visible).assertFalse();
+      m.dispose();
+    })
+
+    /* refine-player-ux 4.3 — the more button's contract at the model level (the component's
+     * onClick runs `activity()` then `callbacks.onMore()`; PlayerView's onMore toggles the
+     * owned MenuModel and steps the panel aside when opening — the panel's always-present tap
+     * target would eat the sheet's taps otherwise).  The test drives the same calls the
+     * component's more button ends up making. */
+    it('more_opens_the_menu_and_steps_the_panel_aside', 0, () => {
+      const m = new PanelModel(100);
+      const menu = new MenuModel();
+      menu.setEntries([{ title: 'x', icon: 'x', action: () => {} }]);
+      const onMore = (): void => {
+        menu.toggleOpen();
+        if (menu.open)
+          m.hide();
+      };
+      m.show();
+      expect(m.visible).assertTrue();
+      onMore();                                    /* the more button's path */
+      expect(menu.open).assertTrue();              /* 点击更多 → 菜单打开 */
+      expect(m.visible).assertFalse();             /* the panel steps aside */
+      onMore();
+      expect(menu.open).assertFalse();             /* toggle closes again */
       m.dispose();
     })
 
