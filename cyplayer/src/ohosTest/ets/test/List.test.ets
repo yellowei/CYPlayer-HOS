@@ -2,6 +2,7 @@ import stateMachineTest from './StateMachine.test';
 import ffmainTest from './FfMain.test';
 import claritySwitchTest from './ClaritySwitch.test';
 import controlPanelTest from './ControlPanel.test';
+import panelStickyTest from './PanelSticky.test';
 import gestureLayerTest from './GestureLayer.test';
 import seekPreviewTest from './SeekPreview.test';
 import gestureInjectionTest from './GestureInjection.test';
@@ -48,6 +49,10 @@ export default function testsuite() {
   claritySwitchTest();
   // Task 3.1's panel logic is pure ArkTS (ControlPanel.ets's split) — no native, no rendering.
   controlPanelTest();
+  // refine-player-ux 4.1 (D-ux4): the pause-sticky panel scenarios — pure PanelModel logic,
+  // same placement rule as the panel's: before Settings gets to be last, and before
+  // UiSettings.test can move the global default these tests read at construction.
+  panelStickyTest();
   // Task 3.2's gesture logic is pure ArkTS too (GestureLayer.ets's split) — same placement
   // rule as the panel's: before Settings, which gets to be last.
   gestureLayerTest();

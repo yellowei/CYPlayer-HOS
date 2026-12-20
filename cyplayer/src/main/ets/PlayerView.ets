@@ -122,6 +122,9 @@ export struct PlayerView {
     this.installFallbackSink();
     this.core.onStateChange((s: PlayerState) => {
       this.state = s as number;
+      /* D-ux4 (4.1): the playback state flows into the panel — while paused, arm() stops
+       * scheduling the hide (sticky on); on resume the next activity() re-arms. */
+      this.panelModel.setPlaying(s === PlayerState.Playing);
       hilog.info(DOMAIN, TAG, '%{public}s state -> %{public}s', this.viewTag, s.toString());
       if (this.callbacks && this.callbacks.onStateChange)
         this.callbacks.onStateChange(s);

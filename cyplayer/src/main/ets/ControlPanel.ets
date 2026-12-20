@@ -47,10 +47,35 @@ export class PanelModel {
   visible: boolean = false;
   private timeoutMs: number;
   private timer: number = -1;
+  /* D-ux4 (refine-player-ux 4.1): the playback-state input.  `playing` defaults true — a host
+   * that never calls setPlaying() behaves exactly as before 4.1.  The stickiness is gated by
+   * the settings key panelStayOnPause (暂停期间面板不自动隐藏开关, default on): off restores
+   * the pre-4.1 behavior — the panel auto-hides even while paused. */
+  private playing: boolean = true;
+  private stayOnPause: boolean;
   onVisibleChange: ((visible: boolean) => void) | null = null;
 
-  constructor(timeoutMs: number = 3000) {
+  constructor(timeoutMs: number = 3000, stayOnPause?: boolean) {
     this.timeoutMs = timeoutMs;
+    this.stayOnPause = stayOnPause === undefined ? resolveUi(uiDefault).panelStayOnPause
+      : stayOnPause;
+  }
+
+  /* The playback-state input: while paused (sticky on), arm() does not schedule the hide.
+   * Pausing CANCELS a pending hide — the panel was shown and armed while playing; the pause
+   * kills the countdown so the panel stays.  Resume does not arm: the next activity() re-arms
+   * (the spec's 恢复播放后超时规则重新生效), so resuming does not start a 3 s countdown under
+   * a user who is just watching. */
+  setPlaying(playing: boolean): void {
+    if (this.playing === playing)
+      return;
+    this.playing = playing;
+    /* Sticky: a hide scheduled during playing dies with the pause.  Gated on stayOnPause —
+     * with the switch off, pausing must not touch the timer (the pre-4.1 behavior: the panel
+     * auto-hides even while paused).  Device-measured 2026-12-20: an ungated cancel made the
+     * sticky-off test pass pause-sticky through the back door. */
+    if (!playing && this.stayOnPause)
+      this.cancel();
   }
 
   show(): void {
@@ -87,6 +112,10 @@ export class PanelModel {
 
   private arm(): void {
     this.cancel();
+    /* D-ux4: paused + sticky -> the panel stays, no hide is scheduled.  (Resume does not arm
+     * here — the next activity() re-arms; see setPlaying's doc.) */
+    if (!this.playing && this.stayOnPause)
+      return;
     this.timer = setTimeout(() => {
       this.timer = -1;
       this.setVisible(false);
