@@ -75,7 +75,7 @@ interaction skeleton. Stacking order: `refine-player-ux` archives BEFORE `player
   cast entry + 选集 grid as the tester-facing proof (same pattern as refine 4.5's aspect entry).
   Verify: build the demo HAP; on device the panel shows the design look, quick entries render and open
   the sheet at the right tab, cast fires, the 选集 grid renders.
-- [ ] 6.2 Full-suite regression: `./scripts/build.ps1 test`, then run the full cyplayer@ohosTest
+- [x] 6.2 Full-suite regression: `./scripts/build.ps1 test`, then run the full cyplayer@ohosTest
   suite — the existing panel/gesture/menu/settings/injection classes stay green alongside the new
   ones. Verify: the suite is green; record any device-vs-emulator branch facts encountered.
 

@@ -35,6 +35,10 @@ const EXPECTED: string[] = [
   'GestureLayer', 'GestureModel',
   'MenuPanel', 'MenuModel',
   'LoadingIndicator', 'LoadingModel', 'resolveUi', 'uiDefault', 'setUiDefault', 'isUiKey', 'UI_KEYS',
+  /* refine-player-ux 2.1 (D-ux3) exported it without this list moving in the same commit — the
+   * player-ui-design 6.2 full-suite regression caught it (extra:[formatTimeUs]).  Pinned now;
+   * the doc's table row landed in the same commit, which is the review this header asks for. */
+  'formatTimeUs',
   'SubtitleView', 'SubtitleModel',
   'BreakpointTracker', 'breakpointForWidth', 'layoutFor', 'controlRowMinWidthVp',
   'BP_BOUNDARIES', 'BP_TIER_MIN', 'attachBreakpoint',

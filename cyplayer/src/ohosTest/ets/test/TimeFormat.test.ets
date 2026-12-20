@@ -23,7 +23,7 @@ export default function timeFormatTest() {
     it('formats_one_hour_plus_as_hh_mm_ss', 0, () => {
       expect(formatTimeUs(3600000000)).assertEqual('01:00:00');  /* exactly one hour */
       expect(formatTimeUs(5025000000)).assertEqual('01:23:45');  /* the design's position example */
-      expect(formatTimeUs(7525000000)).assertEqual('02:05:10');  /* the design's total example */
+      expect(formatTimeUs(7510000000)).assertEqual('02:05:10');  /* the design's total example: 7510 s.  The 6.2 full-suite run caught 7525000000 (= 7525 s = 02:05:25) here — the formatter was right, the input was the typo */
       expect(formatTimeUs(86399000000)).assertEqual('23:59:59'); /* the day's last second */
     })
 

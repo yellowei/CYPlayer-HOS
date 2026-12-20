@@ -816,7 +816,7 @@ item**（视口只放得下 1 个）。10 路解码抢不到 100 ms 的 `SYNC_BU
 下表逐项与 `Index.ets` 的导出清单一致（`sdk-consumer` 3.2 的验收口径）。
 
 这条口径从 2026-12-05 起由测试守：`ohosTest` 的 `PublicSurface.test.ets` 读模块命名空间，
-与文档这六张表的 58 个运行期名逐个比对，多一个少一个都红；同一支测试还断言
+与文档这六张表的 66 个运行期名逐个比对，多一个少一个都红；同一支测试还断言
 `ffmpegCommand`、`decodeStream`、`setForceFallback` 不在公共面上。跑法：
 
 ```
@@ -877,6 +877,7 @@ hdc shell "aa test -b com.yellowei.player -m cyplayer_test -s unittest OpenHarmo
 | `GestureLayer` / `GestureModel` / `GestureVerbs` / `GestureGate` | 手势层（单击、双击、横向 seek、左侧亮度、右侧音量） |
 | `MenuPanel` / `MenuModel` / `MenuEntry` / `MenuSubItem` / `MenuSlider` | 更多设置面板（数据驱动） |
 | `LoadingIndicator` / `LoadingModel` / `resolveUi` / `uiDefault` / `setUiDefault` / `isUiKey` / `UI_KEYS` / `UiStyle` | 加载态与可定制的外观项 |
+| `formatTimeUs` | 纯时间格式化器（refine-player-ux 2.1，D-ux3）：µs → 可读时间（`01:23:45` 形状），时长未知给 `--:--`；面板两端与 seek 预览气泡消费它 |
 | `SubtitleView` / `SubtitleModel` | 字幕渲染与事件模型 |
 | `BreakpointTracker` / `breakpointForWidth` / `layoutFor` / `controlRowMinWidthVp` / `BP_BOUNDARIES` / `BP_TIER_MIN` / `BreakpointTier` / `LayoutPanel` / `attachBreakpoint` | 响应式断点（sm/md/lg 三档与面板布局） |
 | `VisibilityModel` / `VisibilityCb` | 可见性模型：喂给"滚动即播/即停"的边沿事件 |
@@ -1465,3 +1466,34 @@ import '@cy/harmonyos-ffmpeg';
 引擎包再导出一份给直驱引擎的消费方。`.so` 二进制作物只随引擎包（全装画像）；只装画像里
 播放器包的 `.so` 依赖只解析 types（HAR 内自带），内核 A 走系统 AVPlayer 不需要二进制。
 
+## 模拟器全套回归（player-ui-design 任务 6.2）— 2026-12-20，模拟器 `cyplayer`
+
+player-ui-design 变更的第一次全套运行：`aa test -b com.yellowei.player -m cyplayer_test
+-s unittest OpenHarmonyTestRunner -s timeout 1800000`，107 支测试全跑。首跑两处红，都是测试侧
+（库零改动），修后全绿：
+
+- `PublicSurface.exports_exactly_the_documented_list`——refine-player-ux 2.1 导出 `formatTimeUs`
+  时没有同 commit 移动钉住的清单；测试抓住了它（`extra:[formatTimeUs]`），正是它头注释要的
+  review。清单、文档表与计数（58 → 66）在修复 commit 里一起动。
+- `ListScene.recycle_cycles_come_back_to_baseline`——本模拟器上 FD 保持率实测 10 周期涨 78
+  （7.8/周期），对 2026-10-31 定向实测的 ~6/周期：保持率不是常数。模拟器上限改为 8/周期 +
+  边距 12。
+- `TimeFormat.formats_one_hour_plus_as_hh_mm_ss`——测试喂 7525000000 µs（= 7525 s = 02:05:25）
+  却钉设计稿的 total 示例 02:05:10（= 7510 s）。输入是笔误，格式化器是对的。
+
+本次运行走到的设备/模拟器分支事实（specs 引用的分支表）：
+
+| 条款 | 真机 | 模拟器（本次） |
+| --- | --- | --- |
+| 回收/RSS 周期（ListScene） | 100 | 10 |
+| RSS 周期（RssTiers） | 20 | 10 |
+| FD 保持上限 | device-pending（严格回基线措辞） | 8/周期 + 12；实测 10 周期 78 |
+| 线程/上下文增长 | 平台期 +4 / +2 | 同一平台期形式（≤ 6 / ≤ 2） |
+| RSS 条款 | 对单周期上限断言 | 只记录（VM 回收噪声主导） |
+| MultiInstance 时钟底条款（3 处） | 断言 | 只记录（"the VM clock floor"） |
+
+操作事实（这次会话用代价换的）：模拟器崩溃或重启后**开机即锁**——锁屏下 `aa test` 会让
+keyguard 在 ~150 ms 内杀掉 TestAbility，runner 报 -2（`TestAbility onDestroy unexpectedly!`）；
+跑前必须 `power-shell wakeup` + 上滑解锁。跑中途再锁无害（ability 转后台仍存活）。模拟器进程
+也可能中途整个死掉——hdc target 从 `hdc list targets` 消失；用 `Emulator.exe -start cyplayer`
+重启（~50 s 见到 target）。
