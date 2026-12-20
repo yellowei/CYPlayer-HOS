@@ -1496,4 +1496,11 @@ player-ui-design 变更的第一次全套运行：`aa test -b com.yellowei.playe
 keyguard 在 ~150 ms 内杀掉 TestAbility，runner 报 -2（`TestAbility onDestroy unexpectedly!`）；
 跑前必须 `power-shell wakeup` + 上滑解锁。跑中途再锁无害（ability 转后台仍存活）。模拟器进程
 也可能中途整个死掉——hdc target 从 `hdc list targets` 消失；用 `Emulator.exe -start cyplayer`
-重启（~50 s 见到 target）。
+重启（~50 s 见到 target）。崩溃后重启时 `Emulator.exe` 可能秒退：crash-service 持有恢复态时
+新实例起不来，等它退出再启动即可。
+
+refine-player-ux 5.3 的三形状 on-device 目检留在设备侧（模拟器取证被场地争用挡了三次）：
+list demo 页的列表滚动吃掉垂直 pan；kernel A 页在 preparing 期间 pause-sticky 把面板钉开、
+全幅面板吃掉所有触摸；跑完一轮后小艺输入法同意链还会抢前台（三连快照字节相同即是信号）。
+命中测试那一半已自动化（`volume_overlay_does_not_eat_the_next_click`：音量条显示时点它的
+条带，panelActivity 必须 > 0）。

@@ -130,5 +130,28 @@ export default function gestureInjectionTest() {
                    Math.round(d.height / 2));
       expect(recorder.taps).assertEqual(0);            /* zone single-tap -> activity, not tap */
     })
+
+    /* refine-player-ux 5.3 (D-ux9) — the standing overlay lesson, automated.  The side bars sit
+     * exactly where the next gesture lands (the injection test found this with the centered
+     * label), so an overlay without HitTestMode.None eats the click that follows it.  Show the
+     * volume bar (right-edge swipe), then click THROUGH its strip: the single-tap path must
+     * still be delivered (panelActivity > 0, taps 0 — the zone routing), which it is not if the
+     * bar swallowed the touch. */
+    it('volume_overlay_does_not_eat_the_next_click', 0, async () => {
+      resetRecorder();
+      const d = screen();
+      expect(d.densityPixels > 1 && d.densityPixels < 6 ? '' : 'densityPixels off scale: ' + d.densityPixels)
+        .assertEqual('');                               /* guards a vacuous pass below */
+      const x = Math.round(d.width * 0.75);
+      await inject('uitest uiInput swipe ' + x + ' ' + Math.round(d.height * 0.4) + ' ' +
+                   x + ' ' + Math.round(d.height * 0.7) + ' 600');
+      /* the bar's strip: compWidth-76 vp from the right edge, ~20 vp wide; click its middle */
+      const bx = Math.round(d.width - 66 * d.densityPixels);
+      const by = Math.round(d.height / 2);
+      await inject('uitest uiInput click ' + bx + ' ' + by);
+      expect(recorder.panelActivity > 0 ? '' : `the volume overlay ate the click (panelActivity=0, taps=${recorder.taps})`)
+        .assertEqual('');
+      expect(recorder.taps).assertEqual(0);            /* zone single-tap -> activity, not toggle */
+    })
   })
 }
