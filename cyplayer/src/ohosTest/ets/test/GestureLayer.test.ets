@@ -173,5 +173,53 @@ export default function gestureLayerTest() {
       m.release();
       expect(seeks.length).assertEqual(1);             /* seek still answers */
     })
+
+    /* refine-player-ux 3.2 — D-ux6's long-press speed.  The spec's per-instance scenario:
+     * an instance setting 3x enters 3x on the hold; an instance WITHOUT the override takes
+     * the global default (2x — UiSettings' shipped default); the lift restores 1x. */
+    it('long_press_enters_the_instance_speed_and_release_restores_1x', 0, () => {
+      const speeds: number[] = [];
+      const mkModel = (): GestureModel => {
+        return new GestureModel({
+          seekTo: (_t: number) => {}, setVolume: (_v: number) => {},
+          setBrightness: (_l: number) => {}, panelTap: () => {}, doubleTap: () => {},
+          setSpeed: (r: number) => { speeds.push(r); },
+        } as GestureVerbs);
+      };
+      const a = mkModel();
+      a.longPressSpeed = 3;                            /* the instance override: 3x */
+      a.longPress();
+      expect(speeds[0]).assertEqual(3);                /* enters 3x on the hold */
+      a.longPressEnd();
+      expect(speeds[1]).assertEqual(1);                /* 松手恢复 1x */
+      const b = mkModel();                             /* no override: the global default */
+      b.longPress();
+      expect(speeds[2]).assertEqual(2);                /* 2x — the default the mirror carries */
+      b.longPressEnd();
+      expect(speeds[3]).assertEqual(1);
+    })
+
+    it('long_press_veto_and_lock_hold_the_speed_and_never_stray_restore', 0, () => {
+      const speeds: number[] = [];
+      const m = new GestureModel({
+        seekTo: (_t: number) => {}, setVolume: (_v: number) => {},
+        setBrightness: (_l: number) => {}, panelTap: () => {}, doubleTap: () => {},
+        setSpeed: (r: number) => { speeds.push(r); },
+      } as GestureVerbs);
+      m.setGate((g: string) => g !== 'longPress');     /* 'longPress' joined the gate's list */
+      m.longPress();
+      m.longPressEnd();                                /* never boosted -> no stray 1x either */
+      expect(speeds.length).assertEqual(0);
+      m.setGate(() => true);
+      m.lock();
+      m.longPress();
+      expect(m.feedback).assertEqual('locked');        /* locked = dead, like the rest */
+      expect(speeds.length).assertEqual(0);
+      m.unlock();
+      m.longPress();
+      expect(speeds[0]).assertEqual(2);                /* after unlock the vocabulary works */
+      m.longPressEnd();
+      expect(speeds[1]).assertEqual(1);
+    })
   })
 }

@@ -17,7 +17,7 @@
  */
 import { describe, it, expect } from '@ohos/hypium';
 import { resolveUi, uiDefault, isUiKey, UI_KEYS, UiStyle, LoadingModel,
-  PlayerCore, setGlobalDefault, GestureModel } from '../../../../Index';
+  PlayerCore, setGlobalDefault, GestureModel, GestureVerbs } from '../../../../Index';
 
 /* The read function the resolve layer takes is the instance's own setting() — the D8 mechanism
  * already answers override-or-global, so the test wires exactly what the host wires. */
@@ -126,7 +126,7 @@ export default function uiSettingsTest() {
         setBrightness: (l: number) => { fired.push('bri:' + l); },
         panelTap: () => { fired.push('tap'); },
         doubleTap: () => { fired.push('double'); },
-      });
+      } as GestureVerbs);
       m.setStatus(0, 10000000);
       m.progressGesture = false;
       expect(m.swipeHorizontal(100, 1000)).assertEqual('');   /* vetoed: no feedback, no verb */

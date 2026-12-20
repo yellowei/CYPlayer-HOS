@@ -17,6 +17,8 @@
  *                        kernels — it is the one verb that is the host's, not the library's).
  *   触发条件门          -> setGate: the host answers per gesture BEFORE recognition; a veto
  *                        must not touch the others (the scenario says exactly that).
+ *   长按倍速 (D-ux6)    -> verbs.setSpeed: the hold enters the 长按倍速值 setting's rate, the
+ *                        lift restores 1x (refine-player-ux 3.2).
  *   锁定后输入失效      -> the 锁屏 requirement's edge, owned here: locked = every gesture and
  *                        panel input dead, only unlock works (the scenario: 锁定状态下左右
  *                        滑动 → 进度不变).
@@ -36,10 +38,11 @@ export interface GestureVerbs {
   setBrightness: (level: number) => void;
   panelTap: () => void;
   doubleTap: () => void;
+  setSpeed: (rate: number) => void;   /* refine-player-ux 3.2 (D-ux6): the long-press boost */
 }
 
 /* The trigger-condition gate: gesture names are 'seek' | 'volume' | 'brightness' | 'tap' |
- * 'doubleTap'.  Return false to veto that gesture's entry into recognition. */
+ * 'doubleTap' | 'longPress'.  Return false to veto that gesture's entry into recognition. */
 export type GestureGate = (gesture: string) => boolean;
 
 export class GestureModel {
@@ -53,6 +56,9 @@ export class GestureModel {
                                    component mirrors the resolved style into this, so the zone
                                    double-tap's step reads from the settings key; 10 is the
                                    shipped default (UiSettings' uiDefaults.doubleTapStep) */
+  longPressSpeed: number = 2;    /* 长按倍速值 — refine-player-ux 3.2 (D-ux6): the component
+                                   mirrors the resolved style into this (same pattern as
+                                   doubleTapStep); 2 is the shipped default */
   feedback: string = '';         /* the spec's 反馈 text; 3.5 styles the component that shows it */
   private verbs: GestureVerbs;
   private gate: GestureGate = () => true;
@@ -60,6 +66,9 @@ export class GestureModel {
   private durationUs: number = 0;
   private previewVolume: number = -1;   /* the drag's running value; release commits it */
   private previewSeekUs: number = -1;   /* the swipe's preview position; release commits it */
+  private speedBoosted: boolean = false;  /* did a long press actually enter the boost?  the
+                                          * restore fires only when we did — a stray release
+                                          * cannot trample a speed the host set elsewhere */
   private seekBaseUs: number = -1;      /* the drag-start position anchor — a mid-drag status
                                          * poll must not shift the preview's base (D-ux3) */
 
@@ -67,7 +76,8 @@ export class GestureModel {
    * initializer); the no-op fallback is what a host that wires nothing gets. */
   constructor(verbs?: GestureVerbs) {
     this.verbs = verbs ?? ({ seekTo: () => {}, setVolume: () => {}, setBrightness: () => {},
-                              panelTap: () => {}, doubleTap: () => {} } as GestureVerbs);
+                              panelTap: () => {}, doubleTap: () => {},
+                              setSpeed: () => {} } as GestureVerbs);
   }
 
   setGate(fn: GestureGate): void { this.gate = fn; }
@@ -225,6 +235,32 @@ export class GestureModel {
   }
 
   /* The 锁屏 requirement: locked = gestures and panel input dead, only unlock works. */
+  /* refine-player-ux 3.2 — D-ux6's long-press speed: the hold enters the 长按倍速值 setting's
+   * rate (the per-instance override or the global default), the lift restores 1x.  The boost
+   * is TRACKED — the restore fires only if this press actually entered a speed, so a stray
+   * release cannot trample a speed the host set elsewhere.  Lock and gate answer first, like
+   * every other gesture here. */
+  longPress(): void {
+    if (this.locked) {
+      this.feedback = 'locked';
+      return;
+    }
+    if (!this.gate('longPress'))
+      return;
+    this.speedBoosted = true;
+    this.verbs.setSpeed(this.longPressSpeed);
+    this.feedback = 'speed ' + this.longPressSpeed + 'x';
+  }
+
+  /* The lift — onActionEnd AND onActionCancel both land here (a hold that turns into a
+   * movement still restores; cancel means recognition stopped, and the boost already fired). */
+  longPressEnd(): void {
+    if (this.speedBoosted) {
+      this.speedBoosted = false;
+      this.verbs.setSpeed(1.0);   /* 松手恢复常速 */
+    }
+  }
+
   lock(): void { this.locked = true; }
 
   unlock(): void { this.locked = false; }
@@ -244,6 +280,8 @@ export struct GestureLayer {
 
   aboutToAppear(): void {
     this.model.progressGesture = this.style.progressGesture;
+    this.model.longPressSpeed = this.style.longPressSpeed;   /* 3.2: the 长按倍速值 key —
+                                                             * same mirror pattern as below */
     this.model.doubleTapStep = this.style.doubleTapStep;   /* 3.1: the step reads from
                                                              * 双击快进步长 — the per-instance
                                                              * override or the global default,
@@ -282,6 +320,20 @@ export struct GestureLayer {
         .gesture(
           TapGesture({ count: 1 })
             .onAction(() => { this.model.tap(); this.feedback = this.model.feedback; })
+        )
+        .priorityGesture(
+          LongPressGesture()
+            /* D-ux6: the hold enters the boost, the lift restores 1x.  PRIORITY, because the
+             * single tap waits for the finger-lift — without priority every boost would end
+             * in a panel toggle.  onActionCancel restores too: a hold that turns into a
+             * movement still ends the boost.  Quick taps still reach Tap 1 (it recognizes at
+             * the lift, before the 500 ms hold timer fires). */
+            .onAction(() => {
+              this.model.longPress();
+              this.feedback = this.model.feedback;
+            })
+            .onActionEnd(() => { this.model.longPressEnd(); })
+            .onActionCancel(() => { this.model.longPressEnd(); })
         )
         .priorityGesture(
           TapGesture({ count: 2 })

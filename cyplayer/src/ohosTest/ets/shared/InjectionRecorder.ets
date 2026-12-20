@@ -17,6 +17,8 @@ export interface Injected {
   brightness: number[];
   taps: number;
   doubleTaps: number;
+  speeds: number[];        /* refine-player-ux 3.2: the rates the verbs saw — the long-press
+                            * boost and the 1x restore */
   bpTiers: string[];       /* task 3.4: the tier names the page's observer pushed, in order */
   listReady: boolean;      /* task 4.1: the page's LazyForEach stage is mounted + measured */
   lifecycleRssKb: number;  /* task 4.1: one full instance lifecycle's steady RSS delta, measured
@@ -54,6 +56,7 @@ export interface MarkerPos {
 }
 
 export const recorder: Injected = { seek: [], volume: [], brightness: [], taps: 0, doubleTaps: 0,
+  speeds: [],
   bpTiers: [], bpMarker: { x: 0, y: 0 }, listReady: false, lifecycleRssKb: -1, scrollCmd: null,
   testSurfaces: { a: { id: '', w: 0, h: 0 }, b: { id: '', w: 0, h: 0 },
                   rebind: { id: '', w: 0, h: 0 }, shot: { id: '', w: 0, h: 0 } } };
@@ -64,6 +67,7 @@ export function resetRecorder(): void {
   recorder.brightness = [];
   recorder.taps = 0;
   recorder.doubleTaps = 0;
+  recorder.speeds = [];
   recorder.bpTiers = [];
   /* bpMarker / listReady / lifecycleRssKb / scrollCmd / testSurfaces are NOT reset — the page
    * owns them and they are the stage's truth, not test state. */

@@ -156,6 +156,9 @@ export struct PlayerView {
       setBrightness: (level: number) => { void level; },
       panelTap: () => { this.panelModel.tap(); },
       doubleTap: () => { this.togglePlayPause(); },
+      setSpeed: (rate: number) => { this.core.setSpeed(rate); },   /* 3.2 (D-ux6): the long-press
+                                                                    * boost rides the kernel's
+                                                                    * own speed verb */
     });
     this.style = resolveUi(uiDefault);
     this.panelCallbacks = {

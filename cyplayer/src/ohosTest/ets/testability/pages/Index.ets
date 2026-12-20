@@ -67,6 +67,7 @@ struct Index {
     setBrightness: (l: number) => { recorder.brightness.push(l); },
     panelTap: () => { recorder.taps++; },
     doubleTap: () => { recorder.doubleTaps++; },
+    setSpeed: (r: number) => { recorder.speeds.push(r); },   /* refine-player-ux 3.2 (D-ux6) */
   });
   private tracker: BreakpointTracker = new BreakpointTracker();
   private win: window.Window | null = null;
