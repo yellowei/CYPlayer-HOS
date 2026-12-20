@@ -33,7 +33,7 @@
 
 ## 6. Integration
 
-- [ ] 6.1 Full-suite regression: `./scripts/build.ps1 test`, then run the full cyplayer@ohosTest suite on the emulator — the existing panel/gesture/settings/injection classes stay green alongside the new ones; record any device-vs-emulator branch facts encountered.
+- [x] 6.1 Full-suite regression: `./scripts/build.ps1 test`, then run the full cyplayer@ohosTest suite on the emulator — the existing panel/gesture/settings/injection classes stay green alongside the new ones; record any device-vs-emulator branch facts encountered. (108/108 green, ResultCode 0 — 107 from 6.2 plus the new overlay hit-test.)
 
 ## Workflow follow-up
 
