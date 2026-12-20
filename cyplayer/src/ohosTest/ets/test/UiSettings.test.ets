@@ -51,9 +51,13 @@ export default function uiSettingsTest() {
       expect(s.longPressSpeed).assertEqual(2);       /* refine-player-ux: the three interaction defaults */
       expect(s.doubleTapStep).assertEqual(10);
       expect(s.panelStayOnPause).assertTrue();
+      expect(s.accentColor).assertEqual('#3ddc97');    /* player-ui-design 1.1: the theme defaults */
+      expect(s.panelBg).assertEqual('#D1171A22');
+      expect(s.chipBg).assertEqual('#14FFFFFF');
+      expect(s.activeBg).assertEqual('#2E3DDC97');
       expect(isUiKey('iconPlay')).assertTrue();
       expect(isUiKey('speed')).assertFalse();         /* the native keys stay PlayerCore's */
-      expect(UI_KEYS.length).assertEqual(23);
+      expect(UI_KEYS.length).assertEqual(27);
     })
 
     /* (2) Custom values resolve; untouched keys keep the shipped look. */
@@ -114,6 +118,39 @@ export default function uiSettingsTest() {
       expect(core.setting('longPressSpeed')).assertEqual(3);   /* the override stands */
       setGlobalDefault('longPressSpeed', 2);           /* restore for the suites after */
       expect(bare.setting('longPressSpeed')).assertEqual(2);
+    })
+
+    /* player-ui-design 1.1 (D-design1) — the four theme keys on all four switch sites, per key:
+     * isUiKey accepts, the global default resolves to the DESIGN value when unset (an unwired host
+     * ships the design look), an instance override wins, and resolveUi carries the override
+     * field-by-field.  The one global move is restored. */
+    it('the_theme_keys_land_on_all_four_switch_sites', 0, () => {
+      const keys: string[] = ['accentColor', 'panelBg', 'chipBg', 'activeBg'];
+      for (const k of keys) {
+        expect(isUiKey(k)).assertTrue();               /* site 1: the key list */
+      }
+      const bare = new PlayerCore();
+      expect(bare.setting('accentColor')).assertEqual('#3ddc97');   /* site 2: the design default */
+      expect(bare.setting('panelBg')).assertEqual('#D1171A22');
+      expect(bare.setting('chipBg')).assertEqual('#14FFFFFF');
+      expect(bare.setting('activeBg')).assertEqual('#2E3DDC97');
+
+      const core = new PlayerCore();
+      core.setSetting('accentColor', '#FF0000');
+      core.setSetting('panelBg', '#101010');
+      core.setSetting('chipBg', '#222222');
+      core.setSetting('activeBg', '#333333');
+      const s = resolveUi(readFrom(core));             /* site 4: resolve carries the override */
+      expect(s.accentColor).assertEqual('#FF0000');
+      expect(s.panelBg).assertEqual('#101010');
+      expect(s.chipBg).assertEqual('#222222');
+      expect(s.activeBg).assertEqual('#333333');
+
+      setGlobalDefault('accentColor', '#00FF00');      /* site 3: setUiDefault moves the global */
+      expect(bare.setting('accentColor')).assertEqual('#00FF00');
+      expect(core.setting('accentColor')).assertEqual('#FF0000');   /* the override stands */
+      setGlobalDefault('accentColor', '#3ddc97');      /* restore for the suites after */
+      expect(bare.setting('accentColor')).assertEqual('#3ddc97');
     })
 
     /* The 进度手势开关 is the settings' own veto on the seek gesture — the gate stays the

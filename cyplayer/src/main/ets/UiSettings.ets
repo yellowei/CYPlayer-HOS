@@ -58,6 +58,10 @@ export interface UiStyle {
   longPressSpeed: number;   /* 长按倍速值（×）— the speed a long press applies (refine-player-ux D-ux6) */
   doubleTapStep: number;    /* 双击快进/快退步长（秒）— how far a zone double-tap seeks (D-ux5) */
   panelStayOnPause: boolean; /* 暂停期间面板不自动隐藏开关 — PanelModel's sticky-while-paused switch (D-ux4) */
+  accentColor: string;      /* player-ui-design D-design1: the theme accent — knob, played bar, active chip, center play */
+  panelBg: string;          /* the sheet/panel background (the design's dark panel #171a22) */
+  chipBg: string;           /* chip/tab background (semi-transparent white) */
+  activeBg: string;         /* the active/selected chip background (accent at ~18%) */
 }
 
 /* The shipped look — the defaults ARE the committed components' values (see the header).
@@ -87,6 +91,13 @@ const uiDefaults: UiStyle = {
   longPressSpeed: 2,
   doubleTapStep: 10,
   panelStayOnPause: true,
+  /* player-ui-design D-design1: the theme defaults ARE the design稿's values — an unwired host
+   * ships the design look.  accent #3ddc97; sheet bg rgba(23,26,34,.82) = #D1171A22; chip
+   * rgba(255,255,255,.08) = #14FFFFFF; active chip rgba(61,220,151,.18) = #2E3DDC97. */
+  accentColor: '#3ddc97',
+  panelBg: '#D1171A22',
+  chipBg: '#14FFFFFF',
+  activeBg: '#2E3DDC97',
 };
 
 /* The keys this layer owns (PlayerCore's switches route these to the string-capable path). */
@@ -96,6 +107,7 @@ export const UI_KEYS: string[] = [
   'progressTrackColor', 'progressPlayedColor', 'progressBufferedColor', 'progressThickness',
   'sliderIcon', 'loadingColor', 'feedbackFontSize', 'feedbackColor', 'progressGesture',
   'longPressSpeed', 'doubleTapStep', 'panelStayOnPause',
+  'accentColor', 'panelBg', 'chipBg', 'activeBg',
 ];
 
 export function isUiKey(key: string): boolean {
@@ -128,6 +140,10 @@ export function uiDefault(key: string): number | boolean | string {
     case 'longPressSpeed': return uiDefaults.longPressSpeed;
     case 'doubleTapStep': return uiDefaults.doubleTapStep;
     case 'panelStayOnPause': return uiDefaults.panelStayOnPause;
+    case 'accentColor': return uiDefaults.accentColor;
+    case 'panelBg': return uiDefaults.panelBg;
+    case 'chipBg': return uiDefaults.chipBg;
+    case 'activeBg': return uiDefaults.activeBg;
     default: return '';
   }
 }
@@ -159,6 +175,10 @@ export function setUiDefault(key: string, value: number | boolean | string): boo
     case 'longPressSpeed': uiDefaults.longPressSpeed = value as number; return true;
     case 'doubleTapStep': uiDefaults.doubleTapStep = value as number; return true;
     case 'panelStayOnPause': uiDefaults.panelStayOnPause = value as boolean; return true;
+    case 'accentColor': uiDefaults.accentColor = value as string; return true;
+    case 'panelBg': uiDefaults.panelBg = value as string; return true;
+    case 'chipBg': uiDefaults.chipBg = value as string; return true;
+    case 'activeBg': uiDefaults.activeBg = value as string; return true;
     default: return false;
   }
 }
@@ -191,6 +211,10 @@ export function resolveUi(read: (key: string) => number | boolean | string): UiS
     longPressSpeed: read('longPressSpeed') as number,
     doubleTapStep: read('doubleTapStep') as number,
     panelStayOnPause: read('panelStayOnPause') as boolean,
+    accentColor: read('accentColor') as string,
+    panelBg: read('panelBg') as string,
+    chipBg: read('chipBg') as string,
+    activeBg: read('activeBg') as string,
   };
   return s;
 }
