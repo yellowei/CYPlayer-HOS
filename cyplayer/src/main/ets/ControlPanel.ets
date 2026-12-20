@@ -32,6 +32,17 @@ import { GestureModel } from './GestureLayer';
 import { formatTimeUs } from './TimeFormat';   /* refine-player-ux 2.1's formatter — the panel's
                                                 * both-ends time text and the drag bubble (2.3) */
 
+/* 5.1 (D-ux1): the scrim's gradient stops, typed at file scope.  The old solid backgroundColor
+ * existed to dodge a typing argument — a bare tuple literal in linearGradient's colors array —
+ * so the array gets a type and a name here instead.  Top and bottom bands dark (the controls
+ * sit there and stay readable), the middle transparent (the picture shows through): the
+ * gradient frames the controls instead of flattening them. */
+const SCRIM_STOPS: Array<[ResourceColor, number]> = [
+  ['#B3000000', 0.0],
+  ['#26000000', 0.5],
+  ['#B3000000', 1.0],
+];
+
 /* The .d.ts's PlaybackStatus, mirrored by hand — PlayerCore.ets's convention for crossing the
  * bridge from inside the HAR (importing the HAR's own Index would cycle: Index re-exports this
  * component).  The numbers' meanings are playback.h's. */
@@ -474,9 +485,9 @@ export struct ControlPanel {
         .width('100%').height('100%')
         .constraintSize({ maxWidth: this.layout.maxContentWidthVp > 0
           ? this.layout.maxContentWidthVp : '100%' })
-        .backgroundColor('#99000000')   /* the scrim — solid on purpose: ArkTS tuple literals
-                                         * inside linearGradient's colors array are a typing
-                                         * argument this file does not need to have */
+        /* 5.1 (D-ux1): the gradient scrim replaces the flat '#99000000' — vertical, top/bottom
+         * dark → middle transparent; the stops are the typed file-scope array (see SCRIM_STOPS). */
+        .linearGradient({ angle: 180, colors: SCRIM_STOPS })
       }
     }
     .width('100%').height('100%')
