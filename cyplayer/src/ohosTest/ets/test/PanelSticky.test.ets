@@ -9,6 +9,8 @@
  *   The design's risk (design.md, D-ux4): locked→paused→resumed — lock's panel suppression and
  *     pause-sticky must not wedge the timer; after the sequence, activity() re-arms and hides.
  * Plus the switch's OFF branch: 暂停期间面板不自动隐藏开关 off restores the pre-4.1 behavior.
+ * Plus 4.2's lock half: locked panel suppression — lock kills a pending hide and arm() is gated
+ * while locked (the unlock button cannot time away); unlock does not arm, the next activity re-arms.
  *
  * Pure and fast: every test uses a short timeout (100 ms) and a 5x settle margin, so the class
  * runs in ~2 s.  Placement: registered right after ControlPanel.test — pure, no native, before
@@ -92,6 +94,28 @@ export default function panelStickyTest() {
       m.activity();                /* the next interaction re-arms */
       await settle(SETTLE_MS);
       expect(m.visible).assertFalse();  /* re-armed and fired — no wedge */
+      m.dispose();
+    })
+
+    it('locked_panel_does_not_time_away_and_unlock_restores_the_timer', 0, async () => {
+      /* 4.2 (D-ux4's other risk, the lock half): lock lands while a hide is pending — the
+       * pending hide dies and arm() is gated, so the panel (and the unlock button inside it)
+       * cannot time away and strand the lock.  Unlock does NOT arm — same shape as resume: the
+       * next activity() re-arms and the normal timeout rule takes over again. */
+      const m = new PanelModel(TIMEOUT_MS);
+      m.show();                    /* arms the hide timer */
+      m.setLocked(true);           /* lock lands mid-countdown */
+      await settle(SETTLE_MS);     /* 5x the timeout: a plain timer would have hidden */
+      expect(m.visible).assertTrue();   /* no strand — the unlock button survived */
+      m.activity();                /* interactions while locked schedule nothing */
+      await settle(SETTLE_MS);
+      expect(m.visible).assertTrue();
+      m.setLocked(false);          /* unlock — no countdown starts under a watching user */
+      await settle(SETTLE_MS);
+      expect(m.visible).assertTrue();
+      m.activity();                /* the next interaction re-arms */
+      await settle(SETTLE_MS);
+      expect(m.visible).assertFalse();  /* the normal timeout rule resumes */
       m.dispose();
     })
   })

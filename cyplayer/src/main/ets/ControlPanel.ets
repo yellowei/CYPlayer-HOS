@@ -52,6 +52,8 @@ export class PanelModel {
    * the settings key panelStayOnPause (暂停期间面板不自动隐藏开关, default on): off restores
    * the pre-4.1 behavior — the panel auto-hides even while paused. */
   private playing: boolean = true;
+  private locked: boolean = false;   /* 4.2 (D-ux4's other risk): the lock's panel-suppression
+                                      * flag — see setLocked */
   private stayOnPause: boolean;
   onVisibleChange: ((visible: boolean) => void) | null = null;
 
@@ -75,6 +77,19 @@ export class PanelModel {
      * auto-hides even while paused).  Device-measured 2026-12-20: an ungated cancel made the
      * sticky-off test pass pause-sticky through the back door. */
     if (!playing && this.stayOnPause)
+      this.cancel();
+  }
+
+  /* The lock's panel-suppression input (4.2): while locked, arm() is gated, so the panel —
+   * and the unlock button inside it — cannot time away and strand the lock.  Locking
+   * CANCELS a pending hide (the panel was shown and armed before the lock; the lock kills
+   * the countdown).  Unlocking does NOT arm — same shape as resume: the next activity()
+   * re-arms, no countdown starts under a user who is just watching. */
+  setLocked(locked: boolean): void {
+    if (this.locked === locked)
+      return;
+    this.locked = locked;
+    if (locked)
       this.cancel();
   }
 
@@ -115,6 +130,10 @@ export class PanelModel {
     /* D-ux4: paused + sticky -> the panel stays, no hide is scheduled.  (Resume does not arm
      * here — the next activity() re-arms; see setPlaying's doc.) */
     if (!this.playing && this.stayOnPause)
+      return;
+    /* 4.2: locked -> the same shape as paused+sticky — arm() schedules nothing, so the panel
+     * (and the unlock button inside it) cannot time away and strand the lock. */
+    if (this.locked)
       return;
     this.timer = setTimeout(() => {
       this.timer = -1;
@@ -175,13 +194,18 @@ export struct ControlPanel {
   /* Task 3.5: the resolved style (icons/colors/thickness — UiSettings's contract; the defaults
    * ARE the shipped look, so an unwired host draws exactly what it drew before).  The lock
    * button is the 锁屏 requirement's UI: the STATE is GestureModel's (3.2 landed it), the panel
-   * mirrors it and owns the button; fullscreen is the host's flag (the spec scopes 锁定 to
+   * mirrors it and owns the button; fullscreen is the panel's own flag as of 4.2 (the spec scopes 锁定 to
    * fullscreen playback).  When locked, every panel input is dead except unlock — and the panel
    * does not auto-hide (an unlock button that timed away would strand the lock). */
   style: UiStyle = resolveUi(uiDefault);
   gestureModel: GestureModel | null = null;
-  isFullscreen: boolean = false;   /* not 'fullscreen' — the component has a fullscreen() method
-                                    * and the names would collide */
+  @State isFullscreen: boolean = false;   /* not 'fullscreen'— the component has a fullscreen() method
+                                    * — the component has a fullscreen() method and the names
+                                    * would collide.  4.2 made it real: the panel OWNS this flag —
+                                    * fullscreen()'s window path writes the orientation it requests
+                                    * (landscape IS fullscreen, D11), so the lock button renders
+                                    * and the lock's suppression engages with no host wiring
+                                    * (PlayerView stopped hardcoding isFullscreen: false). */
   /* Task 6.3b interstitial (4.1): WHERE the three numbers come from.  Unset = native's default
    * instance, the panel's only source before PlayerView existed; a host playing a registry
    * instance (a list item) passes its own reader, because playbackStatus() only ever answers
@@ -317,6 +341,10 @@ export struct ControlPanel {
       const props = w.getWindowProperties();
       const next = props.windowRect.width > props.windowRect.height
         ? window.Orientation.PORTRAIT : window.Orientation.LANDSCAPE;
+      /* 4.2: the RESULT flows into the panel's own state, written HERE — not via an orientation
+       * listener, because the window-event callback slot is single per instance and a second
+       * one would replace BreakpointTracker's (measured, old change 3.4). */
+      this.isFullscreen = next === window.Orientation.LANDSCAPE;
       w.setPreferredOrientation(next).catch(() => {});
     }).catch(() => {});
   }
@@ -357,10 +385,15 @@ export struct ControlPanel {
                 if (!this.gestureModel)
                   return;
                 this.locked = !this.locked;
-                if (this.locked)
+                if (this.locked) {
                   this.gestureModel.lock();
-                else
+                  this.model.setLocked(true);   /* 4.2: the panel-suppression half — the pending
+                                                 * hide dies and arm() is gated while locked, or
+                                                 * the unlock button would time away */
+                } else {
                   this.gestureModel.unlock();
+                  this.model.setLocked(false);
+                }
               })
               .size({ width: this.layout.buttonSizeVp, height: this.layout.buttonSizeVp })
             }

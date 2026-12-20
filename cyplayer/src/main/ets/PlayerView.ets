@@ -374,7 +374,6 @@ export struct PlayerView {
         GestureLayer({ model: this.gestures, style: this.style })
         ControlPanel({ model: this.panelModel, title: this.title, state: this.state,
           callbacks: this.panelCallbacks, style: this.style, gestureModel: this.gestures,
-          isFullscreen: false,
           statusOf: () => { return this.core.status(); } })
         LoadingIndicator({ model: this.loading, style: this.style })
         SubtitleView({ model: this.subs })
