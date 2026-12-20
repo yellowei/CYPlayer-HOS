@@ -209,6 +209,68 @@ export struct MenuPanel {
     return v.length > 0 && v[0].layout === 'tabs';
   }
 
+  /* player-ui-design 3.2 (D-design6): the sub-item presentation per the entry's layout —
+   * 'grid' renders an episode-style wrapping grid, 'chips' a horizontal pill row, anything else
+   * (incl. the default and 'tabs', whose content is a plain list) renders rows.  The host still
+   * supplies the sub-items; layout only says HOW they render. */
+  @Builder
+  subItemsContent(entry: MenuEntry) {
+    if (entry.layout === 'grid') {
+      Flex({ wrap: FlexWrap.Wrap }) {
+        ForEach(entry.subItems ?? [], (s: MenuSubItem, i: number) => {
+          Column() {
+            Text(s.title).fontSize(13)
+          }
+          .width(64).height(40)
+          .justifyContent(FlexAlign.Center)
+          .backgroundColor(this.current === i ? this.style.activeBg : this.style.chipBg)
+          .borderRadius(8).margin(4)
+          .onClick(() => {
+            const r = this.model.clickSub(this.openIndex, i);
+            this.current = this.model.currentLevel();
+            if (r === 'fired')
+              this.model.toggleOpen();
+          })
+        }, (s: MenuSubItem, i: number) => 'g' + i)
+      }
+      .width('100%').padding({ left: 8, right: 8 })
+    } else if (entry.layout === 'chips') {
+      Scroll() {
+        Row({ space: 8 }) {
+          ForEach(entry.subItems ?? [], (s: MenuSubItem, i: number) => {
+            Text(s.title)
+              .fontSize(13)
+              .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+              .backgroundColor(this.current === i ? this.style.activeBg : this.style.chipBg)
+              .borderRadius(16)
+              .onClick(() => {
+                const r = this.model.clickSub(this.openIndex, i);
+                this.current = this.model.currentLevel();
+                if (r === 'fired')
+                  this.model.toggleOpen();
+              })
+          }, (s: MenuSubItem, i: number) => 'c' + i)
+        }
+      }
+      .scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
+      .width('100%').padding({ left: 8, right: 8 })
+    } else {
+      ForEach(entry.subItems ?? [], (s: MenuSubItem, i: number) => {
+        Row() {
+          Text(s.icon).fontSize(16).margin({ right: 8 })
+          Text(s.title).fontSize(15).layoutWeight(1)
+        }
+        .width('100%').padding(12)
+        .onClick(() => {
+          const r = this.model.clickSub(this.openIndex, i);
+          this.current = this.model.currentLevel();
+          if (r === 'fired')
+            this.model.toggleOpen();
+        })
+      }, (s: MenuSubItem, i: number) => 's' + i)
+    }
+  }
+
   build() {
     Column() {
       if (this.isTabsFirstLevel()) {
@@ -236,19 +298,7 @@ export struct MenuPanel {
 
         if (this.openIndex >= 0) {
           /* the selected tab's sub-items, beneath the bar */
-          ForEach(this.model.visibleEntries()[this.openIndex].subItems ?? [], (s: MenuSubItem, i: number) => {
-            Row() {
-              Text(s.icon).fontSize(16).margin({ right: 8 })
-              Text(s.title).fontSize(15).layoutWeight(1)
-            }
-            .width('100%').padding(12)
-            .onClick(() => {
-              const r = this.model.clickSub(this.openIndex, i);
-              this.current = this.model.currentLevel();
-              if (r === 'fired')
-                this.model.toggleOpen();
-            })
-          }, (s: MenuSubItem, i: number) => 'ts' + i)
+          this.subItemsContent(this.model.visibleEntries()[this.openIndex])
         }
       } else if (this.openIndex < 0) {
         ForEach(this.model.visibleEntries(), (e: MenuEntry, i: number) => {
@@ -272,19 +322,7 @@ export struct MenuPanel {
         Text(this.model.visibleEntries()[this.openIndex].subTitle ??
           this.model.visibleEntries()[this.openIndex].title)
           .fontSize(13).fontColor('#888888').padding(12)
-        ForEach(this.model.visibleEntries()[this.openIndex].subItems ?? [], (s: MenuSubItem, i: number) => {
-          Row() {
-            Text(s.icon).fontSize(16).margin({ right: 8 })
-            Text(s.title).fontSize(15).layoutWeight(1)
-          }
-          .width('100%').padding(12)
-          .onClick(() => {
-            const r = this.model.clickSub(this.openIndex, i);
-            this.current = this.model.currentLevel();
-            if (r === 'fired')
-              this.model.toggleOpen();   /* 4.3: sub-item fires → the sheet folds away too */
-          })
-        }, (s: MenuSubItem, i: number) => 's' + i)
+        this.subItemsContent(this.model.visibleEntries()[this.openIndex])
         Text('‹ 返回').fontSize(14).padding(12).onClick(() => {
           this.model.back();
           this.openIndex = this.model.openIndex;

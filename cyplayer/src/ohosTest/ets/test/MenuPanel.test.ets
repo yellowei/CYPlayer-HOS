@@ -136,5 +136,35 @@ export default function menuPanelTest() {
       expect(m.openIndex).assertEqual(1);
       expect(m.visibleEntries()[m.openIndex].title).assertEqual('选集');
     })
+
+    /* player-ui-design 3.2 (D-design6) — the sub-item presentation: the host supplies sub-items
+     * and marks the entry layout='chips' (倍速/清晰度/字幕) or 'grid' (选集); the model stores
+     * what it is GIVEN and the component renders the pills / episode grid from them (verified by
+     * hand in the demo).  The model's half: the layout is stored per entry and the sub-items stay
+     * reachable for rendering. */
+    it('chips_and_grid_sub_items_render_from_host_supplied_data', 0, () => {
+      const m = new MenuModel();
+      const entries: MenuEntry[] = [
+        { title: '倍速', icon: '⏩', layout: 'chips', subItems: [
+          { title: '0.5×', icon: '', action: () => {} },
+          { title: '1.0×', icon: '', action: () => {} },
+          { title: '2.0×', icon: '', action: () => {} },
+        ] },
+        { title: '选集', icon: '📺', layout: 'grid', subItems: [
+          { title: '第 1 集', icon: '', action: () => {} },
+          { title: '第 2 集', icon: '', action: () => {} },
+        ] },
+      ];
+      m.setEntries(entries);
+      expect(m.entries[0].layout).assertEqual('chips');          /* the host's presentation choice */
+      expect(m.entries[1].layout).assertEqual('grid');
+      expect(m.entries[0].subItems ? m.entries[0].subItems.length : 0).assertEqual(3);
+      expect(m.entries[1].subItems ? m.entries[1].subItems.length : 0).assertEqual(2);
+      /* entering an entry exposes its sub-items for rendering (the chips / grid's content) */
+      m.openAt(1);
+      const sel = m.visibleEntries()[m.openIndex];
+      expect(sel.layout).assertEqual('grid');
+      expect(sel.subItems ? sel.subItems.length : 0).assertEqual(2);
+    })
   })
 }

@@ -42,7 +42,7 @@ interaction skeleton. Stacking order: `refine-player-ux` archives BEFORE `player
   them) ships if ArkUI fights the simultaneous layout. `MenuModel` may grow `openAt(tabIndex)` for
   2.2's quick entries. Verify: MenuPanel.test — a tabs first level renders the tab bar + content
   beneath (or drill-down, recorded); on-device decides persistent-vs-drill-down and records it here.
-- [ ] 3.2 Sub-item presentation: sub-items render as chips (pill row) or grid (episode-grid style) per
+- [x] 3.2 Sub-item presentation: sub-items render as chips (pill row) or grid (episode-grid style) per
   their `layout`. Verify: MenuPanel.test — chips and grid render from host-supplied sub-items; the
   demo's 选集 entry supplies a grid of episodes, 倍速/清晰度/字幕 supply chips.
 
