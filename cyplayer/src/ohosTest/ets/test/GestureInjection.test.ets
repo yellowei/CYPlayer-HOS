@@ -99,5 +99,36 @@ export default function gestureInjectionTest() {
       await inject('uitest uiInput doubleClick ' + Math.round(d.width / 2) + ' ' + Math.round(d.height / 2));
       expect(recorder.doubleTaps).assertEqual(1);
     })
+
+    /* refine-player-ux 3.4 (D-ux5's double-fire mitigation) — the device-side answer.  The
+     * component routes a zone single-tap to model.activity() (re-arm, no toggle); these two
+     * tests pin the wiring: a zone double-click still seeks WITHOUT the single-tap path
+     * toggling the panel, and a zone single-click alone never toggles it.  The panelActivity
+     * counter answers the framework question for the ledger: did ArkUI deliver the single-tap
+     * path under a double-click at all (if so, panelActivity > 0 — with taps staying 0). */
+    it('injected_zone_double_click_seeks_without_panel_flash', 0, async () => {
+      resetRecorder();
+      const d = screen();
+      await inject('uitest uiInput doubleClick ' + Math.round(d.width * 0.9) + ' ' +
+                   Math.round(d.height / 2));
+      expect(recorder.seek.length).assertEqual(1);       /* the zone double-tap still recognized:
+                                                          * it SOUGHT (right zone: forward) */
+      expect(recorder.doubleTaps).assertEqual(0);        /* the zone path goes through seekTo,
+                                                          * NOT the center double-tap delegate */
+      expect(recorder.taps).assertEqual(0);              /* NO panel flash — the routing's point */
+      /* The ledger's framework probe: did ArkUI deliver the single-tap path under the
+       * double-click at all?  panelActivity > 0 would say yes (the routing absorbed it —
+       * taps still 0); 0 says the priority recognizer suppressed it entirely.  Either way
+       * the seek landed and the panel did not flash; the probe records WHICH branch. */
+      expect(recorder.panelActivity).assertEqual(0);
+    })
+
+    it('injected_zone_single_click_never_toggles_panel', 0, async () => {
+      resetRecorder();
+      const d = screen();
+      await inject('uitest uiInput click ' + Math.round(d.width * 0.9) + ' ' +
+                   Math.round(d.height / 2));
+      expect(recorder.taps).assertEqual(0);            /* zone single-tap -> activity, not tap */
+    })
   })
 }

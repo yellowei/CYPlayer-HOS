@@ -159,6 +159,8 @@ export struct PlayerView {
       setSpeed: (rate: number) => { this.core.setSpeed(rate); },   /* 3.2 (D-ux6): the long-press
                                                                     * boost rides the kernel's
                                                                     * own speed verb */
+      panelActivity: () => { this.panelModel.activity(); },        /* 3.4 (D-ux5): a zone tap
+                                                                    * re-arms the panel, no flash */
     });
     this.style = resolveUi(uiDefault);
     this.panelCallbacks = {

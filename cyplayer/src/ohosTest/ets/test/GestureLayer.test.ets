@@ -257,5 +257,55 @@ export default function gestureLayerTest() {
       expect(vols[2]).assertEqual(0.875);
       expect(vols[3]).assertEqual(0.875);
     })
+
+    /* refine-player-ux 3.4 — D-ux5's double-fire mitigation.  The component routes a zone
+     * single-tap to activity() (re-arm, NO toggle) so a double-tap seek can't flash the panel;
+     * center taps keep tap().  The routing decision is the component's (mirrors 3.3's side
+     * detection); the model's half is what activity() owes: re-arm without toggle, lock and
+     * gate answered first, and an unwired host keeps suppression-without-re-arm. */
+    it('zone_single_tap_re_arms_the_panel_without_toggling_it', 0, () => {
+      let tap: number = 0;
+      let activity: number = 0;
+      const m = new GestureModel({
+        seekTo: (_t: number) => {}, setVolume: (_v: number) => {},
+        setBrightness: (_l: number) => {}, panelTap: () => { tap++; }, doubleTap: () => {},
+        panelActivity: () => { activity++; },
+      } as GestureVerbs);
+      m.activity();
+      expect(activity).assertEqual(1);               /* re-arm fired */
+      expect(tap).assertEqual(0);                    /* no toggle — the flash's kill */
+      m.tap();
+      expect(tap).assertEqual(1);                    /* the center path is untouched */
+    })
+
+    it('activity_answers_lock_and_gate_like_tap_does', 0, () => {
+      let activity: number = 0;
+      const m = new GestureModel({
+        seekTo: (_t: number) => {}, setVolume: (_v: number) => {},
+        setBrightness: (_l: number) => {}, panelTap: () => {}, doubleTap: () => {},
+        panelActivity: () => { activity++; },
+      } as GestureVerbs);
+      m.lock();
+      m.activity();
+      expect(activity).assertEqual(0);               /* locked = dead, like the rest */
+      expect(m.feedback).assertEqual('locked');
+      m.unlock();
+      m.setGate((g: string) => g !== 'tap');         /* 'tap' stays the single-tap's gate name */
+      m.activity();
+      expect(activity).assertEqual(0);               /* vetoed */
+      m.setGate(() => true);
+      m.activity();
+      expect(activity).assertEqual(1);               /* and it works again */
+    })
+
+    it('activity_on_an_unwired_host_suppresses_without_re_arming', 0, () => {
+      /* A host that never wires panelActivity: the fallback verbs carry no re-arm, so the
+       * routed tap suppresses the toggle and re-arms nothing — suppression IS the routing's
+       * point; re-arm is a bonus.  The test pins: no throw, and the vocabulary lives on. */
+      const m = new GestureModel();
+      m.activity();                                   /* unwired: must not throw */
+      m.tap();                                        /* the center path still answers */
+      expect(m.locked).assertFalse();
+    })
   })
 }

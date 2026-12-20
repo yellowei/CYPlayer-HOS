@@ -12,7 +12,9 @@
  *   左侧上下滑动 亮度   -> window brightness via the window API (no system permission needed
  *                        for the app's own window — the spec's parenthetical, so this is the
  *                        path; the host wires setBrightness, the demo calls window).
- *   单击显隐            -> 3.1's PanelModel.tap (the panel's scenario already owns it).
+ *   单击显隐            -> 3.1's PanelModel.tap (the panel's scenario already owns it);
+ *                        3.4 (D-ux5) routes a zone single-tap to model.activity() — re-arm
+ *                        without toggle, so a double-tap seek can't flash the panel.
  *   双击                -> the host's control delegate (the source project wired this on BOTH
  *                        kernels — it is the one verb that is the host's, not the library's).
  *   触发条件门          -> setGate: the host answers per gesture BEFORE recognition; a veto
@@ -39,6 +41,11 @@ export interface GestureVerbs {
   panelTap: () => void;
   doubleTap: () => void;
   setSpeed: (rate: number) => void;   /* refine-player-ux 3.2 (D-ux6): the long-press boost */
+  panelActivity?: () => void;         /* refine-player-ux 3.4 (D-ux5): re-arm the panel WITHOUT
+                                       * toggling.  A zone single-tap routes here instead of
+                                       * panelTap, so a double-tap seek can't flash the panel.
+                                       * OPTIONAL: an unwired host gets suppression-without-
+                                       * re-arm — the suppression IS the routing's point. */
 }
 
 /* The trigger-condition gate: gesture names are 'seek' | 'volume' | 'brightness' | 'tap' |
@@ -199,6 +206,24 @@ export class GestureModel {
     this.verbs.panelTap();
   }
 
+  /* refine-player-ux 3.4 — D-ux5's double-fire mitigation.  The component routes a single-tap
+   * that falls in a seek zone here instead of tap(): re-arm the panel, do NOT toggle it, so a
+   * double-tap seek cannot flash the panel even if ArkUI delivers the single-tap path while
+   * the double is pending.  Lock and gate answer first, same as tap() — 'tap' stays the gate
+   * name for the whole single-tap vocabulary, one gesture.  A host that never wires
+   * panelActivity gets suppression without re-arm: harmless — the routing's whole job is the
+   * suppression, the re-arm is a bonus for wired hosts. */
+  activity(): void {
+    if (this.locked) {
+      this.feedback = 'locked';
+      return;
+    }
+    if (!this.gate('tap'))
+      return;
+    if (this.verbs.panelActivity)
+      this.verbs.panelActivity();
+  }
+
   /* refine-player-ux 3.1 — D-ux5's zone double-tap: left 1/3 seeks back one step, right 1/3
    * seeks forward one step, the center keeps the existing play/pause.  Position is OPTIONAL:
    * a caller without coordinates is the center zone, so the pre-3.1 call shape (and the host
@@ -329,7 +354,22 @@ export struct GestureLayer {
         )
         .gesture(
           TapGesture({ count: 1 })
-            .onAction(() => { this.model.tap(); this.feedback = this.model.feedback; })
+            /* refine-player-ux 3.4 (D-ux5's double-fire mitigation): a single-tap in a seek
+             * zone routes to activity() — re-arm, no toggle — so a double-tap seek can't flash
+             * the panel even if ArkUI delivers the single-tap path while the double is
+             * pending.  Center taps keep today's behavior (tap() = toggle).  The zone decision
+             * is the component's, same as the vertical drag's side detection (3.3); the
+             * thresholds mirror doubleTap()'s, so the two recognizers agree on the zones. */
+            .onAction((e: GestureEvent) => {
+              const fx: number = e.fingerList.length > 0 ? e.fingerList[0].globalX : -1;
+              const w: number = this.midline * 2;
+              if (w > 0 && fx >= 0 && (fx < w / 3 || fx > w * 2 / 3)) {
+                this.model.activity();
+              } else {
+                this.model.tap();
+              }
+              this.feedback = this.model.feedback;
+            })
         )
         .priorityGesture(
           LongPressGesture()

@@ -17,6 +17,10 @@ export interface Injected {
   brightness: number[];
   taps: number;
   doubleTaps: number;
+  panelActivity: number;   /* refine-player-ux 3.4 (D-ux5): re-arms the panel without toggling —
+                            * the counter answers the framework question for the ledger: did
+                            * ArkUI deliver the single-tap path under a double-click (if so,
+                            * panelActivity > 0 while taps stays 0) */
   speeds: number[];        /* refine-player-ux 3.2: the rates the verbs saw — the long-press
                             * boost and the 1x restore */
   bpTiers: string[];       /* task 3.4: the tier names the page's observer pushed, in order */
@@ -56,7 +60,7 @@ export interface MarkerPos {
 }
 
 export const recorder: Injected = { seek: [], volume: [], brightness: [], taps: 0, doubleTaps: 0,
-  speeds: [],
+  panelActivity: 0, speeds: [],
   bpTiers: [], bpMarker: { x: 0, y: 0 }, listReady: false, lifecycleRssKb: -1, scrollCmd: null,
   testSurfaces: { a: { id: '', w: 0, h: 0 }, b: { id: '', w: 0, h: 0 },
                   rebind: { id: '', w: 0, h: 0 }, shot: { id: '', w: 0, h: 0 } } };
@@ -67,6 +71,7 @@ export function resetRecorder(): void {
   recorder.brightness = [];
   recorder.taps = 0;
   recorder.doubleTaps = 0;
+  recorder.panelActivity = 0;
   recorder.speeds = [];
   recorder.bpTiers = [];
   /* bpMarker / listReady / lifecycleRssKb / scrollCmd / testSurfaces are NOT reset — the page
