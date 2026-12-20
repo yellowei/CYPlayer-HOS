@@ -326,10 +326,32 @@ struct Index {
             { title: '填充', icon: '', action: () => { this.playMode = RENDER_MODE_CROPFILL; this.viewCtrl.setRenderMode(RENDER_MODE_CROPFILL); } },
             { title: '拉伸', icon: '', action: () => { this.playMode = RENDER_MODE_STRETCH; this.viewCtrl.setRenderMode(RENDER_MODE_STRETCH); } },
           ] },
+          /* 6.1: the 选集 grid — D-design6's grid layout (a wrapping episode grid).  Reached via
+           * the 选集 quick entry's openMenu (below); the sub-items are the episodes. */
+          { title: '选集', icon: '▦', subTitle: '选集', layout: 'grid', subItems: [
+            { title: '第 1 集', icon: '', action: () => { this.viewCtrl.seekTo(0); this.playOut = '选集：第 1 集'; } },
+            { title: '第 2 集', icon: '', action: () => { this.playOut = '选集：第 2 集'; } },
+            { title: '第 3 集', icon: '', action: () => { this.playOut = '选集：第 3 集'; } },
+            { title: '第 4 集', icon: '', action: () => { this.playOut = '选集：第 4 集'; } },
+          ] },
+        ],
+        /* 6.1 (D-design3): the design's quick entries as bottom-row chips — the host's actions.
+         * 倍速/选集 open the sheet AT their tab (openMenu -> MenuModel.openAt); 字幕 is a simple
+         * proof that a chip fires; 下一集 skips forward.  Indices match the menuEntries order
+         * above (回到开头 0 / 倍速 1 / 画面比例 2 / 选集 3). */
+        quickEntries: [
+          { label: '倍速', action: () => { this.viewCtrl.openMenu(1); } },
+          { label: '字幕', action: () => { this.playOut = '字幕：在 ⋯ 菜单选择'; hilog.info(DOMAIN, TAG, 'quick: 字幕'); } },
+          { label: '选集', action: () => { this.viewCtrl.openMenu(3); } },
+          { label: '下一集', action: () => { this.viewCtrl.seekTo(playbackStatus().position_us + 60_000_000); this.playOut = '下一集（+60 s）'; } },
         ],
         callbacks: {
           onBack: () => { hilog.info(DOMAIN, TAG, 'panel: back'); },
           onFullscreen: () => { hilog.info(DOMAIN, TAG, 'panel: fullscreen'); },
+          /* 6.1 (D-design4): the cast entry's hook — the HAR adds the button, the host the
+           * mechanism.  The demo's "mechanism" is a proof line (a real cast rides the host's own
+           * session; the HAR ships button + hook only). */
+          onCast: () => { this.playOut = 'cast：投屏（demo 钩子）'; hilog.info(DOMAIN, TAG, 'panel: cast'); },
           onEvent: (type: string, code: number, message: string) => {
             if (type === 'error')
               this.playOut = 'error: ' + message;

@@ -71,7 +71,7 @@ interaction skeleton. Stacking order: `refine-player-ux` archives BEFORE `player
 
 ## 6. Integration
 
-- [ ] 6.1 Demo integration: Index.ets wires the design's look + quick entries (倍速/字幕/选集/下一集) +
+- [x] 6.1 Demo integration: Index.ets wires the design's look + quick entries (倍速/字幕/选集/下一集) +
   cast entry + 选集 grid as the tester-facing proof (same pattern as refine 4.5's aspect entry).
   Verify: build the demo HAP; on device the panel shows the design look, quick entries render and open
   the sheet at the right tab, cast fires, the 选集 grid renders.

@@ -170,7 +170,7 @@ export struct MenuPanel {
    * put the child back on the re-render path, so the visibility attribute below would stay
    * frozen at None (measured on device 2026-12-20: the menu opened in state, the sheet never
    * rendered).  @Prop syncs parent -> child AND re-renders. */
-  @Prop visible: boolean = false;
+  @Prop @Watch('onVisibleSync') visible: boolean = false;
   /* Task 3.4 (D11): the same split as the control panel — the tracker is the model's, @State
    * mirrors it, the pixels read the layout.  The panel's half of the reflow is its SHAPE: the
    * bottom sheet it has always been on xs/sm, a fixed-width right-side panel from md up (the
@@ -198,6 +198,17 @@ export struct MenuPanel {
     if (this.detach) {
       this.detach();
       this.detach = null;
+    }
+  }
+
+  /* 6.1: a host quick entry's openAt moves the MODEL's openIndex, but this component's openIndex
+   * is a @State mirror synced only at aboutToAppear / on click — an external open would render the
+   * stale level.  Re-sync on the visibility flip: a normal toggleOpen is already in sync (no-op),
+   * an openAt lands on the tab the host asked for. */
+  onVisibleSync(): void {
+    if (this.visible) {
+      this.openIndex = this.model.openIndex;
+      this.current = this.model.currentLevel();
     }
   }
 

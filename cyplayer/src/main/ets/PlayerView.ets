@@ -68,6 +68,9 @@ export class PlayerViewController {
    * (4.4's gate routes it: a registry instance's own handle gets setModeH, the owner the
    * legacy setMode).  The host writes into the instance the same way the menu does. */
   setRenderMode: (mode: number) => void = () => {};
+  /* 6.1: open the menu sheet AT a tab — the quick entries' verb (D-design6's openAt path).  The
+   * host's chip calls this; the view fills it with its own MenuModel.openAt. */
+  openMenu: (tabIndex: number) => void = () => {};
 }
 
 /* The RGB fallback is a PROCESS-level callback with an instance field (native's shape), so the
@@ -221,6 +224,9 @@ export struct PlayerView {
       /* 4.5 (D-ux7): the aspect entry's verb — the settings channel, so 4.4's gate routes it
        * (registry instance -> its own handle; owner -> the legacy verb). */
       this.controller.setRenderMode = (mode: number) => { this.core.setSetting('renderMode', mode); };
+      /* 6.1: the quick entries' open-the-sheet verb — the host's chip calls this to open the menu
+       * with that tab already selected (the menu's own openAt; see MenuPanel's visibility sync). */
+      this.controller.openMenu = (tabIndex: number) => { this.menu.openAt(tabIndex); };
     }
   }
 
