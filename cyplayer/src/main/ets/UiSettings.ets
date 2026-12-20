@@ -17,6 +17,10 @@
  * label's font size + color are the ui-layer 加载与提示 requirement's "样式可经设置 API 定制"
  * landing — that requirement names the customization, this is where it lives.
  *
+ * refine-player-ux (1.1) grew three interaction keys on the same four switch sites: 长按倍速值
+ * (longPressSpeed, default 2×), 双击快进/快退步长 (doubleTapStep, seconds, default 10) and
+ * 暂停期间面板不自动隐藏开关 (panelStayOnPause, default on) — the settings-api delta's list.
+ *
  * WHICH KEYS HAVE BUTTONS TODAY: eight of the nine — the panel has all but 预览 (preview),
  * whose button is the list scenes' (M4); the key resolves now and its button lands there.
  * The lock/unlock icons ride the panel's lock button (the 锁屏 requirement's UI; the lock STATE
@@ -51,6 +55,9 @@ export interface UiStyle {
   feedbackFontSize: number;
   feedbackColor: string;
   progressGesture: boolean; /* the 进度手势开关 — the gate's default answer for 'seek' */
+  longPressSpeed: number;   /* 长按倍速值（×）— the speed a long press applies (refine-player-ux D-ux6) */
+  doubleTapStep: number;    /* 双击快进/快退步长（秒）— how far a zone double-tap seeks (D-ux5) */
+  panelStayOnPause: boolean; /* 暂停期间面板不自动隐藏开关 — PanelModel's sticky-while-paused switch (D-ux4) */
 }
 
 /* The shipped look — the defaults ARE the committed components' values (see the header).
@@ -76,6 +83,9 @@ const uiDefaults: UiStyle = {
   feedbackFontSize: 14,
   feedbackColor: '#FFFFFF',
   progressGesture: true,
+  longPressSpeed: 2,
+  doubleTapStep: 10,
+  panelStayOnPause: true,
 };
 
 /* The keys this layer owns (PlayerCore's switches route these to the string-capable path). */
@@ -84,6 +94,7 @@ export const UI_KEYS: string[] = [
   'iconUnlock', 'iconPreview', 'iconMore', 'replayText', 'replayFontSize',
   'progressTrackColor', 'progressPlayedColor', 'progressBufferedColor', 'progressThickness',
   'sliderIcon', 'loadingColor', 'feedbackFontSize', 'feedbackColor', 'progressGesture',
+  'longPressSpeed', 'doubleTapStep', 'panelStayOnPause',
 ];
 
 export function isUiKey(key: string): boolean {
@@ -113,6 +124,9 @@ export function uiDefault(key: string): number | boolean | string {
     case 'feedbackFontSize': return uiDefaults.feedbackFontSize;
     case 'feedbackColor': return uiDefaults.feedbackColor;
     case 'progressGesture': return uiDefaults.progressGesture;
+    case 'longPressSpeed': return uiDefaults.longPressSpeed;
+    case 'doubleTapStep': return uiDefaults.doubleTapStep;
+    case 'panelStayOnPause': return uiDefaults.panelStayOnPause;
     default: return '';
   }
 }
@@ -141,6 +155,9 @@ export function setUiDefault(key: string, value: number | boolean | string): boo
     case 'feedbackFontSize': uiDefaults.feedbackFontSize = value as number; return true;
     case 'feedbackColor': uiDefaults.feedbackColor = value as string; return true;
     case 'progressGesture': uiDefaults.progressGesture = value as boolean; return true;
+    case 'longPressSpeed': uiDefaults.longPressSpeed = value as number; return true;
+    case 'doubleTapStep': uiDefaults.doubleTapStep = value as number; return true;
+    case 'panelStayOnPause': uiDefaults.panelStayOnPause = value as boolean; return true;
     default: return false;
   }
 }
@@ -170,6 +187,9 @@ export function resolveUi(read: (key: string) => number | boolean | string): UiS
     feedbackFontSize: read('feedbackFontSize') as number,
     feedbackColor: read('feedbackColor') as string,
     progressGesture: read('progressGesture') as boolean,
+    longPressSpeed: read('longPressSpeed') as number,
+    doubleTapStep: read('doubleTapStep') as number,
+    panelStayOnPause: read('panelStayOnPause') as boolean,
   };
   return s;
 }

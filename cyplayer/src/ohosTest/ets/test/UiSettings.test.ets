@@ -48,9 +48,12 @@ export default function uiSettingsTest() {
       expect(s.feedbackFontSize).assertEqual(14);
       expect(s.feedbackColor).assertEqual('#FFFFFF');
       expect(s.progressGesture).assertTrue();
+      expect(s.longPressSpeed).assertEqual(2);       /* refine-player-ux: the three interaction defaults */
+      expect(s.doubleTapStep).assertEqual(10);
+      expect(s.panelStayOnPause).assertTrue();
       expect(isUiKey('iconPlay')).assertTrue();
       expect(isUiKey('speed')).assertFalse();         /* the native keys stay PlayerCore's */
-      expect(UI_KEYS.length).assertEqual(20);
+      expect(UI_KEYS.length).assertEqual(23);
     })
 
     /* (2) Custom values resolve; untouched keys keep the shipped look. */
@@ -82,6 +85,35 @@ export default function uiSettingsTest() {
       expect(bCb.join(',')).assertEqual('iconPlay=🎬');
       expect(a.setting('iconPlay')).assertEqual('A-icon');  /* the override stands */
       setGlobalDefault('iconPlay', '▶');                /* restore for the suites after */
+    })
+
+    /* refine-player-ux 1.1 — the three interaction keys on all four switch sites, per key:
+     * isUiKey accepts, the global default resolves when unset, an instance override wins,
+     * and resolveUi carries the override field-by-field.  The one global move is restored. */
+    it('the_three_interaction_keys_land_on_all_four_switch_sites', 0, () => {
+      const keys: string[] = ['longPressSpeed', 'doubleTapStep', 'panelStayOnPause'];
+      for (const k of keys) {
+        expect(isUiKey(k)).assertTrue();               /* site 1: the key list */
+      }
+      const bare = new PlayerCore();
+      expect(bare.setting('longPressSpeed')).assertEqual(2);   /* site 2: global default resolves */
+      expect(bare.setting('doubleTapStep')).assertEqual(10);
+      expect(bare.setting('panelStayOnPause')).assertTrue();
+
+      const core = new PlayerCore();
+      core.setSetting('longPressSpeed', 3);
+      core.setSetting('doubleTapStep', 15);
+      core.setSetting('panelStayOnPause', false);
+      const s = resolveUi(readFrom(core));             /* site 4: resolve carries the override */
+      expect(s.longPressSpeed).assertEqual(3);
+      expect(s.doubleTapStep).assertEqual(15);
+      expect(s.panelStayOnPause).assertFalse();
+
+      setGlobalDefault('longPressSpeed', 4);           /* site 3: setUiDefault moves the global */
+      expect(bare.setting('longPressSpeed')).assertEqual(4);
+      expect(core.setting('longPressSpeed')).assertEqual(3);   /* the override stands */
+      setGlobalDefault('longPressSpeed', 2);           /* restore for the suites after */
+      expect(bare.setting('longPressSpeed')).assertEqual(2);
     })
 
     /* The 进度手势开关 is the settings' own veto on the seek gesture — the gate stays the

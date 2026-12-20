@@ -2,7 +2,7 @@
 
 ## 1. Settings keys (UiSettings foundation)
 
-- [ ] 1.1 Add the three new interaction keys — 长按倍速值 (default 2×), 双击快进/快退步长 (seconds, default 10), 暂停期间面板不自动隐藏开关 (default on) — to all four UiSettings switch sites (UI_KEYS, uiDefault, setUiDefault, resolveUi) plus UiStyle fields and uiDefaults; extend UiSettings.test to assert all four switch sites per key: isUiKey accepts it, the global default resolves when unset, an instance override wins, and resolveUi carries the override field-by-field.
+- [x] 1.1 Add the three new interaction keys — 长按倍速值 (default 2×), 双击快进/快退步长 (seconds, default 10), 暂停期间面板不自动隐藏开关 (default on) — to all four UiSettings switch sites (UI_KEYS, uiDefault, setUiDefault, resolveUi) plus UiStyle fields and uiDefaults; extend UiSettings.test to assert all four switch sites per key: isUiKey accepts it, the global default resolves when unset, an instance override wins, and resolveUi carries the override field-by-field.
 
 ## 2. Seek interaction shape (D-ux3)
 
