@@ -46,3 +46,5 @@ cyplayer/src/main/resources/rawfile/licenses/
 
 # The packed (arm64-only) HAR that scripts/pack.ps1 writes (2026-12-05).
 /dist/
+.agents
+.claude
