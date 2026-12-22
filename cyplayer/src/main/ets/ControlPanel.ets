@@ -216,7 +216,12 @@ export struct ControlPanel {
   /* player-ui-polish 2.2 (D3): the optional second title line (the design's 第 3 集 · 1080P ·
    * 已缓存 82%) — host-supplied; '' keeps the single-line look. */
   subtitle: string = '';
-  state: number = 0;                       /* PlayerState — Completed (4) shows the replay entry */
+  /* @Prop (2026-12-22): PlayerView pushes its @State state here — a plain field only takes the
+   * value at construction, so the play/pause icon, the center play button and the replay entry
+   * never followed the real playback state (measured: the bottom-left button stayed ▶ while
+   * playing and paused stayed icon-less).  The one-way sync re-renders the panel on every
+   * Playing(2)/Paused(3)/Completed(4) transition. */
+  @Prop state: number = 0;                 /* PlayerState — Completed (4) shows the replay entry */
   callbacks: ControlPanelCallbacks | null = null;
   /* player-ui-design 2.2 (D-design3): the host's quick entries — bottom-row chips that fire
    * their action on click.  Plain field (host-set-once, like menuEntries); null = no chips. */
@@ -363,17 +368,17 @@ export struct ControlPanel {
   }
 
   private fullscreen(): void {
-    if (this.callbacks && this.callbacks.onFullscreen) {
-      this.callbacks.onFullscreen();
+    /* Surface-resize note (2026-12-22): when the host supplies onFullscreen, the HOST owns the
+     * transition (it flips the orientation and expands the view); the panel reads the current
+     * orientation, mirrors the resulting fullscreen intent into isFullscreen (the lock rail's
+     * gate, the one place this used to be written), then hands the click over.  No host
+     * callback: the in-library orientation fallback remains (D11). */
+    const ctx = this.getUIContext().getHostContext();
+    if (!ctx) {
+      if (this.callbacks && this.callbacks.onFullscreen)
+        this.callbacks.onFullscreen();
       return;
     }
-    /* D11: the window-orientation API, in-library — the panel's own verb, no host callback
-     * required.  Best-effort: a window server that refuses is the window server's answer. */
-    /* getUIContext().getHostContext() — the demo's own route to the context; bare getContext
-     * lands on any, which arkts-no-any-unknown refuses. */
-    const ctx = this.getUIContext().getHostContext();
-    if (!ctx)
-      return;
     window.getLastWindow(ctx).then((w: window.Window) => {
       /* D11's orientation API: landscape IS fullscreen here; back is portrait.  The member
        * names are this SDK's (measured — the *_ROTATION_* spellings are not in it). */
@@ -384,8 +389,16 @@ export struct ControlPanel {
        * listener, because the window-event callback slot is single per instance and a second
        * one would replace BreakpointTracker's (measured, old change 3.4). */
       this.isFullscreen = next === window.Orientation.LANDSCAPE;
+      if (this.callbacks && this.callbacks.onFullscreen) {
+        this.callbacks.onFullscreen();
+        return;
+      }
       w.setPreferredOrientation(next).catch(() => {});
-    }).catch(() => {});
+    }).catch(() => {
+      /* window server unreachable: still tell the host the click happened */
+      if (this.callbacks && this.callbacks.onFullscreen)
+        this.callbacks.onFullscreen();
+    });
   }
 
   build() {

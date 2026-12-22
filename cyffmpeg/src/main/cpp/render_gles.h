@@ -54,6 +54,11 @@ void renderer_set_mode(struct renderer *r, int mode);
  * gradient strip of golden.mp4's testsrc sat at rows 28..60 of a 320x240 crop, the reference
  * has it at 180..211 — a pure vertical mirror, horizontal correct. */
 void renderer_set_flip(struct renderer *r, int on);
+/* Surface resize (fullscreen / rotation / window resize, 2026-12-22): the XComponent's pixel
+ * size changed while the window is attached.  renderer_draw reads win_w/win_h for its viewport
+ * and the aspect math, captured at attach — without this a resized window kept the old-size
+ * picture in a corner of the grown surface.  Ignored for non-positive sizes. */
+void renderer_set_size(struct renderer *r, unsigned int w, unsigned int h);
 /* The default for renderers created LATER — the demo asks before the XComponent's surface
  * exists, so the renderer that ends up drawing may not be built yet. */
 void renderer_set_default_flip(int on);

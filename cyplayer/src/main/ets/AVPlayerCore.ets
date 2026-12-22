@@ -279,6 +279,11 @@ export class AVPlayerCore implements PlayerKernel {
       this.chain(async (av) => { av.surfaceId = surfaceId; });   /* updatable post-prepare */
   }
 
+  resizeSurface(w: number, h: number): void {
+    /* Symmetry only (D13's shared member set): the system player sizes itself to the surface. */
+    void w; void h;
+  }
+
   unbind(): void {
     /* D10: unbind tears down the MECHANISM; the state fields survive.  For AVPlayer the
      * mechanism teardown is stop -> reset (the system detaches the surface there).  The

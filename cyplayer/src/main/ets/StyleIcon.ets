@@ -54,10 +54,13 @@ export function iconResource(key: string): Resource | null {
  * HitTestMode.None themselves on the container, the standing overlay lesson. */
 @Component
 export struct StyleIcon {
-  glyph: string = '';
-  iconKey: string = '';
-  iconSize: number = 18;
-  iconColor: ResourceColor = Color.White;
+  /* @Prop (2026-12-22): plain fields only take their value at construction — the play/pause
+   * button passed state-dependent keys and the icon never switched.  One-way sync so a host's
+   * re-render (e.g. ControlPanel.state) updates the glyph in place. */
+  @Prop glyph: string = '';
+  @Prop iconKey: string = '';
+  @Prop iconSize: number = 18;
+  @Prop iconColor: ResourceColor = Color.White;
 
   build() {
     if (useBuiltinIcon(this.glyph) && iconResource(this.iconKey) !== null) {

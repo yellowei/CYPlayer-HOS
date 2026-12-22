@@ -289,6 +289,12 @@ export class PlayerCore implements PlayerKernel {
     native.bindSurface(this.handle, surfaceId, w, h);
   }
 
+  /* Surface resize (2026-12-22): route by handle — a registry instance refits its own renderer;
+   * the legacy default (handle 0) refits slot 0 (the registerXComponent path). */
+  resizeSurface(w: number, h: number): void {
+    native.resizeSurface(this.handle, w, h);
+  }
+
   unbind(): void {
     if (this.machine.getState() === PlayerState.Preparing) {
       /* The opener still owns the struct (it reads the renderer for the shot hook); the EGL

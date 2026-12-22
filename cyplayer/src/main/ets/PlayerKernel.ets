@@ -65,6 +65,10 @@ export interface PlayerKernel {
   setVolume(vol: number): void;
   setSpeed(rate: number): void;
   bind(surfaceId: string, w: number, h: number): void;
+  /* Surface resize (fullscreen / rotation / window resize, 2026-12-22): the view's surface
+   * changed pixel size while bound — kernel B refits its renderer's viewport and aspect math;
+   * kernel A's system surface sizes itself (no-op).  Not a state transition. */
+  resizeSurface(w: number, h: number): void;
   unbind(): void;
   destroy(): void;
   /* Task 3.2 (D5) — the surface the player layer (UI, gestures, panel) needs from the kernel,

@@ -176,3 +176,26 @@ void xcomp_unbind(int handle) {
     }
   }
 }
+
+int xcomp_resize(int handle, int w, int h) {
+  if (w <= 0 || h <= 0)
+    return -1;
+  if (handle == 0) {
+    if (!g_r)
+      return -1;
+    renderer_set_size(g_r, (unsigned int)w, (unsigned int)h);
+    OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
+                 "xcomp: resize instance 0 -> %dx%d", w, h);
+    return 0;
+  }
+  for (int i = 0; i < XCOMP_MAX_SLOTS; i++) {
+    struct surface_entry *e = &g_entries[i];
+    if (e->id && e->handle == handle && e->r) {
+      renderer_set_size(e->r, (unsigned int)w, (unsigned int)h);
+      OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
+                   "xcomp: resize instance %{public}d -> %dx%d", handle, w, h);
+      return 0;
+    }
+  }
+  return -1;
+}

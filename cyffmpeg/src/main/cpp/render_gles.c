@@ -335,6 +335,19 @@ void renderer_set_flip(struct renderer *r, int on) {
   pthread_mutex_unlock(&r->m);
 }
 
+/* Surface resize (render_gles.h): same locking shape as the mode/flip setters — written from
+ * the UI thread between draws, read under the lock at draw time.  The EGL window surface reads
+ * its buffers' geometry from the native window (the framework resized it); the viewport and
+ * the aspect math needed the new size, which only attach had set until now. */
+void renderer_set_size(struct renderer *r, unsigned int w, unsigned int h) {
+  pthread_mutex_lock(&r->m);
+  if (w > 0 && h > 0) {
+    r->win_w = w;
+    r->win_h = h;
+  }
+  pthread_mutex_unlock(&r->m);
+}
+
 /* Task 5.5: the shot hook (render_gles.h).  Stored plain — the gl thread reads it at draw;
  * the setter runs from the JS thread at prepare, before the loop's first draw, so the flows
  * at hand need no lock (the hook lands on the renderer the draw will use). */
@@ -612,14 +625,10 @@ int renderer_draw(struct renderer *r, const unsigned char *y, int ystride,
     if (r->shot_hook)
       r->shot_hook(r, r->shot_hook_arg);
     swapped = eglSwapBuffers(r->dpy, r->surf);
-    if (draw_n <= 5 || draw_n % 50 == 0)   /* the first frames and an every-50th heartbeat —
-                                            * NOT every draw: a hook renderer used to print all of
-                                            * them, and eight players at 25 fps rolled the device
-                                            * log buffer (~10 k lines) in eight seconds, which made
-                                            * every other log line unreadable (measured 2026-12-05). */
+    if (draw_n <= 5 || draw_n % 50 == 0)
       OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
-                   "render draw #%{public}lu mode %{public}d scale %{public}f x %{public}f swap %{public}d hook %{public}d",
-                   draw_n, mode, sx, sy, swapped, r->shot_hook ? 1 : 0);
+                   "render draw #%{public}lu mode %{public}d win %{public}ux%{public}u frame %{public}dx%{public}d scale %{public}f x %{public}f swap %{public}d hook %{public}d",
+                   draw_n, mode, win_w, win_h, w, h, sx, sy, swapped, r->shot_hook ? 1 : 0);
     if (!swapped) {
       OH_LOG_Print(LOG_APP, LOG_ERROR, LOG_DOMAIN, LOG_TAG, "render: eglSwapBuffers failed (0x%x)",
                    eglGetError());

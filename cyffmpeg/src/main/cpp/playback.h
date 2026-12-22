@@ -64,6 +64,10 @@ void playback_destroy(int handle);          /* the instance is gone; its setting
  * rebuild on re-bind. */
 int  playback_bind(int handle, const char *surface_id, int w, int h, char *err, size_t errlen);
 void playback_unbind(int handle);
+/* Surface resize (fullscreen / rotation / window resize, 2026-12-22): the XComponent's pixel
+ * size changed while bound — the renderer refits its viewport and aspect math.  handle 0 = the
+ * legacy default renderer.  Returns 0, or -1 when nothing is attached for the handle. */
+int  playback_resize(int handle, int w, int h);
 
 /* The lifecycle, per instance (the legacy entry points below delegate here with the default
  * handle).  reset is the ArkTS machine's own edge (native holds no stopped-but-retained state),

@@ -25,6 +25,7 @@ import { avVersion, depsReport, smbProbe, DepsReport, SmbProbeResult,
   PlayerView, PlayerViewController } from '@cy/harmonyos-player';
 import { D_ACCENT, D_ACCENT_SOFT, D_ON_ACCENT, D_TXT, D_SUB, D_MUTED, D_PANEL, D_PANEL_HI,
   D_LINE, D_INPUT, D_WELL, D_BG } from '../common/DemoTheme';
+import { setFullscreenOrientation } from '../common/Fullscreen';
 
 const DOMAIN = 0xC123;
 const TAG = 'cyplayer-demo';
@@ -87,6 +88,12 @@ struct Index {
   /* Immersive window (EntryAbility): the system-bar avoid heights in px, published to AppStorage. */
   @StorageProp('demoSafeTopPx') safeTopPx: number = 0;
   @StorageProp('demoSafeBottomPx') safeBottomPx: number = 0;
+  /* Fullscreen (2026-12-22): the host owns the transition now — every other section leaves the
+   * screen, the player card fills the window and the window turns to landscape.  rootH is the
+   * root Stack's height in vp (onAreaChange — follows the rotation without a window-resize
+   * listener, whose single callback slot belongs to BreakpointTracker). */
+  @State isFs: boolean = false;
+  @State rootH: number = 0;
 
   /* Task 2.6's sync sampler: every 15 s during playback, log both clocks and their diff.
    * The 10-minute 2x run parses these SYNC lines from hilog and asserts |diff| < 100 ms
@@ -113,6 +120,26 @@ struct Index {
       clearInterval(this.syncTimer);
       this.syncTimer = -1;
     }
+  }
+
+  /* Fullscreen toggle (2026-12-22): the panel's fullscreen button forwards here (PlayerView's
+   * callbacks.onFullscreen).  isFs drives the layout; the orientation request follows through
+   * the shared helper (landscape IS fullscreen, D11). */
+  private toggleFullscreen(): void {
+    this.isFs = !this.isFs;
+    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    setFullscreenOrientation(ctx, this.isFs);
+    hilog.info(DOMAIN, TAG, 'panel: fullscreen -> %{public}s', this.isFs.toString());
+  }
+
+  /* System back (2026-12-22): fullscreen exits first; otherwise the page's own default applies
+   * (Index is the root — false lets the system handle it). */
+  onBackPress(): boolean {
+    if (this.isFs) {
+      this.toggleFullscreen();
+      return true;
+    }
+    return false;
   }
 
   aboutToAppear() {
@@ -376,6 +403,9 @@ struct Index {
 
       Scroll() {
       Column({ space: 14 }) {
+        /* 2026-12-22 (fullscreen): the header and the entry cards leave the screen while
+         * fullscreen; the player card below is the only thing left and fills the window. */
+        if (!this.isFs) {
         /* ── Header: brand mark + HAR status pill ── */
         Row() {
           Column({ space: 4 }) {
@@ -422,10 +452,13 @@ struct Index {
         .borderRadius(18)
         .backgroundColor(D_PANEL)
         .border({ width: 1, color: D_LINE })
+        }
 
         /* ── PlayerView 卡片 ── */
         Column({ space: 10 }) {
-          this.SectionTitle('播放器 PlayerView', '手势 · 面板 · 菜单弹层')
+          if (!this.isFs) {
+            this.SectionTitle('播放器 PlayerView', '手势 · 面板 · 菜单弹层')
+          }
 
           /* Task 2.4/3.1/4.1: the whole assembly is the COMPONENT — surface, panel, gestures,
            * menus.  defaultInstance: this page's raw probes (the protocol regression's
@@ -474,8 +507,16 @@ struct Index {
                 { label: '选集', action: () => { this.viewCtrl.openMenu(3); } },
               ],
               callbacks: {
-                onBack: () => { hilog.info(DOMAIN, TAG, 'panel: back'); },
-                onFullscreen: () => { hilog.info(DOMAIN, TAG, 'panel: fullscreen'); },
+                /* 2026-12-22: the panel's top-left back — fullscreen exits first; on the page
+                 * itself (not fullscreen) Index is the root, so there is nothing to go back to. */
+                onBack: () => {
+                  if (this.isFs) {
+                    this.toggleFullscreen();
+                  } else {
+                    hilog.info(DOMAIN, TAG, 'panel: back');
+                  }
+                },
+                onFullscreen: () => { this.toggleFullscreen(); },
                 /* 6.1 (D-design4): the cast entry's hook — the HAR adds the button, the host the
                  * mechanism.  The demo's "mechanism" is a proof line (a real cast rides the host's
                  * own session; the HAR ships button + hook only). */
@@ -495,11 +536,13 @@ struct Index {
               .height('100%')
           }
           .width('100%')
-          .height(280)
-          .borderRadius(16)
+          .height(this.isFs ? (this.rootH > 0 ? this.rootH : 280) : 280)
+          .borderRadius(this.isFs ? 0 : 16)
           .clip(true)
-          .border({ width: 1, color: D_LINE })
+          .border({ width: this.isFs ? 0 : 1, color: D_LINE })
 
+          /* 2026-12-22 (fullscreen): only the player stays; the page's own controls return on exit. */
+          if (!this.isFs) {
           Row({ space: 10 }) {
             this.PillButton('播放', true, () => {
               /* The component's own verbs (PlayerViewController) — the page no longer reaches
@@ -541,13 +584,19 @@ struct Index {
           this.Field(this.playPath, 'empty = shipped golden.mp4; or a path the app can open',
             (v: string) => { this.playPath = v; })
           this.PlayOutWell()
+          }
         }
         .width('100%')
-        .padding(14)
-        .borderRadius(18)
-        .backgroundColor(D_PANEL)
-        .border({ width: 1, color: D_LINE })
+        .padding({
+          left: this.isFs ? 0 : 14, right: this.isFs ? 0 : 14,
+          top: this.isFs ? 0 : 14, bottom: this.isFs ? 0 : 14,
+        })
+        .borderRadius(this.isFs ? 0 : 18)
+        .backgroundColor(this.isFs ? '#000000' : D_PANEL)
+        .border({ width: this.isFs ? 0 : 1, color: D_LINE })
 
+        /* 2026-12-22 (fullscreen): the probe cards stay below on the normal page only. */
+        if (!this.isFs) {
         /* ── 引擎探针 ── */
         Column({ space: 10 }) {
           this.SectionTitle('引擎探针', 'cyffmpeg')
@@ -629,10 +678,15 @@ struct Index {
         .borderRadius(18)
         .backgroundColor(D_PANEL)
         .border({ width: 1, color: D_LINE })
+        }
       }
       .width('100%')
-      .padding({ left: 16, right: 16, top: 12 + px2vp(this.safeTopPx),
-        bottom: 32 + px2vp(this.safeBottomPx) })
+      .padding({
+        left: this.isFs ? 0 : 16,
+        right: this.isFs ? 0 : 16,
+        top: this.isFs ? 0 : 12 + px2vp(this.safeTopPx),
+        bottom: this.isFs ? 0 : 32 + px2vp(this.safeBottomPx),
+      })
       .alignItems(HorizontalAlign.Start)
     }
     .width('100%')
@@ -642,5 +696,10 @@ struct Index {
       }
     .width('100%')
     .height('100%')
+    .onAreaChange((oldValue: Area, newValue: Area) => {
+      void oldValue;
+      /* the root Stack's height in vp — follows the orientation change (see rootH) */
+      this.rootH = newValue.height as number;
+    })
   }
 }

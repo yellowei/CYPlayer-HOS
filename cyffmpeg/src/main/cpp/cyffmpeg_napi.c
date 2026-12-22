@@ -1070,6 +1070,27 @@ static napi_value bindSurface(napi_env env, napi_callback_info info) {
   return NULL;
 }
 
+/* Surface resize (fullscreen / rotation / window resize, 2026-12-22): the XComponent's pixel
+ * size changed while the handle is bound — the renderer refits its viewport and aspect math. */
+static napi_value resizeSurface(napi_env env, napi_callback_info info) {
+  size_t argc = 3;
+  napi_value argv[3];
+  int32_t handle = 0, w = 0, h = 0;
+
+  napi_get_cb_info(env, info, &argc, argv, NULL, NULL);
+  if (argc < 3 || napi_get_value_int32(env, argv[0], &handle) != napi_ok ||
+      napi_get_value_int32(env, argv[1], &w) != napi_ok ||
+      napi_get_value_int32(env, argv[2], &h) != napi_ok) {
+    napi_throw_error(env, NULL, "resizeSurface(handle: number, width: number, height: number)");
+    return NULL;
+  }
+  if (playback_resize(handle, w, h) != 0) {
+    napi_throw_error(env, NULL, "resizeSurface: no bound surface for this handle");
+    return NULL;
+  }
+  return NULL;
+}
+
 static napi_value unbind(napi_env env, napi_callback_info info) {
   size_t argc = 1;
   napi_value argv[1];
@@ -1801,6 +1822,7 @@ static napi_value Init(napi_env env, napi_value exports) {
     { "createInstance", NULL, createInstance, NULL, NULL, NULL, napi_default, NULL },
     { "rendererCount", NULL, rendererCount, NULL, NULL, NULL, napi_default, NULL },
     { "bindSurface", NULL, bindSurface, NULL, NULL, NULL, napi_default, NULL },
+    { "resizeSurface", NULL, resizeSurface, NULL, NULL, NULL, napi_default, NULL },
     { "unbind", NULL, unbind, NULL, NULL, NULL, napi_default, NULL },
     { "prepareH", NULL, prepareH, NULL, NULL, NULL, napi_default, NULL },
     { "prepareAsync", NULL, prepareAsync, NULL, NULL, NULL, napi_default, NULL },

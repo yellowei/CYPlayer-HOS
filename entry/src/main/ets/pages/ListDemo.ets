@@ -22,6 +22,7 @@ import { common } from '@kit.AbilityKit';
 import { router } from '@kit.ArkUI';
 import { PlayerView, PlayerViewController } from '@cy/harmonyos-player';
 import { D_ACCENT, D_TXT, D_SUB, D_MUTED, D_PANEL_HI, D_LINE, D_BG } from '../common/DemoTheme';
+import { setFullscreenOrientation } from '../common/Fullscreen';
 
 const DOMAIN = 0xC123;
 const TAG = 'cyplayer-demo';
@@ -50,6 +51,12 @@ struct ListDemo {
   /* Immersive window (EntryAbility): the system-bar avoid heights in px, published to AppStorage. */
   @StorageProp('demoSafeTopPx') safeTopPx: number = 0;
   @StorageProp('demoSafeBottomPx') safeBottomPx: number = 0;
+  /* Fullscreen (2026-12-22): the host owns the transition — the clicked item's card becomes the
+   * whole window (the other items leave the list via Visibility.None), the page chrome hides
+   * and the window turns to landscape.  rootH = the root Stack's height in vp. */
+  @State isFs: boolean = false;
+  @State fsIndex: number = -1;
+  @State rootH: number = 0;
   private data: ListData = new ListData();
   private fixture: string = '';
   /* player-ui-polish 2.5: one controller per item — the next-episode entry's wiring needs
@@ -84,6 +91,28 @@ struct ListDemo {
   /* The visible set — the page's only piece of the policy.  Enter is delayed by the dwell so a
    * fling does not open every picture it passes; leave is immediate, because holding a surface
    * that is off screen is never right. */
+  private toggleFullscreen(i: number): void {
+    if (this.isFs && this.fsIndex === i) {
+      this.isFs = false;
+      this.fsIndex = -1;
+    } else {
+      this.fsIndex = i;
+      this.isFs = true;
+    }
+    const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    setFullscreenOrientation(ctx, this.isFs);
+    hilog.info(DOMAIN, TAG, 'panel: fullscreen item %{public}d -> %{public}s', i, this.isFs.toString());
+  }
+
+  /* System back (2026-12-22): fullscreen exits first, then the page goes back. */
+  onBackPress(): boolean {
+    if (this.isFs) {
+      this.toggleFullscreen(this.fsIndex);
+      return true;
+    }
+    return false;
+  }
+
   private setVisible(i: number, v: boolean): void {
     this.wanted[i] = v;
     if (this.timers[i] !== 0) {
@@ -123,6 +152,9 @@ struct ListDemo {
         .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
 
       Column() {
+        /* 2026-12-22 (fullscreen): the header and the status pill leave the screen while an
+         * item is fullscreen; only that item's card stays. */
+        if (!this.isFs) {
         /* ── Header: round back button + title + subtitle ── */
       Row({ space: 12 }) {
         Column() {
@@ -160,19 +192,22 @@ struct ListDemo {
       .width('100%')
       .padding({ left: 16, right: 16 })
       .margin({ bottom: 4 })
+      }
 
       List() {
         LazyForEach(this.data, (i: number) => {
           ListItem() {
-            Column({ space: 6 }) {
-              Row({ space: 6 }) {
-                Text('item ' + i).fontSize(12).fontColor(D_MUTED)
-                Blank()
-                Text(this.vis[i] ? 'playing' : 'idle')
-                  .fontSize(11)
-                  .fontColor(this.vis[i] ? D_ACCENT : D_MUTED)
+            Column({ space: this.isFs ? 0 : 6 }) {
+              if (!this.isFs) {
+                Row({ space: 6 }) {
+                  Text('item ' + i).fontSize(12).fontColor(D_MUTED)
+                  Blank()
+                  Text(this.vis[i] ? 'playing' : 'idle')
+                    .fontSize(11)
+                    .fontColor(this.vis[i] ? D_ACCENT : D_MUTED)
+                }
+                .width('100%')
               }
-              .width('100%')
 
               /* The component owns the surface, the panel and the recycling contract; the
                * page only says whether the item is on screen. */
@@ -187,18 +222,33 @@ struct ListDemo {
                       c.seekTo(c.status().position_us + 60_000_000);
                       this.status = 'item ' + i + ': next (+60 s)';
                     },
+                    /* 2026-12-22: fullscreen of THIS item — the page's own transition. */
+                    onFullscreen: () => { this.toggleFullscreen(i); },
+                    /* 2026-12-22: the panel's top-left back — exit fullscreen first, else leave */
+                    onBack: () => {
+                      if (this.isFs) {
+                        this.toggleFullscreen(this.fsIndex);
+                      } else {
+                        router.back();
+                      }
+                    },
                   } })
                   .width('100%')
                   .height('100%')
               }
               .width('100%')
-              .height(252)
-              .borderRadius(16)
+              .height(this.isFs && this.fsIndex === i ? (this.rootH > 0 ? this.rootH : 252) : 252)
+              .borderRadius(this.isFs && this.fsIndex === i ? 0 : 16)
               .clip(true)
-              .border({ width: 1, color: this.vis[i] ? '#593ddc97' : D_LINE })
+              .border({ width: this.isFs && this.fsIndex === i ? 0 : 1,
+                color: this.vis[i] ? '#593ddc97' : D_LINE })
             }
-            .padding({ left: 16, right: 16, top: 6, bottom: 10 })
+            .padding({
+              left: this.isFs ? 0 : 16, right: this.isFs ? 0 : 16,
+              top: this.isFs ? 0 : 6, bottom: this.isFs ? 0 : 10,
+            })
           }
+          .visibility(this.isFs && this.fsIndex !== i ? Visibility.None : Visibility.Visible)
           .onVisibleAreaChange([0.0, 1.0], (_expanding: boolean, ratio: number) => {
             this.setVisible(i, ratio > 0.0);
           })
@@ -210,8 +260,16 @@ struct ListDemo {
       .edgeEffect(EdgeEffect.Spring)
     }
     .width('100%').height('100%')
-      .padding({ top: px2vp(this.safeTopPx), bottom: px2vp(this.safeBottomPx) })
+      .padding({
+        top: this.isFs ? 0 : px2vp(this.safeTopPx),
+        bottom: this.isFs ? 0 : px2vp(this.safeBottomPx),
+      })
       }
     .width('100%').height('100%')
+    .onAreaChange((oldValue: Area, newValue: Area) => {
+      void oldValue;
+      /* the root Stack's height in vp — the fullscreen item card's height follows it */
+      this.rootH = newValue.height as number;
+    })
   }
 }

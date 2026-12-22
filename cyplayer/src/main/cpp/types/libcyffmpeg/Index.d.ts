@@ -294,6 +294,11 @@ export function createInstance(): number;
 export function rendererCount(): number;   /* task 4.1: live render contexts — the baseline counter */
 export function bindSurface(handle: number, surfaceId: string, width: number, height: number): void;
 export function unbind(handle: number): void;
+/* Surface resize (fullscreen / rotation / window resize, 2026-12-22): the XComponent's pixel
+ * size changed while the handle is bound — the renderer refits its viewport and aspect math
+ * (without it a resized window kept the old-size picture).  handle 0 = the legacy default
+ * (the registerXComponent slot).  Throws when no renderer is attached for the handle. */
+export function resizeSurface(handle: number, width: number, height: number): void;
 
 /* Task 4.1: the per-instance lifecycle + the survival-boundary verbs (playback.h states the
  * thread rules; the state machine stays ArkTS-side — D9).  prepare/play throw with the reason

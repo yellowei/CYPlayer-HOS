@@ -63,6 +63,9 @@ export default function kernelShapeTest() {
       expect(typeof a.selectSubtitleTrack === 'function').assertTrue();
       expect(typeof b.setFallbackFrameCallback === 'function').assertTrue();
       expect(typeof a.setFallbackFrameCallback === 'function').assertTrue();
+      /* 2026-12-22: the surface-resize verb (fullscreen / rotation) joined the shared set. */
+      expect(typeof b.resizeSurface === 'function').assertTrue();
+      expect(typeof a.resizeSurface === 'function').assertTrue();
     })
 
     it('one_prepare_play_walks_the_engine', 0, () => {

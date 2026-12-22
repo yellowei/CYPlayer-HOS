@@ -46,6 +46,12 @@ int  xcomp_bind(int handle, const char *surface_id, int w, int h, struct rendere
                 char *err, size_t errlen);
 void xcomp_unbind(int handle);
 
+/* Surface resize (fullscreen / rotation / window resize, 2026-12-22): the bound XComponent's
+ * pixel size changed.  handle 0 = the legacy default slot (g_r, the registerXComponent path),
+ * 1+ = the registry entry bound to that handle.  Returns 0, or -1 when no renderer is attached
+ * for the handle (or the size is non-positive). */
+int  xcomp_resize(int handle, int w, int h);
+
 /* Task 4.1's baseline counter: live render contexts (slot 0 + the registry entries in use).
  * The 100-recycle-cycle test asserts this returns to its pre-scroll value. */
 int  xcomp_renderer_count(void);

@@ -55,6 +55,14 @@ struct playback {
   struct demux_source src;
   AVCodecContext *avctx;
   AVFrame *frame;
+  /* Resize redraw (2026-12-22): a ref of the frame on screen — when the surface is resized while
+   * no new frames are arriving (paused / EOF hold) the compositor would stretch the old buffer;
+   * the wait loops call redraw_last() with this ref at the new viewport.  redraw_left is a small
+   * budget set by playback_resize (UI thread) and drawn down by the playback thread: one redraw
+   * is not enough — measured, the first swap after the window resize could still land in a
+   * stale-geometry buffer, so the loops keep redrawing for ~1-2 s. */
+  AVFrame *last_frame;
+  volatile int redraw_left;   /* resized redraw budget: drawn down by the wait loops */
   pthread_t th;
   volatile int stop;
   volatile int paused;            /* task 2.7: the pacing flag — see the pause note in pace() */
@@ -276,6 +284,9 @@ void playback_unbind(int handle) {
   }
   if (p->frame)
     av_frame_free(&p->frame);
+  if (p->last_frame)
+    av_frame_free(&p->last_frame);
+  p->redraw_left = 0;
   if (p->avctx)
     avcodec_free_context(&p->avctx);
   if (p->sub_avctx)
@@ -284,6 +295,17 @@ void playback_unbind(int handle) {
   p->prepared = 0;
   xcomp_unbind(handle);
   p->r = NULL;
+}
+
+/* Surface resize (playback.h, 2026-12-22): a surface fact like bind/unbind — the instance's
+ * state is not consulted or changed; the xcomp registry resolves the renderer by handle
+ * (0 = the legacy default slot g_r, i.e. the registerXComponent path). */
+int playback_resize(int handle, int w, int h) {
+  int rc = xcomp_resize(handle, w, h);
+  struct playback *p = resolve(handle);
+  if (rc == 0 && p)
+    p->redraw_left = 24;   /* keep redrawing for ~1-2 s: the first swap after a window resize can still land in a stale-geometry buffer (measured: entering fullscreen paused left a squashed frame) */
+  return rc;
 }
 
 static playback_event_fn g_event_cb;   /* task 2.7: the ArkTS event bridge (playback.h) */
@@ -353,6 +375,10 @@ static void rgb_fallback(struct playback *p, AVFrame *f) {
  * (the spec's video-only rule).  Returns 1 to draw, 0 to drop. */
 #define SYNC_BUDGET_US 100000   /* the spec's number — the same budget the 10-min test asserts */
 
+/* Resize redraw (2026-12-22) — defined after shot_answer; forward-declared for pace()'s pause
+ * hold, which parks the playback thread mid-stream when paused. */
+static void redraw_last(struct playback *p, struct renderer *r);
+
 static int pace(struct playback *p, long long pts_us, int *have_t0, struct timespec *t0) {
   struct timespec now, ts;
   long long elapsed_us, due_us;
@@ -362,8 +388,10 @@ static int pace(struct playback *p, long long pts_us, int *have_t0, struct times
    * hardware clock and the sleeps below do the waiting (audio.h's mechanism) — but the
    * monotonic path's elapsed clock keeps running through a pause, so without this flag a
    * paused video-only source would fall out of the drop budget frame by frame. */
-  while (p->paused && !p->stop)
+  while (p->paused && !p->stop) {
+    redraw_last(p, NULL);
     usleep(50000);
+  }
   if (p->stop)
     return 0;
 
@@ -385,6 +413,7 @@ static int pace(struct playback *p, long long pts_us, int *have_t0, struct times
           return 0;
         if (clock >= pts_us)
           return (clock - pts_us <= SYNC_BUDGET_US) ? 1 : 0;
+        redraw_last(p, NULL);   /* paused mid-stream this loop is the thread's parking spot */
         long long wait_us = pts_us - clock;
         usleep((unsigned)(wait_us > 20000 ? 20000 : wait_us));
         clock = audio_clock_us(p->audio);
@@ -448,6 +477,25 @@ static void shot_answer(struct renderer *r, void *arg) {
   }
 }
 
+/* Resize redraw (2026-12-22): called from the paused / EOF wait loops — when the surface was
+ * resized (fullscreen / rotation) while no new frames arrive, redraw the held frame at the new
+ * viewport.  Measured on the emulator: entering fullscreen at EOF stretched the old buffer. */
+static void redraw_last(struct playback *p, struct renderer *r) {
+  AVFrame *f = p->last_frame;
+  if (p->redraw_left <= 0)
+    return;
+  p->redraw_left--;
+  if (!r)
+    r = p->r ? p->r : xcomp_renderer();   /* pace()'s pause hold has no renderer at hand */
+  if (!r || !f || !f->data[0] || f->format != AV_PIX_FMT_YUV420P) {
+    p->redraw_left = 0;   /* headless / RGB-fallback path: the Image view resizes on its own */
+    return;
+  }
+  renderer_draw(r, f->data[0], f->linesize[0], f->data[1], f->linesize[1],
+                f->data[2], f->linesize[2], f->width, f->height,
+                f->colorspace, f->color_range);
+}
+
 static void draw_frame(struct playback *p, struct renderer *r, int *have_t0,
                        struct timespec *t0) {
   AVFrame *f = p->frame;
@@ -488,6 +536,15 @@ static void draw_frame(struct playback *p, struct renderer *r, int *have_t0,
   renderer_draw(r, f->data[0], f->linesize[0], f->data[1], f->linesize[1],
                 f->data[2], f->linesize[2], f->width, f->height,
                 f->colorspace, f->color_range);   /* task 6.2: the matrix follows the frame's tags */
+  /* Resize redraw (2026-12-22): keep a ref of the frame on screen — the wait loops redraw it if
+   * the surface changes size while nothing new is arriving (paused / EOF hold). */
+  if (!p->last_frame)
+    p->last_frame = av_frame_alloc();
+  if (p->last_frame) {
+    av_frame_unref(p->last_frame);
+    if (av_frame_ref(p->last_frame, f) < 0)
+      av_frame_unref(p->last_frame);
+  }
 }
 
 /* Drain whatever the decoder has ready and draw it, paced. */
@@ -531,8 +588,10 @@ static void *playback_thread(void *opaque) {
     /* Task 2.7's pause, the demux side: stop reading while paused.  What is already queued
      * drains to the audio thread and parks there (the ring is full, the callback is paused —
      * audio.h); nothing is lost, everything freezes, resume unfreezes in order. */
-    while (!p->stop && p->paused)
+    while (!p->stop && p->paused) {
+      redraw_last(p, r);
       usleep(50000);
+    }
     if (p->stop)
       break;
     {
@@ -695,8 +754,10 @@ static void *playback_thread(void *opaque) {
   if (!p->stop && g_event_cb)
     g_event_cb("completed", 0, "", 0, 0, p->handle);
   OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "playback: EOF, holding until stop");
-  while (!p->stop)
+  while (!p->stop) {
+    redraw_last(p, r);
     usleep(100000);
+  }
 
 out:
   if (r)
@@ -824,6 +885,9 @@ static int prepare_core(struct playback *p, const char *url, int stream_index,
 fail_src:
   if (p->frame)
     av_frame_free(&p->frame);
+  if (p->last_frame)
+    av_frame_free(&p->last_frame);
+  p->redraw_left = 0;
   if (p->avctx)
     avcodec_free_context(&p->avctx);
   demux_close(&p->src);
@@ -879,6 +943,9 @@ static void release_source(struct playback *p) {
     avcodec_free_context(&p->sub_avctx);
   if (p->frame)
     av_frame_free(&p->frame);
+  if (p->last_frame)
+    av_frame_free(&p->last_frame);
+  p->redraw_left = 0;
   if (p->avctx)
     avcodec_free_context(&p->avctx);
   demux_close(&p->src);

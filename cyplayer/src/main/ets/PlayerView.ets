@@ -259,6 +259,15 @@ export struct PlayerView {
         if (this.callbacks && this.callbacks.onNext) this.callbacks.onNext();
       };
     }
+    /* Fullscreen (2026-12-22): forward the host's own fullscreen reaction.  ControlPanel calls
+     * the host callback when it exists and falls back to the in-library orientation toggle when
+     * it does not — unconditionally wiring this would take the fallback away from every host
+     * that never supplied one. */
+    if (this.callbacks && this.callbacks.onFullscreen && this.panelCallbacks) {
+      this.panelCallbacks.onFullscreen = () => {
+        if (this.callbacks && this.callbacks.onFullscreen) this.callbacks.onFullscreen();
+      };
+    }
     if (this.controller) {
       this.controller.play = () => { this.playOrOpen(); };
       this.controller.pause = () => { this.core.pause(); };
@@ -302,6 +311,30 @@ export struct PlayerView {
       return;
     }
     this.open();
+  }
+
+  /* Surface resize sync (fullscreen / rotation / window resize, 2026-12-22): the renderer was
+   * attached with the surface's size at bind time; when the XComponent's area changes the
+   * renderer must be told the new pixel size, or the picture stays at the old size in a corner
+   * of the grown surface (measured on the emulator).  The controller's surface rect is the px
+   * truth (the same source bind uses); the two settle timers cover the rotation's transition
+   * frames where the rect still reports the old size. */
+  private syncSurfaceSize(): void {
+    if (!this.surfaceId || this.disposed)
+      return;
+    try {
+      const rect = this.ctrl.getXComponentSurfaceRect();
+      if (rect.surfaceWidth > 0 && rect.surfaceHeight > 0 &&
+          (rect.surfaceWidth !== this.surfW || rect.surfaceHeight !== this.surfH)) {
+        this.surfW = rect.surfaceWidth;
+        this.surfH = rect.surfaceHeight;
+        this.core.resizeSurface(this.surfW, this.surfH);
+        hilog.info(DOMAIN, TAG, '%{public}s surface resized %{public}dx%{public}d',
+          this.viewTag, this.surfW, this.surfH);
+      }
+    } catch (e) {
+      /* the surface is not ready yet — onLoad's open binds with the fresh rect */
+    }
   }
 
   /* Bind (if needed) then open.  A re-entry after `active` went false binds a fresh render
@@ -398,6 +431,9 @@ export struct PlayerView {
       return;
     }
     if (s === PlayerState.Stopped || s === PlayerState.Completed || s === PlayerState.Error) {
+      /* close() first: native's default slot stays owned until stop() (measured 2026-12-22:
+         ticking 播放 at EOF answered "the default instance is already live"). */
+      this.close();
       this.core.reset();
       this.open();
       return;
@@ -465,6 +501,15 @@ export struct PlayerView {
       XComponent({ id: this.viewTag, type: XComponentType.SURFACE, controller: this.ctrl })
         .onLoad(() => { this.onSurfaceLoad(); })
         .onDestroy(() => { this.close(); })
+        .onAreaChange((oldValue: Area, newValue: Area) => {
+          void oldValue;
+          void newValue;
+          /* 2026-12-22: only after the surface exists — onLoad's open owns the first bind. */
+          if (this.surfaceId) {
+            setTimeout(() => { this.syncSurfaceSize(); }, 60);
+            setTimeout(() => { this.syncSurfaceSize(); }, 400);
+          }
+        })
         .width('100%')
         .height('100%')
 
