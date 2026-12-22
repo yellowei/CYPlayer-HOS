@@ -1,10 +1,9 @@
 # Changelog — @cy/harmonyos-ffmpeg
 
-## 1.0.2 — 2026-12-19（双 ABI 发布件）
+## 1.0.2 — 2026-12-22（双 ABI 发布件 + 每实例画面比例）
 
-发布件从 arm64 单 ABI 改为双 ABI（arm64-v8a + x86_64）：消费方从 registry 直装即可在模拟器跑，
-不必再拿本地 fixture 件。代价是包体多带一份 x86_64 的 `.so`（约 10 MB）。`scripts/pack.ps1` 的发布件
-改名 `cyffmpeg-dual.har`；fixture 件 `cyffmpeg.har` 不变（仍双 ABI + `file:` 依赖）。代码与 `.so` 不变。
+- **双 ABI 发布件**：发布件从 arm64 单 ABI 改为双 ABI（arm64-v8a + x86_64），消费方从 registry 直装即可在模拟器跑，不必再拿本地 fixture 件。代价是包体多带一份 x86_64 的 `.so`（约 10 MB）。`scripts/pack.ps1` 的发布件改名 `cyffmpeg-dual.har`；fixture 件 `cyffmpeg.har` 不变（仍双 ABI + `file:` 依赖）。
+- **每实例画面比例**：新增原生导出 `setModeH(handle, mode)` / `modeH(handle)`。`renderMode` 此前只到 owner 的旧式 `setMode`，现在 registry 实例各有自己的 `mode` 字段（与 speed/volume 同列存活：unbind 后仍在，bind 重新喂给 renderer），互不影响。`modeH` 返回实例当前模式（`-1` = 无此实例）。配套播放器包 `@cy/harmonyos-player` 1.0.2。
 
 ## 1.0.1 — 2026-12-17（文档）
 

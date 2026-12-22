@@ -16,7 +16,7 @@ ohpm install @cy/harmonyos-player
 
 ```json5
 // 消费方工程的 entry/oh-package.json5
-"dependencies": { "@cy/harmonyos-player": "^1.0.1" }
+"dependencies": { "@cy/harmonyos-player": "^1.0.2" }
 ```
 
 两包结构：本包（播放器）**必装**；FFmpeg 引擎包 `@cy/harmonyos-ffmpeg` **选配**——装上得多协议
@@ -60,8 +60,7 @@ PlayerView({ src: url, active: this.vis[i] })
 - **硬解未接**：当前全部走软解。真机上 AVC/HEVC/AV1/VP9 四个解码器都能起来（`hwProbe` 2026-12-06 全
   PASS），但框架不交应用可寻址缓冲，取不到帧——这是平台约束，不是开关没打开；4K 高码率请按软解预算，
   4K AV1 在节拍路径上尤其紧（数字见 `docs/integration.md` 的 dav1d 节）。
-- ABI：ohpm 上的包只带 `arm64-v8a`（真机形态，`scripts/pack.ps1` 从双 ABI 构建裁出，约省一半体积）。
-  要在 x86_64 模拟器上跑，从源码仓库构建即可，调试构建自带 `x86_64`。
+- ABI：本包不含 `.so`；引擎包 `@cy/harmonyos-ffmpeg` 自 1.0.2 起发布件为双 ABI（`arm64-v8a` + `x86_64`），从 registry 直装即可在真机与 x86_64 模拟器上跑（代价是包体多带约 10 MB 的 x86_64 `.so`）。
 - 实例上限 8、表面槽 8，超了报 `the surface registry is full`。
 - 兼容 SDK：`compatibleSdkVersion 26.0.0`。
 
@@ -86,7 +85,7 @@ PlayerView({ src: url, active: this.vis[i] })
 
 ```powershell
 ./scripts/build.ps1 release   # HAR（release 字节码）+ demo HAP
-./scripts/pack.ps1            # dist/cyplayer-arm64.har（19.76 → 9.33 MB）
+./scripts/pack.ps1            # dist/cyplayer.har（播放器发布件）+ dist/cyffmpeg-dual.har（引擎发布件，双 ABI）
 ./scripts/build.ps1 test      # 追加 ohosTest 的测试 HAP
 ```
 
