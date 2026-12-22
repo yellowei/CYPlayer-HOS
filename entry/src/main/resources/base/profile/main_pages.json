@@ -3,6 +3,7 @@
     "pages/Index",
     "pages/ListDemo",
     "pages/KernelFFmpeg",
-    "pages/KernelSystem"
+    "pages/KernelSystem",
+    "pages/IconWall"
   ]
 }

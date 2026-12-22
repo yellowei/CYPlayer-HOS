@@ -4,6 +4,10 @@
  * The probe fields are editable rather than hardcoded on purpose: the device half of 1.2
  * is "the log shows both outputs", and that needs a real share on the tester's network.
  * Recompiling to change a server name is not a verification harness.
+ *
+ * Visual layer: dark glass theme mirroring the player's own design tokens (DemoTheme.ets) —
+ * labelled cards for the page entries, the embedded PlayerView, the engine probes, the SMB
+ * bridge and the protocol regression; accent #3ddc97 everywhere the player uses it.
  */
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
@@ -19,6 +23,8 @@ import { avVersion, depsReport, smbProbe, DepsReport, SmbProbeResult,
   RENDER_MODE_LETTERBOX, RENDER_MODE_CROPFILL, RENDER_MODE_STRETCH,
   BreakpointTracker, BreakpointTier, LayoutPanel, attachBreakpoint,
   PlayerView, PlayerViewController } from '@cy/harmonyos-player';
+import { D_ACCENT, D_ACCENT_SOFT, D_ON_ACCENT, D_TXT, D_SUB, D_MUTED, D_PANEL, D_PANEL_HI,
+  D_LINE, D_INPUT, D_WELL, D_BG } from '../common/DemoTheme';
 
 const DOMAIN = 0xC123;
 const TAG = 'cyplayer-demo';
@@ -78,6 +84,9 @@ struct Index {
   @State playStream: number = 0;   /* golden.mp4's video stream — see tests/golden/expected.json */
   @State playMode: number = RENDER_MODE_LETTERBOX;
   @State playOut: string = '(not started)';
+  /* Immersive window (EntryAbility): the system-bar avoid heights in px, published to AppStorage. */
+  @StorageProp('demoSafeTopPx') safeTopPx: number = 0;
+  @StorageProp('demoSafeBottomPx') safeBottomPx: number = 0;
 
   /* Task 2.6's sync sampler: every 15 s during playback, log both clocks and their diff.
    * The 10-minute 2x run parses these SYNC lines from hilog and asserts |diff| < 100 ms
@@ -202,208 +211,435 @@ struct Index {
     hilog.info(DOMAIN, TAG, '5.3 demo: one-click regression complete');
   }
 
-  build() {
-    Scroll() {
-    Column({ space: 8 }) {
-      Text('CYPlayer scaffold')
-        .fontSize(24)
-        .fontWeight(FontWeight.Bold)
-      Text('HAR import OK: ' + this.scaffold)
-        .fontSize(14)
-      Text(this.bpLine)
-        .fontSize(14)
+  /* ── shared demo-UI pieces (dark theme, see DemoTheme.ets) ── */
 
-      Divider().margin({ top: 8, bottom: 8 })
-
-      /* Task 4.3: the demo list page — the integrator's play-on-enter/stop-on-leave policy
-       * through the visibility events (the source project's 主打场景). */
-      Button('list demo — the 主打场景')
-        .onClick(() => { router.pushUrl({ url: 'pages/ListDemo' }); })
-
-      /* Task 5.4: the two kernel demo pages — FFmpeg (B, engine self-registers on import) vs
-       * system (A, pinned via kernel:'system').  Both autoplay the staged sample. */
-      Button('kernel demo — FFmpeg (B)')
-        .onClick(() => { router.pushUrl({ url: 'pages/KernelFFmpeg' }); })
-      Button('kernel demo — system (A)')
-        .onClick(() => { router.pushUrl({ url: 'pages/KernelSystem' }); })
-
-      Button('avVersion()')
-        .onClick(() => {
-          this.ffmpeg = avVersion();
-          hilog.info(DOMAIN, TAG, 'avVersion() -> %{public}s', this.ffmpeg);
-        })
-      Text('av_version_info: ' + this.ffmpeg)
-        .fontSize(14)
-
-      Button('depsReport()')
-        .onClick(() => {
-          const d: DepsReport = depsReport();
-          this.deps = `ffmpeg=${d.ffmpeg} mbedtls=${d.mbedtls} zlib=${d.zlib} sonic=${d.sonic}`;
-          hilog.info(DOMAIN, TAG, 'depsReport() -> %{public}s', this.deps);
-        })
-      Text(this.deps)
-        .fontSize(14)
-
-      Divider().margin({ top: 8, bottom: 8 })
-
-      TextInput({ text: this.server, placeholder: 'server host[:port]' })
-        .onChange((v: string) => { this.server = v; })
-      TextInput({ text: this.share, placeholder: 'share' })
-        .onChange((v: string) => { this.share = v; })
-      TextInput({ text: this.remotePath, placeholder: 'path inside the share' })
-        .onChange((v: string) => { this.remotePath = v; })
-      Row({ space: 8 }) {
-        TextInput({ text: this.user, placeholder: 'user' })
-          .layoutWeight(1)
-          .onChange((v: string) => { this.user = v; })
-        TextInput({ text: this.password, placeholder: 'password' })
-          .layoutWeight(1)
-          .onChange((v: string) => { this.password = v; })
-      }
-
-      Button('smbProbe() — the D3 bridge')
-        .onClick(() => {
-          try {
-            const r: SmbProbeResult = smbProbe(this.server, this.share, this.remotePath,
-              this.user, this.password);
-            this.probeOut = `size=${r.size} head=${r.head}`;
-            hilog.info(DOMAIN, TAG, 'smbProbe() -> %{public}s', this.probeOut);
-          } catch (e) {
-            this.probeOut = 'FAILED: ' + (e as Error).message;
-            hilog.error(DOMAIN, TAG, 'smbProbe() -> %{public}s', this.probeOut);
-          }
-        })
-      Text(this.probeOut)
-        .fontSize(14)
-
-      Divider().margin({ top: 8, bottom: 8 })
-
-      /* Task 5.3: the protocol one-click regression (the spec's 全清单在 demo 一键回归).  The
-       * fields are editable on purpose — the tester's sources; the password above is the
-       * tester's to fill.  The automated mirror is ProtocolRegression.test.ets. */
-      TextInput({ text: this.regHttps, placeholder: 'https source' })
-        .onChange((v: string) => { this.regHttps = v; })
-      TextInput({ text: this.regRtmp, placeholder: 'rtmp source (needs a live server)' })
-        .onChange((v: string) => { this.regRtmp = v; })
-      TextInput({ text: this.regRtsp, placeholder: 'rtsp source (needs a live server)' })
-        .onChange((v: string) => { this.regRtsp = v; })
-      Button('protocol regression (one-click)')
-        .onClick(() => { this.protocolRegression(); })
-      Text(this.regOut)
-        .fontSize(14)
-
-
-      Divider().margin({ top: 8, bottom: 8 })
-
-      /* Task 2.4: the XComponent surface, registered on load; the buttons drive the pipeline.
-       * The picture IS the test — screenshot per mode, compared against the reference tool's
-       * own extracted frames (BT.601 limited is the matrix the goldens' encoder produced). */
-      /* Task 3.1: the panel rides the surface in a Stack — the spec's panel over the picture,
-       * tap to toggle, 3 s no-op to hide (the scenario the ohosTest drives against the model). */
-      /* Task 4.1: the whole assembly is the COMPONENT.  defaultInstance: this page's raw
-       * probes (the protocol regression's playVideo/stopVideo) drive handle 0, and so does the
-       * view — one owner, no second surface.  A page that could show more than one player
-       * leaves the flag false and gets registry instances. */
-      PlayerView({ src: this.viewSrc, streamIndex: this.playStream,
-        title: 'golden.mp4', autoplay: false, showControls: true,
-        defaultInstance: true, controller: this.viewCtrl,
-        /* 4.3: the host-supplied menu — the spec's 更多设置面板（数据驱动）shape: the page
-         * builds the entries, the view owns the model.  4.5 adds the 画面比例 entry here. */
-        menuEntries: [
-          { title: '回到开头', icon: '⏮', action: () => { this.viewCtrl.seekTo(0); } },
-          { title: '倍速', icon: '▶', subTitle: '播放倍速', subItems: [
-            { title: '0.5×', icon: '', action: () => { setSpeed(0.5); } },
-            { title: '1×', icon: '', action: () => { setSpeed(1.0); } },
-            { title: '2×', icon: '', action: () => { setSpeed(2.0); } },
-          ] },
-          /* 4.5 (D-ux7): the aspect entry — the demo's proof of the per-instance mode path.
-           * The action rides the SETTINGS channel (viewCtrl.setRenderMode -> the core's
-           * setSetting -> 4.4's gate routes it by handle: a registry instance gets its own
-           * setModeH, the owner the legacy setMode), and keeps the page's playMode in step so
-           * the mode buttons below and the protocol regression share one truth. */
-          { title: '画面比例', icon: '▣', subTitle: '画面比例', subItems: [
-            { title: '自适应', icon: '', action: () => { this.playMode = RENDER_MODE_LETTERBOX; this.viewCtrl.setRenderMode(RENDER_MODE_LETTERBOX); } },
-            { title: '填充', icon: '', action: () => { this.playMode = RENDER_MODE_CROPFILL; this.viewCtrl.setRenderMode(RENDER_MODE_CROPFILL); } },
-            { title: '拉伸', icon: '', action: () => { this.playMode = RENDER_MODE_STRETCH; this.viewCtrl.setRenderMode(RENDER_MODE_STRETCH); } },
-          ] },
-          /* 6.1: the 选集 grid — D-design6's grid layout (a wrapping episode grid).  Reached via
-           * the 选集 quick entry's openMenu (below); the sub-items are the episodes. */
-          { title: '选集', icon: '▦', subTitle: '选集', layout: 'grid', subItems: [
-            { title: '第 1 集', icon: '', action: () => { this.viewCtrl.seekTo(0); this.playOut = '选集：第 1 集'; } },
-            { title: '第 2 集', icon: '', action: () => { this.playOut = '选集：第 2 集'; } },
-            { title: '第 3 集', icon: '', action: () => { this.playOut = '选集：第 3 集'; } },
-            { title: '第 4 集', icon: '', action: () => { this.playOut = '选集：第 4 集'; } },
-          ] },
-        ],
-        /* 6.1 (D-design3): the design's quick entries as bottom-row chips — the host's actions.
-         * 倍速/选集 open the sheet AT their tab (openMenu -> MenuModel.openAt); 字幕 is a simple
-         * proof that a chip fires; 下一集 skips forward.  Indices match the menuEntries order
-         * above (回到开头 0 / 倍速 1 / 画面比例 2 / 选集 3). */
-        quickEntries: [
-          { label: '倍速', action: () => { this.viewCtrl.openMenu(1); } },
-          { label: '字幕', action: () => { this.playOut = '字幕：在 ⋯ 菜单选择'; hilog.info(DOMAIN, TAG, 'quick: 字幕'); } },
-          { label: '选集', action: () => { this.viewCtrl.openMenu(3); } },
-          { label: '下一集', action: () => { this.viewCtrl.seekTo(playbackStatus().position_us + 60_000_000); this.playOut = '下一集（+60 s）'; } },
-        ],
-        callbacks: {
-          onBack: () => { hilog.info(DOMAIN, TAG, 'panel: back'); },
-          onFullscreen: () => { hilog.info(DOMAIN, TAG, 'panel: fullscreen'); },
-          /* 6.1 (D-design4): the cast entry's hook — the HAR adds the button, the host the
-           * mechanism.  The demo's "mechanism" is a proof line (a real cast rides the host's own
-           * session; the HAR ships button + hook only). */
-          onCast: () => { this.playOut = 'cast：投屏（demo 钩子）'; hilog.info(DOMAIN, TAG, 'panel: cast'); },
-          onEvent: (type: string, code: number, message: string) => {
-            if (type === 'error')
-              this.playOut = 'error: ' + message;
-          },
-        } })
-        .width('100%')
-        .height(200)
-
-      TextInput({ text: this.playPath, placeholder: 'empty = shipped golden.mp4; or a path the app can open' })
-        .onChange((v: string) => { this.playPath = v; })
-      Row({ space: 8 }) {
-        Button('Play')
-          .onClick(() => {
-            /* The component's own verbs (PlayerViewController) — the page no longer reaches
-             * through it into the native bridge. */
-            this.viewSrc = this.ensureSample();
-            this.viewCtrl.play();
-            this.playOut = `playing stream ${this.playStream} mode ${this.playMode}`;
-            this.startSyncSampler();
-            hilog.info(DOMAIN, TAG, 'PlayerView.play -> %{public}s', this.playOut);
-          })
-        Button('Stop')
-          .onClick(() => {
-            this.viewCtrl.stop();
-            this.stopSyncSampler();
-            this.playOut = 'stopped';
-            hilog.info(DOMAIN, TAG, 'PlayerView.stop ok');
-          })
-      }
-      Row({ space: 8 }) {
-        Button('Letterbox')
-          .onClick(() => { this.playMode = RENDER_MODE_LETTERBOX; setMode(this.playMode); })
-        Button('CropFill')
-          .onClick(() => { this.playMode = RENDER_MODE_CROPFILL; setMode(this.playMode); })
-        Button('Stretch')
-          .onClick(() => { this.playMode = RENDER_MODE_STRETCH; setMode(this.playMode); })
-      }
-      /* Task 2.6's speed buttons — the full speed UI is 3.x's; these exist so the 2x
-       * verification run is a button tap, not a typing session (the IME gets killed here). */
-      Row({ space: 8 }) {
-        Button('1x')
-          .onClick(() => { setSpeed(1.0); this.playOut = 'speed 1x'; })
-        Button('2x')
-          .onClick(() => { setSpeed(2.0); this.playOut = 'speed 2x'; })
-      }
-      Text(this.playOut)
-        .fontSize(14)
+  @Builder
+  SectionTitle(title: string, hint: string) {
+    Row({ space: 8 }) {
+      Column().width(4).height(15).borderRadius(2).backgroundColor(D_ACCENT)
+      Text(title).fontSize(15).fontWeight(FontWeight.Medium).fontColor(D_TXT)
+      Blank()
+      Text(hint).fontSize(11).fontColor(D_MUTED)
     }
     .width('100%')
-    .padding(16)
-    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  NavRow(icon: Resource, title: string, desc: string, url: string) {
+    Row({ space: 12 }) {
+      Column() {
+        Image(icon).width(20).height(20).fillColor(D_ACCENT)
+      }
+      .width(38).height(38).borderRadius(12).backgroundColor(D_ACCENT_SOFT)
+      .justifyContent(FlexAlign.Center)
+
+      Column({ space: 2 }) {
+        Text(title).fontSize(15).fontWeight(FontWeight.Medium).fontColor(D_TXT)
+        Text(desc).fontSize(12).fontColor(D_MUTED)
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      Image($r('app.media.ic_cy_back')).width(14).height(14).fillColor(D_MUTED).rotate({ angle: 180 })
     }
+    .width('100%')
+    .padding(10)
+    .borderRadius(14)
+    .backgroundColor(D_PANEL_HI)
+    .onClick(() => { router.pushUrl({ url: url }); })
+  }
+
+  /* These builders read this.playMode directly (not a by-value param): a @Builder param passed
+   * by value does not re-render when @State changes, which would leave the selected chip stale. */
+  @Builder
+  ModeChips() {
+    Row({ space: 8 }) {
+      Text('画面').fontSize(12).fontColor(D_MUTED).width(32)
+      Text('自适应')
+        .fontSize(13)
+        .fontColor(this.playMode === RENDER_MODE_LETTERBOX ? D_ACCENT : D_SUB)
+        .padding({ left: 14, right: 14, top: 6, bottom: 6 })
+        .borderRadius(999)
+        .backgroundColor(this.playMode === RENDER_MODE_LETTERBOX ? D_ACCENT_SOFT : '#14FFFFFF')
+        .border({ width: 1, color: this.playMode === RENDER_MODE_LETTERBOX ? D_ACCENT : D_LINE })
+        .onClick(() => { this.playMode = RENDER_MODE_LETTERBOX; setMode(this.playMode); })
+      Text('填充')
+        .fontSize(13)
+        .fontColor(this.playMode === RENDER_MODE_CROPFILL ? D_ACCENT : D_SUB)
+        .padding({ left: 14, right: 14, top: 6, bottom: 6 })
+        .borderRadius(999)
+        .backgroundColor(this.playMode === RENDER_MODE_CROPFILL ? D_ACCENT_SOFT : '#14FFFFFF')
+        .border({ width: 1, color: this.playMode === RENDER_MODE_CROPFILL ? D_ACCENT : D_LINE })
+        .onClick(() => { this.playMode = RENDER_MODE_CROPFILL; setMode(this.playMode); })
+      Text('拉伸')
+        .fontSize(13)
+        .fontColor(this.playMode === RENDER_MODE_STRETCH ? D_ACCENT : D_SUB)
+        .padding({ left: 14, right: 14, top: 6, bottom: 6 })
+        .borderRadius(999)
+        .backgroundColor(this.playMode === RENDER_MODE_STRETCH ? D_ACCENT_SOFT : '#14FFFFFF')
+        .border({ width: 1, color: this.playMode === RENDER_MODE_STRETCH ? D_ACCENT : D_LINE })
+        .onClick(() => { this.playMode = RENDER_MODE_STRETCH; setMode(this.playMode); })
+    }
+    .width('100%')
+  }
+
+  @Builder
+  ActionBtn(label: string, act: () => void) {
+    Text(label)
+      .fontSize(13)
+      .fontColor(D_ACCENT)
+      .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+      .borderRadius(999)
+      .backgroundColor(D_ACCENT_SOFT)
+      .border({ width: 1, color: '#593ddc97' })
+      .onClick(act)
+  }
+
+  @Builder
+  PillButton(label: string, primary: boolean, act: () => void) {
+    Text(label)
+      .fontSize(14)
+      .fontWeight(FontWeight.Medium)
+      .fontColor(primary ? D_ON_ACCENT : D_TXT)
+      .padding({ left: 26, right: 26, top: 9, bottom: 9 })
+      .borderRadius(999)
+      .backgroundColor(primary ? D_ACCENT : D_PANEL_HI)
+      .border({ width: 1, color: primary ? D_ACCENT : D_LINE })
+      .onClick(act)
+  }
+
+  @Builder
+  Field(text: string, hint: string, onEdit: (v: string) => void) {
+    TextInput({ text: text, placeholder: hint })
+      .onChange(onEdit)
+      .height(42)
+      .fontSize(13)
+      .fontColor(D_TXT)
+      .placeholderColor(D_MUTED)
+      .placeholderFont({ size: 13 })
+      .backgroundColor(D_INPUT)
+      .borderRadius(10)
+      .border({ width: 1, color: D_LINE })
+      .caretColor(D_ACCENT)
+  }
+
+  /* Result wells — each reads its @State directly so the text refreshes when a probe returns. */
+  @Builder
+  PlayOutWell() {
+    Text(this.playOut)
+      .fontSize(12).fontColor(D_SUB).width('100%')
+      .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+      .borderRadius(10).backgroundColor(D_WELL)
+  }
+
+  @Builder
+  FfmpegWell() {
+    Text('av_version_info: ' + this.ffmpeg)
+      .fontSize(12).fontColor(D_SUB).width('100%')
+      .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+      .borderRadius(10).backgroundColor(D_WELL)
+  }
+
+  @Builder
+  DepsWell() {
+    Text(this.deps)
+      .fontSize(12).fontColor(D_SUB).width('100%')
+      .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+      .borderRadius(10).backgroundColor(D_WELL)
+  }
+
+  @Builder
+  ProbeWell() {
+    Text(this.probeOut)
+      .fontSize(12).fontColor(D_SUB).width('100%')
+      .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+      .borderRadius(10).backgroundColor(D_WELL)
+  }
+
+  @Builder
+  RegWell() {
+    Text(this.regOut)
+      .fontSize(12).fontColor(D_SUB).width('100%')
+      .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+      .borderRadius(10).backgroundColor(D_WELL)
+  }
+
+  build() {
+    Stack() {
+      /* Background layer only — expanded under the system bars (immersive); the content
+       * below stays inside the safe area. */
+      Column()
+        .width('100%').height('100%')
+        .linearGradient({ angle: 180, colors: D_BG })
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+
+      Scroll() {
+      Column({ space: 14 }) {
+        /* ── Header: brand mark + HAR status pill ── */
+        Row() {
+          Column({ space: 4 }) {
+            Row({ space: 10 }) {
+              Column() {
+                Image($r('app.media.ic_cy_play')).width(16).height(16).fillColor(D_ON_ACCENT)
+              }
+              .width(34).height(34).borderRadius(11).backgroundColor(D_ACCENT)
+              .justifyContent(FlexAlign.Center)
+
+              Text('CYPlayer').fontSize(28).fontWeight(FontWeight.Bold).fontColor(D_TXT)
+            }
+            Text('HarmonyOS 播放器组件 · Demo').fontSize(13).fontColor(D_MUTED)
+          }
+          .alignItems(HorizontalAlign.Start)
+
+          Blank()
+
+          Row({ space: 6 }) {
+            Column().width(6).height(6).borderRadius(3)
+              .backgroundColor(this.scaffold ? D_ACCENT : '#FF5252')
+            Text(this.scaffold ? 'HAR OK' : 'HAR FAIL')
+              .fontSize(11)
+              .fontColor(this.scaffold ? D_ACCENT : '#FF5252')
+          }
+          .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+          .borderRadius(999)
+          .backgroundColor(D_ACCENT_SOFT)
+        }
+        .width('100%')
+
+        Text(this.bpLine).fontSize(11).fontColor(D_MUTED)
+
+        /* ── 演示页面入口 ── */
+        Column({ space: 8 }) {
+          this.SectionTitle('演示页面', '4 个入口')
+          this.NavRow($r('app.media.ic_cy_play'), '列表场景', '滑动自动播放 · 离开自动停止', 'pages/ListDemo')
+          this.NavRow($r('app.media.ic_cy_fastforward'), '内核演示 · FFmpeg', 'Kernel B · 引擎自注册，默认解析', 'pages/KernelFFmpeg')
+          this.NavRow($r('app.media.ic_cy_rewind'), '内核演示 · 系统', 'Kernel A · AVPlayer，显式钉住', 'pages/KernelSystem')
+          this.NavRow($r('app.media.ic_cy_preview'), '图标墙', '18 枚内置矢量图标 · 染色验证', 'pages/IconWall')
+        }
+        .width('100%')
+        .padding(14)
+        .borderRadius(18)
+        .backgroundColor(D_PANEL)
+        .border({ width: 1, color: D_LINE })
+
+        /* ── PlayerView 卡片 ── */
+        Column({ space: 10 }) {
+          this.SectionTitle('播放器 PlayerView', '手势 · 面板 · 菜单弹层')
+
+          /* Task 2.4/3.1/4.1: the whole assembly is the COMPONENT — surface, panel, gestures,
+           * menus.  defaultInstance: this page's raw probes (the protocol regression's
+           * playVideo/stopVideo) drive handle 0, and so does the view — one owner, no second
+           * surface.  A page that could show more than one player leaves the flag false and gets
+           * registry instances.  The rounded card clips the picture to the theme's corners. */
+          Column() {
+            PlayerView({ src: this.viewSrc, streamIndex: this.playStream,
+              title: 'golden.mp4', subtitle: '第 1 集 · 1080P · demo', autoplay: false, showControls: true,
+              defaultInstance: true, controller: this.viewCtrl,
+              /* 4.3: the host-supplied menu — the spec's 更多设置面板（数据驱动）shape: the page
+               * builds the entries, the view owns the model.  4.5 adds the 画面比例 entry here. */
+              menuEntries: [
+                { title: '回到开头', icon: '⏮', action: () => { this.viewCtrl.seekTo(0); } },
+                { title: '倍速', icon: '▶', subTitle: '播放倍速', subItems: [
+                  { title: '0.5×', icon: '', action: () => { setSpeed(0.5); } },
+                  { title: '1×', icon: '', action: () => { setSpeed(1.0); } },
+                  { title: '2×', icon: '', action: () => { setSpeed(2.0); } },
+                ] },
+                /* 4.5 (D-ux7): the aspect entry — the demo's proof of the per-instance mode path.
+                 * The action rides the SETTINGS channel (viewCtrl.setRenderMode -> the core's
+                 * setSetting -> 4.4's gate routes it by handle: a registry instance gets its own
+                 * setModeH, the owner the legacy setMode), and keeps the page's playMode in step so
+                 * the mode buttons below and the protocol regression share one truth. */
+                { title: '画面比例', icon: '▣', subTitle: '画面比例', subItems: [
+                  { title: '自适应', icon: '', action: () => { this.playMode = RENDER_MODE_LETTERBOX; this.viewCtrl.setRenderMode(RENDER_MODE_LETTERBOX); } },
+                  { title: '填充', icon: '', action: () => { this.playMode = RENDER_MODE_CROPFILL; this.viewCtrl.setRenderMode(RENDER_MODE_CROPFILL); } },
+                  { title: '拉伸', icon: '', action: () => { this.playMode = RENDER_MODE_STRETCH; this.viewCtrl.setRenderMode(RENDER_MODE_STRETCH); } },
+                ] },
+                /* 6.1: the 选集 grid — D-design6's grid layout (a wrapping episode grid).  Reached
+                 * via the 选集 quick entry's openMenu (below); the sub-items are the episodes. */
+                { title: '选集', icon: '▦', subTitle: '选集', layout: 'grid', subItems: [
+                  { title: '第 1 集', icon: '', action: () => { this.viewCtrl.seekTo(0); this.playOut = '选集：第 1 集'; } },
+                  { title: '第 2 集', icon: '', action: () => { this.playOut = '选集：第 2 集'; } },
+                  { title: '第 3 集', icon: '', action: () => { this.playOut = '选集：第 3 集'; } },
+                  { title: '第 4 集', icon: '', action: () => { this.playOut = '选集：第 4 集'; } },
+                ] },
+              ],
+              /* 6.1 (D-design3): the design's quick entries as bottom-row chips — the host's
+               * actions.  倍速/选集 open the sheet AT their tab (openMenu -> MenuModel.openAt);
+               * 字幕 is a simple proof that a chip fires; 下一集 skips forward.  Indices match
+               * the menuEntries order above (回到开头 0 / 倍速 1 / 画面比例 2 / 选集 3). */
+              quickEntries: [
+                { label: '倍速', action: () => { this.viewCtrl.openMenu(1); } },
+                { label: '字幕', action: () => { this.playOut = '字幕：在 ⋯ 菜单选择'; hilog.info(DOMAIN, TAG, 'quick: 字幕'); } },
+                { label: '选集', action: () => { this.viewCtrl.openMenu(3); } },
+              ],
+              callbacks: {
+                onBack: () => { hilog.info(DOMAIN, TAG, 'panel: back'); },
+                onFullscreen: () => { hilog.info(DOMAIN, TAG, 'panel: fullscreen'); },
+                /* 6.1 (D-design4): the cast entry's hook — the HAR adds the button, the host the
+                 * mechanism.  The demo's "mechanism" is a proof line (a real cast rides the host's
+                 * own session; the HAR ships button + hook only). */
+                onCast: () => { this.playOut = 'cast：投屏（demo 钩子）'; hilog.info(DOMAIN, TAG, 'panel: cast'); },
+                /* player-ui-polish 2.5: the next-episode hook — providing it makes the panel's
+                 * next button appear (the old 下一集 quick chip moved here). */
+                onNext: () => {
+                  this.viewCtrl.seekTo(this.viewCtrl.status().position_us + 60_000_000);
+                  this.playOut = '下一集（+60 s）';
+                },
+                onEvent: (type: string, code: number, message: string) => {
+                  if (type === 'error')
+                    this.playOut = 'error: ' + message;
+                },
+              } })
+              .width('100%')
+              .height('100%')
+          }
+          .width('100%')
+          .height(280)
+          .borderRadius(16)
+          .clip(true)
+          .border({ width: 1, color: D_LINE })
+
+          Row({ space: 10 }) {
+            this.PillButton('播放', true, () => {
+              /* The component's own verbs (PlayerViewController) — the page no longer reaches
+               * through it into the native bridge. */
+              this.viewSrc = this.ensureSample();
+              this.viewCtrl.play();
+              this.playOut = `playing stream ${this.playStream} mode ${this.playMode}`;
+              this.startSyncSampler();
+              hilog.info(DOMAIN, TAG, 'PlayerView.play -> %{public}s', this.playOut);
+            })
+            this.PillButton('停止', false, () => {
+              this.viewCtrl.stop();
+              this.stopSyncSampler();
+              this.playOut = 'stopped';
+              hilog.info(DOMAIN, TAG, 'PlayerView.stop ok');
+            })
+          }
+          .width('100%')
+
+          this.ModeChips()
+
+          Row({ space: 8 }) {
+            Text('倍速').fontSize(12).fontColor(D_MUTED).width(32)
+            /* Task 2.6's speed buttons — the full speed UI is 3.x's; these exist so the 2x
+             * verification run is a button tap, not a typing session (the IME gets killed here). */
+            Text('1×')
+              .fontSize(13).fontColor(D_SUB)
+              .padding({ left: 14, right: 14, top: 6, bottom: 6 })
+              .borderRadius(999).backgroundColor('#14FFFFFF').border({ width: 1, color: D_LINE })
+              .onClick(() => { setSpeed(1.0); this.playOut = 'speed 1x'; })
+            Text('2×')
+              .fontSize(13).fontColor(D_SUB)
+              .padding({ left: 14, right: 14, top: 6, bottom: 6 })
+              .borderRadius(999).backgroundColor('#14FFFFFF').border({ width: 1, color: D_LINE })
+              .onClick(() => { setSpeed(2.0); this.playOut = 'speed 2x'; })
+          }
+          .width('100%')
+
+          this.Field(this.playPath, 'empty = shipped golden.mp4; or a path the app can open',
+            (v: string) => { this.playPath = v; })
+          this.PlayOutWell()
+        }
+        .width('100%')
+        .padding(14)
+        .borderRadius(18)
+        .backgroundColor(D_PANEL)
+        .border({ width: 1, color: D_LINE })
+
+        /* ── 引擎探针 ── */
+        Column({ space: 10 }) {
+          this.SectionTitle('引擎探针', 'cyffmpeg')
+          Row({ space: 8 }) {
+            this.ActionBtn('avVersion()', () => {
+              this.ffmpeg = avVersion();
+              hilog.info(DOMAIN, TAG, 'avVersion() -> %{public}s', this.ffmpeg);
+            })
+            this.ActionBtn('depsReport()', () => {
+              const d: DepsReport = depsReport();
+              this.deps = `ffmpeg=${d.ffmpeg} mbedtls=${d.mbedtls} zlib=${d.zlib} sonic=${d.sonic}`;
+              hilog.info(DOMAIN, TAG, 'depsReport() -> %{public}s', this.deps);
+            })
+          }
+          .width('100%')
+          this.FfmpegWell()
+          this.DepsWell()
+        }
+        .width('100%')
+        .padding(14)
+        .borderRadius(18)
+        .backgroundColor(D_PANEL)
+        .border({ width: 1, color: D_LINE })
+
+        /* ── SMB 探测 ── */
+        Column({ space: 10 }) {
+          this.SectionTitle('SMB 探测', 'AVIO bridge')
+          this.Field(this.server, 'server host[:port]', (v: string) => { this.server = v; })
+          this.Field(this.share, 'share', (v: string) => { this.share = v; })
+          this.Field(this.remotePath, 'path inside the share', (v: string) => { this.remotePath = v; })
+          Row({ space: 8 }) {
+            Column() {
+              this.Field(this.user, 'user', (v: string) => { this.user = v; })
+            }.layoutWeight(1)
+            Column() {
+              this.Field(this.password, 'password', (v: string) => { this.password = v; })
+            }.layoutWeight(1)
+          }
+          .width('100%')
+          Row() {
+            this.ActionBtn('smbProbe() — the D3 bridge', () => {
+              try {
+                const r: SmbProbeResult = smbProbe(this.server, this.share, this.remotePath,
+                  this.user, this.password);
+                this.probeOut = `size=${r.size} head=${r.head}`;
+                hilog.info(DOMAIN, TAG, 'smbProbe() -> %{public}s', this.probeOut);
+              } catch (e) {
+                this.probeOut = 'FAILED: ' + (e as Error).message;
+                hilog.error(DOMAIN, TAG, 'smbProbe() -> %{public}s', this.probeOut);
+              }
+            })
+          }
+          .width('100%')
+          this.ProbeWell()
+        }
+        .width('100%')
+        .padding(14)
+        .borderRadius(18)
+        .backgroundColor(D_PANEL)
+        .border({ width: 1, color: D_LINE })
+
+        /* ── 协议回归 ── */
+        Column({ space: 10 }) {
+          this.SectionTitle('协议回归', '一键全清单')
+          /* Task 5.3: the protocol one-click regression (the spec's 全清单在 demo 一键回归).  The
+           * fields are editable on purpose — the tester's sources; the password above is the
+           * tester's to fill.  The automated mirror is ProtocolRegression.test.ets. */
+          this.Field(this.regHttps, 'https source', (v: string) => { this.regHttps = v; })
+          this.Field(this.regRtmp, 'rtmp source (needs a live server)', (v: string) => { this.regRtmp = v; })
+          this.Field(this.regRtsp, 'rtsp source (needs a live server)', (v: string) => { this.regRtsp = v; })
+          Row() {
+            this.ActionBtn('protocol regression (one-click)', () => { this.protocolRegression(); })
+          }
+          .width('100%')
+          this.RegWell()
+        }
+        .width('100%')
+        .padding(14)
+        .borderRadius(18)
+        .backgroundColor(D_PANEL)
+        .border({ width: 1, color: D_LINE })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 12 + px2vp(this.safeTopPx),
+        bottom: 32 + px2vp(this.safeBottomPx) })
+      .alignItems(HorizontalAlign.Start)
+    }
+    .width('100%')
+    .height('100%')
+    .scrollBar(BarState.Off)
+    .edgeEffect(EdgeEffect.Spring)
+      }
     .width('100%')
     .height('100%')
   }

@@ -20,7 +20,8 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
 import { router } from '@kit.ArkUI';
-import { PlayerView } from '@cy/harmonyos-player';
+import { PlayerView, PlayerViewController } from '@cy/harmonyos-player';
+import { D_ACCENT, D_TXT, D_SUB, D_MUTED, D_PANEL_HI, D_LINE, D_BG } from '../common/DemoTheme';
 
 const DOMAIN = 0xC123;
 const TAG = 'cyplayer-demo';
@@ -46,8 +47,18 @@ class ListData implements IDataSource {
 struct ListDemo {
   @State status: string = '(policy: play on enter, stop on leave)';
   @State vis: boolean[] = [false, false, false, false, false, false];
+  /* Immersive window (EntryAbility): the system-bar avoid heights in px, published to AppStorage. */
+  @StorageProp('demoSafeTopPx') safeTopPx: number = 0;
+  @StorageProp('demoSafeBottomPx') safeBottomPx: number = 0;
   private data: ListData = new ListData();
   private fixture: string = '';
+  /* player-ui-polish 2.5: one controller per item — the next-episode entry's wiring needs
+   * the item's OWN position (registry instances; the default-only playbackStatus() would
+   * answer the wrong player). */
+  private ctrls: PlayerViewController[] = [
+    new PlayerViewController(), new PlayerViewController(), new PlayerViewController(),
+    new PlayerViewController(), new PlayerViewController(), new PlayerViewController(),
+  ];
   /* Dwell debounce.  A fling drags item after item across the edge and each ENTER costs one
    * open (~700 ms, measured); without this the list queued six opens to show two pictures.
    * 220 ms is longer than a fling pass-over and shorter than a person's pause. */
@@ -103,20 +114,90 @@ struct ListDemo {
   }
 
   build() {
-    Column() {
-      Text('CYPlayer — list demo (the 主打场景)').fontSize(16).margin(8)
-      Text(this.status).fontSize(12).fontColor('#666666').margin({ bottom: 8 })
+    Stack() {
+      /* Background layer only — expanded under the system bars (immersive); the content
+       * stays inside the safe area. */
+      Column()
+        .width('100%').height('100%')
+        .linearGradient({ angle: 180, colors: D_BG })
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+
+      Column() {
+        /* ── Header: round back button + title + subtitle ── */
+      Row({ space: 12 }) {
+        Column() {
+          Image($r('app.media.ic_cy_back')).width(18).height(18).fillColor(D_TXT)
+        }
+        .width(38).height(38).borderRadius(12).backgroundColor(D_PANEL_HI)
+        .justifyContent(FlexAlign.Center)
+        .border({ width: 1, color: D_LINE })
+        .onClick(() => router.back())
+
+        Column({ space: 2 }) {
+          Text('列表场景').fontSize(20).fontWeight(FontWeight.Bold).fontColor(D_TXT)
+          Text('滑动自动播放 · 离开自动停止').fontSize(12).fontColor(D_MUTED)
+        }
+        .alignItems(HorizontalAlign.Start)
+
+        Blank()
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 10, bottom: 8 })
+
+      /* ── Live status pill: the page policy's current decision ── */
+      Column() {
+        Row({ space: 6 }) {
+          Column().width(6).height(6).borderRadius(3).backgroundColor(D_ACCENT)
+          Text(this.status).fontSize(12).fontColor(D_SUB).layoutWeight(1).maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .width('100%')
+        .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+        .borderRadius(12)
+        .backgroundColor(D_PANEL_HI)
+        .border({ width: 1, color: D_LINE })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16 })
+      .margin({ bottom: 4 })
+
       List() {
         LazyForEach(this.data, (i: number) => {
           ListItem() {
-            Column() {
-              Text('item ' + i).fontSize(14).fontColor('#FF0000').margin(4)
+            Column({ space: 6 }) {
+              Row({ space: 6 }) {
+                Text('item ' + i).fontSize(12).fontColor(D_MUTED)
+                Blank()
+                Text(this.vis[i] ? 'playing' : 'idle')
+                  .fontSize(11)
+                  .fontColor(this.vis[i] ? D_ACCENT : D_MUTED)
+              }
+              .width('100%')
+
               /* The component owns the surface, the panel and the recycling contract; the
                * page only says whether the item is on screen. */
-              PlayerView({ src: this.fixture, active: this.vis[i], title: 'item ' + i })
-                .width('100%')
-                .height(260)
+              Column() {
+                PlayerView({ src: this.fixture, active: this.vis[i], title: 'item ' + i,
+                  subtitle: '列表场景 · demo', controller: this.ctrls[i],
+                  callbacks: {
+                    /* player-ui-polish 2.5: providing onNext makes the panel's next button
+                     * appear; the demo's "next episode" skips +60 s on THIS item's clock. */
+                    onNext: () => {
+                      const c = this.ctrls[i];
+                      c.seekTo(c.status().position_us + 60_000_000);
+                      this.status = 'item ' + i + ': next (+60 s)';
+                    },
+                  } })
+                  .width('100%')
+                  .height('100%')
+              }
+              .width('100%')
+              .height(252)
+              .borderRadius(16)
+              .clip(true)
+              .border({ width: 1, color: this.vis[i] ? '#593ddc97' : D_LINE })
             }
+            .padding({ left: 16, right: 16, top: 6, bottom: 10 })
           }
           .onVisibleAreaChange([0.0, 1.0], (_expanding: boolean, ratio: number) => {
             this.setVisible(i, ratio > 0.0);
@@ -125,8 +206,12 @@ struct ListDemo {
       }
       .width('100%').layoutWeight(1)
       .cachedCount(0)
-      Button('back').margin(8).onClick(() => router.back())
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring)
     }
+    .width('100%').height('100%')
+      .padding({ top: px2vp(this.safeTopPx), bottom: px2vp(this.safeBottomPx) })
+      }
     .width('100%').height('100%')
   }
 }

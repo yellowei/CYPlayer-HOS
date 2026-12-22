@@ -18,6 +18,7 @@ import { common } from '@kit.AbilityKit';
 import { router } from '@kit.ArkUI';
 import { PlayerView, isKernelRegistered } from '@cy/harmonyos-player';
 import '@cy/harmonyos-ffmpeg';   /* ← the engine self-registers kernel B on this import */
+import { D_ACCENT, D_TXT, D_MUTED, D_PANEL_HI, D_LINE, D_BG } from '../common/DemoTheme';
 
 const DOMAIN = 0xC123;
 const TAG = 'cyplayer-demo';
@@ -26,6 +27,9 @@ const TAG = 'cyplayer-demo';
 @Component
 struct KernelFFmpeg {
   @State status: string = '(kernel B — engine self-registered, default resolution)';
+  /* Immersive window (EntryAbility): the system-bar avoid heights in px, published to AppStorage. */
+  @StorageProp('demoSafeTopPx') safeTopPx: number = 0;
+  @StorageProp('demoSafeBottomPx') safeBottomPx: number = 0;
   private fixture: string = '';
 
   aboutToAppear(): void {
@@ -46,14 +50,61 @@ struct KernelFFmpeg {
   }
 
   build() {
-    Column() {
-      Text('FFmpeg kernel — kernel B').fontSize(16).margin(8)
-      Text(this.status).fontSize(12).fontColor('#666666').margin({ bottom: 8 })
-      /* No kernel prop: the optionality default resolves to the registered engine (B). */
-      PlayerView({ src: this.fixture, autoplay: true, title: 'FFmpeg kernel' })
-        .width('100%').layoutWeight(1)
-      Button('back').margin(8).onClick(() => router.back())
+    Stack() {
+      /* Background layer only — expanded under the system bars (immersive); the content
+       * stays inside the safe area. */
+      Column()
+        .width('100%').height('100%')
+        .linearGradient({ angle: 180, colors: D_BG })
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+
+      Column() {
+        Row({ space: 12 }) {
+        Column() {
+          Image($r('app.media.ic_cy_back')).width(18).height(18).fillColor(D_TXT)
+        }
+        .width(38).height(38).borderRadius(12).backgroundColor(D_PANEL_HI)
+        .justifyContent(FlexAlign.Center)
+        .border({ width: 1, color: D_LINE })
+        .onClick(() => router.back())
+
+        Column({ space: 2 }) {
+          Text('FFmpeg 内核').fontSize(20).fontWeight(FontWeight.Bold).fontColor(D_TXT)
+          Text('引擎自注册 · 默认解析到 FFmpeg 内核').fontSize(12).fontColor(D_MUTED)
+        }
+        .alignItems(HorizontalAlign.Start)
+
+        Blank()
+
+        Text('Kernel B').fontSize(11).fontColor(D_ACCENT)
+          .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+          .borderRadius(999).backgroundColor('#2E3ddc97')
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 10, bottom: 6 })
+
+      Text(this.status).fontSize(12).fontColor(D_MUTED)
+        .width('100%').padding({ left: 16, right: 16, bottom: 10 }).maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+      Column() {
+        Column() {
+          /* No kernel prop: the optionality default resolves to the registered engine (B). */
+          PlayerView({ src: this.fixture, autoplay: true, title: 'FFmpeg kernel' })
+            .width('100%').height('100%')
+        }
+        .width('100%').height('100%')
+        .borderRadius(18)
+        .clip(true)
+        .border({ width: 1, color: D_LINE })
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .padding({ left: 14, right: 14, bottom: 16 })
     }
+    .width('100%').height('100%')
+      .padding({ top: px2vp(this.safeTopPx), bottom: px2vp(this.safeBottomPx) })
+      }
     .width('100%').height('100%')
   }
 }
