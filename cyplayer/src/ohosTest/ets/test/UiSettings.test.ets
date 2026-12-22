@@ -27,16 +27,19 @@ function readFrom(core: PlayerCore): (key: string) => number | boolean | string 
 
 export default function uiSettingsTest() {
   describe('UiSettings', () => {
-    /* (1) The contract that the shipped look is the DEFAULT look — every value here is what
-     * the committed components drew before 3.5 existed. */
+    /* (1) The contract that the shipped look is the DEFAULT look.  player-ui-polish 1.5: the
+     * icon* defaults are '' — the "empty = built-in vector" convention (StyleIcon renders the
+     * ic_cy_* SVG); the rest is unchanged. */
     it('the_defaults_are_the_shipped_look', 0, () => {
       const s = resolveUi(uiDefault);
-      expect(s.iconBack).assertEqual('‹');
-      expect(s.iconPlay).assertEqual('▶');
-      expect(s.iconPause).assertEqual('⏸');
-      expect(s.iconReplay).assertEqual('↻');
-      expect(s.iconFullscreen).assertEqual('⛶');
-      expect(s.iconMore).assertEqual('⋯');
+      expect(s.iconBack).assertEqual('');
+      expect(s.iconPlay).assertEqual('');
+      expect(s.iconPause).assertEqual('');
+      expect(s.iconReplay).assertEqual('');
+      expect(s.iconFullscreen).assertEqual('');
+      expect(s.iconMore).assertEqual('');
+      expect(s.iconCast).assertEqual('');             /* player-ui-polish: the two new keys */
+      expect(s.iconScreenshot).assertEqual('');
       expect(s.replayText).assertEqual('');           /* glyph only until a host names text */
       expect(s.replayFontSize).assertEqual(28);
       expect(s.progressTrackColor).assertEqual('#40FFFFFF');
@@ -57,7 +60,7 @@ export default function uiSettingsTest() {
       expect(s.activeBg).assertEqual('#2E3DDC97');
       expect(isUiKey('iconPlay')).assertTrue();
       expect(isUiKey('speed')).assertFalse();         /* the native keys stay PlayerCore's */
-      expect(UI_KEYS.length).assertEqual(27);
+      expect(UI_KEYS.length).assertEqual(29);   /* player-ui-polish: +iconCast +iconScreenshot */
     })
 
     /* (2) Custom values resolve; untouched keys keep the shipped look. */
@@ -70,7 +73,7 @@ export default function uiSettingsTest() {
       expect(s.iconPlay).assertEqual('🎬');
       expect(s.progressPlayedColor).assertEqual('#FF0000');
       expect(s.replayFontSize).assertEqual(40);
-      expect(s.iconPause).assertEqual('⏸');           /* the untouched neighbours */
+      expect(s.iconPause).assertEqual('');              /* the untouched neighbours stay built-in */
       expect(s.progressThickness).assertEqual(6);
     })
 
@@ -83,12 +86,12 @@ export default function uiSettingsTest() {
       b.onSettingsChange((k: string, v: number | boolean | string) => { bCb.push(k + '=' + String(v)); });
       a.setSetting('iconPlay', 'A-icon');
       expect(a.setting('iconPlay')).assertEqual('A-icon');
-      expect(b.setting('iconPlay')).assertEqual('▶');   /* A's override does not leak */
+      expect(b.setting('iconPlay')).assertEqual('');    /* A's override does not leak; default '' */
       setGlobalDefault('iconPlay', '🎬');               /* the global moves */
       expect(b.setting('iconPlay')).assertEqual('🎬');  /* propagates to the non-overridden */
       expect(bCb.join(',')).assertEqual('iconPlay=🎬');
       expect(a.setting('iconPlay')).assertEqual('A-icon');  /* the override stands */
-      setGlobalDefault('iconPlay', '▶');                /* restore for the suites after */
+      setGlobalDefault('iconPlay', '');                 /* restore for the suites after */
     })
 
     /* refine-player-ux 1.1 — the three interaction keys on all four switch sites, per key:
@@ -151,6 +154,33 @@ export default function uiSettingsTest() {
       expect(core.setting('accentColor')).assertEqual('#FF0000');   /* the override stands */
       setGlobalDefault('accentColor', '#3ddc97');      /* restore for the suites after */
       expect(bare.setting('accentColor')).assertEqual('#3ddc97');
+    })
+
+    /* player-ui-polish 1.5 — the cast/screenshot keys on all four switch sites, and the
+     * empty-string convention: unset resolves '' (built-in vector), a non-empty override
+     * resolves to the host's glyph (the legacy customization path). */
+    it('the_cast_and_screenshot_keys_land_on_all_four_switch_sites', 0, () => {
+      const keys: string[] = ['iconCast', 'iconScreenshot'];
+      for (const k of keys) {
+        expect(isUiKey(k)).assertTrue();               /* site 1: the key list */
+      }
+      const bare = new PlayerCore();
+      expect(bare.setting('iconCast')).assertEqual('');         /* site 2: '' = built-in */
+      expect(bare.setting('iconScreenshot')).assertEqual('');
+
+      const core = new PlayerCore();
+      core.setSetting('iconCast', '📶');
+      core.setSetting('iconScreenshot', '◉');
+      const s = resolveUi(readFrom(core));             /* site 4: resolve carries the override */
+      expect(s.iconCast).assertEqual('📶');
+      expect(s.iconScreenshot).assertEqual('◉');
+      expect(s.iconPlay).assertEqual('');              /* the untouched keys stay built-in */
+
+      setGlobalDefault('iconCast', 'CAST');            /* site 3: setUiDefault moves the global */
+      expect(bare.setting('iconCast')).assertEqual('CAST');
+      expect(core.setting('iconCast')).assertEqual('📶');       /* the override stands */
+      setGlobalDefault('iconCast', '');                /* restore for the suites after */
+      expect(bare.setting('iconCast')).assertEqual('');
     })
 
     /* The 进度手势开关 is the settings' own veto on the seek gesture — the gate stays the

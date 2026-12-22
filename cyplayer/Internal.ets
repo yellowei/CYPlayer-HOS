@@ -141,3 +141,8 @@ export function setForceFallback(handle: number, on: boolean): void {
 export function ffmpegCommand(args: string[]): Promise<number> {
   return native.ffmpegCommand(args);
 }
+
+/* player-ui-polish 1.4: the icon convention's PURE half for the ohosTest suite (StyleIcon.test).
+ * The renderer component itself stays internal to src/main/ets; only the branch function and
+ * the key→resource mapping cross this line, and neither is a consumer promise. */
+export { useBuiltinIcon, iconResource } from './src/main/ets/StyleIcon';

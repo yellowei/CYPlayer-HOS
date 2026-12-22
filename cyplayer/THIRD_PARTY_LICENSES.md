@@ -13,6 +13,7 @@ measured ledger (each license read from the component's own LICENSE/COPYING file
 | sonic | Apache-2.0 | `LICENSES/sonic-Apache-2.0.txt` | Repo `waywardgeek/sonic`.  Apache-2.0 text ships. |
 | dav1d 1.5.4 | BSD-2-Clause | `LICENSES/dav1d-BSD-2.txt` | The AV1 software decoder (dav1d-av1).  Statically linked; the linked `.so` keeps its copyright notice through this file, which ships in the HAR.  One more permissive component — it does not change the LGPL analysis below. |
 | zlib 1.3.1 | zlib license | `LICENSES/zlib.txt` | Statically linked into the delivered `.so` (FFmpeg's dependency).  The text is the canonical zlib license as printed in zlib.h. |
+| Lucide icons (lucide-static 1.95.0) | ISC (Feather-derived icons MIT) | `LICENSES/lucide-ISC.txt` | player-ui-polish D1: the UI's built-in vector icons.  Originals kept in `cyplayer/icons-src/`; the shipped SVGs under `resources/base/media/ic_cy_*.svg` are fill-path redraws of those originals (stroke→fill so ArkUI `fillColor` can tint them).  ISC/MIT both only require keeping the copyright + license text — it ships. |
 
 **The obligations "unify under MIT" does not remove:** the components statically
 linked into the delivered `.so` include two LGPLs of different families — FFmpeg

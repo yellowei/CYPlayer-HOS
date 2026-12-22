@@ -25,6 +25,7 @@
 import { BreakpointTracker, BreakpointTier, LayoutPanel, layoutFor } from './Breakpoint';
 import { attachBreakpoint } from './BreakpointObserver';
 import { UiStyle, resolveUi, uiDefault } from './UiSettings';
+import { StyleIcon } from './StyleIcon';   /* player-ui-polish 3.1 (D4): the sheet chrome's icons */
 import { KernelCaps } from './PlayerKernel';   /* task 5.2: the capability gate reads the kernel's answer */
 
 export interface MenuSubItem {
@@ -212,6 +213,17 @@ export struct MenuPanel {
     }
   }
 
+  /* player-ui-polish 3.1 (D4): the sheet head's title — the current level's name (the second
+   * level's 带顶部标题 lands here), '更多' at the first level / an unselected tab bar. */
+  private headTitle(): string {
+    const v = this.model.visibleEntries();
+    if (this.openIndex >= 0 && this.openIndex < v.length) {
+      const e = v[this.openIndex];
+      return e.subTitle ?? e.title;
+    }
+    return '更多';
+  }
+
   /* player-ui-design 3.1 (D-design6): is the first level a tabbed sheet?  The host marks the
    * first-level entries layout='tabs'; the panel then renders them as a persistent tab bar with
    * the selected entry's sub-items beneath (instead of the row list / drill-down). */
@@ -229,13 +241,27 @@ export struct MenuPanel {
     if (entry.layout === 'grid') {
       Flex({ wrap: FlexWrap.Wrap }) {
         ForEach(entry.subItems ?? [], (s: MenuSubItem, i: number) => {
-          Column() {
-            Text(s.title).fontSize(13)
+          /* player-ui-polish 3.4 (D4): the playing item carries the accent border + the
+           * top-right "正在播放" dot (the design's .ep.playing::after). */
+          Stack({ alignContent: Alignment.TopEnd }) {
+            Column() {
+              Text(s.title).fontSize(13)
+                .fontColor(this.current === i ? this.style.accentColor : Color.White)
+            }
+            .width(64).height(40)
+            .justifyContent(FlexAlign.Center)
+            .backgroundColor(this.current === i ? this.style.activeBg : this.style.chipBg)
+            .borderRadius(8)
+            .border({ width: 1, color: this.current === i ? this.style.accentColor : Color.Transparent })
+            if (this.current === i) {
+              Circle().width(6).height(6)
+                .fill(this.style.accentColor)
+                .margin({ top: 5, right: 5 })
+                .hitTestBehavior(HitTestMode.None)
+            }
           }
           .width(64).height(40)
-          .justifyContent(FlexAlign.Center)
-          .backgroundColor(this.current === i ? this.style.activeBg : this.style.chipBg)
-          .borderRadius(8).margin(4)
+          .margin(4)
           .onClick(() => {
             const r = this.model.clickSub(this.openIndex, i);
             this.current = this.model.currentLevel();
@@ -284,28 +310,50 @@ export struct MenuPanel {
 
   build() {
     Column() {
+      /* player-ui-polish 3.1 (D4): the sheet chrome — the grab handle and the head (current
+       * level's title + the close button; closing is the same toggleOpen the leaf rows use,
+       * so the host's onOpenChange mirror fires and the container unmounts with its exit
+       * transition). */
+      Row()
+        .width(42).height(4).borderRadius(2)
+        .backgroundColor('#40FFFFFF')
+        .margin({ top: 10, bottom: 10 })
+      Row() {
+        Text(this.headTitle()).fontSize(15).fontWeight(FontWeight.Bold).fontColor(Color.White)
+          .layoutWeight(1)
+        Button({ type: ButtonType.Circle }) {
+          StyleIcon({ iconKey: 'close', iconSize: 14 })
+        }
+        .width(28).height(28)
+        .backgroundColor('#14FFFFFF')
+        .onClick(() => { this.model.toggleOpen(); })
+      }
+      .width('100%').padding({ left: 6, right: 6, bottom: 10 })
+
       if (this.isTabsFirstLevel()) {
         /* D-design6: the first level is a persistent horizontal tab bar; the selected entry's
-         * sub-items render beneath it (the tabbed sheet — the tabs stay visible while you pick).
-         * On device this decides persistent-vs-drill-down; the fallback (drill-down) is the rows
-         * path below, reached when the entries are not marked 'tabs'. */
-        Row() {
-          ForEach(this.model.visibleEntries(), (e: MenuEntry, i: number) => {
-            Column() {
-              Text(e.icon).fontSize(16)
-              Text(e.title).fontSize(13).margin({ top: 2 })
-            }
-            .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-            .backgroundColor(this.openIndex === i ? this.style.activeBg : '#00000000')
-            .onClick(() => {
-              this.model.click(i);
-              this.openIndex = this.model.openIndex;
-              this.current = this.model.currentLevel();
-            })
-          }, (e: MenuEntry, i: number) => 't' + i)
+         * sub-items render beneath it.  player-ui-polish 3.1: the tabs are PILLS (the design's
+         * .sheet-tab) — accent text on activeBg when selected, subdued otherwise. */
+        Scroll() {
+          Row({ space: 8 }) {
+            ForEach(this.model.visibleEntries(), (e: MenuEntry, i: number) => {
+              Text(e.title)
+                .fontSize(12.5)
+                .fontColor(this.openIndex === i ? this.style.accentColor : '#B8FFFFFF')
+                .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+                .backgroundColor(this.openIndex === i ? this.style.activeBg : this.style.chipBg)
+                .borderRadius(16)
+                .onClick(() => {
+                  this.model.click(i);
+                  this.openIndex = this.model.openIndex;
+                  this.current = this.model.currentLevel();
+                })
+            }, (e: MenuEntry, i: number) => 't' + i)
+          }
         }
+        .scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
         .width('100%')
-        .justifyContent(FlexAlign.Start)
+        .padding({ bottom: 12 })
 
         if (this.openIndex >= 0) {
           /* the selected tab's sub-items, beneath the bar */
@@ -315,9 +363,9 @@ export struct MenuPanel {
         ForEach(this.model.visibleEntries(), (e: MenuEntry, i: number) => {
           Row() {
             Text(e.icon).fontSize(16).margin({ right: 8 })
-            Text(e.title).fontSize(15).layoutWeight(1)
+            Text(e.title).fontSize(15).fontColor(Color.White).layoutWeight(1)
             if (this.current === i)
-              Text('✓').fontSize(15)
+              StyleIcon({ iconKey: 'check', iconSize: 15, iconColor: this.style.accentColor })
           }
           .width('100%').padding(12)
           .onClick(() => {
@@ -329,12 +377,15 @@ export struct MenuPanel {
           })
         }, (e: MenuEntry, i: number) => 'e' + i)
       } else {
-        /* The second level — the top title the spec's 带顶部标题 asks for. */
-        Text(this.model.visibleEntries()[this.openIndex].subTitle ??
-          this.model.visibleEntries()[this.openIndex].title)
-          .fontSize(13).fontColor('#888888').padding(12)
+        /* The second level — its 带顶部标题 is the sheet head's title now (3.1); the content
+         * and the back row remain. */
         this.subItemsContent(this.model.visibleEntries()[this.openIndex])
-        Text('‹ 返回').fontSize(14).padding(12).onClick(() => {
+        Row() {
+          StyleIcon({ iconKey: 'iconBack', iconSize: 14, iconColor: '#B8FFFFFF' })
+          Text('返回').fontSize(14).fontColor('#B8FFFFFF').margin({ left: 4 })
+        }
+        .padding(12)
+        .onClick(() => {
           this.model.back();
           this.openIndex = this.model.openIndex;
         })
@@ -356,9 +407,12 @@ export struct MenuPanel {
       }
     }
     .width(this.layout.menuSidePanel ? this.layout.menuWidthVp : '100%')
-    .padding({ left: this.layout.hPaddingVp, right: this.layout.hPaddingVp })
+    .padding({ left: this.layout.hPaddingVp, right: this.layout.hPaddingVp, bottom: 16 })
     .backgroundColor(this.style.panelBg)   /* 5.1 (D-design1): the sheet carries the theme's dark
                                                  * panel background (was a flat '#CC000000') */
+    /* player-ui-polish 3.1 (D4): the bottom sheet's top corners are rounded (the design's
+     * 22px); the md+ side panel keeps square corners (a right-side card, not a sheet). */
+    .borderRadius(this.layout.menuSidePanel ? 0 : { topLeft: 22, topRight: 22 })
     .visibility(this.visible ? Visibility.Visible : Visibility.None)
   }
 }

@@ -44,6 +44,8 @@ export interface UiStyle {
   iconUnlock: string;
   iconPreview: string;      /* the key resolves now; the button lands with M4's list scenes */
   iconMore: string;
+  iconCast: string;         /* player-ui-polish 1.5: the cast entry's key (was a hardcoded 📶) */
+  iconScreenshot: string;   /* player-ui-polish 1.5: the screenshot entry's key (was a hardcoded ◉) */
   replayText: string;       /* '' = glyph only (the shipped look); custom text = the label */
   replayFontSize: number;
   progressTrackColor: string;
@@ -65,17 +67,23 @@ export interface UiStyle {
 }
 
 /* The shipped look — the defaults ARE the committed components' values (see the header).
- * Mutable: setGlobalDefault walks the UI keys through setUiDefault (D8's global table). */
+ * Mutable: setGlobalDefault walks the UI keys through setUiDefault (D8's global table).
+ * player-ui-polish 1.5 (D2): the icon* defaults are now '' — the "empty = built-in vector"
+ * convention (StyleIcon renders the ic_cy_* SVG; a non-empty host string still renders as
+ * glyph text, the pre-polish customization path).  The old glyph defaults (‹ ▶ ⏸ …) moved
+ * from here into the vector set; a host wanting them back passes them explicitly. */
 const uiDefaults: UiStyle = {
-  iconBack: '‹',
-  iconPlay: '▶',
-  iconPause: '⏸',
-  iconReplay: '↻',
-  iconFullscreen: '⛶',
-  iconLock: '🔒',
-  iconUnlock: '🔓',
-  iconPreview: '👁',
-  iconMore: '⋯',
+  iconBack: '',
+  iconPlay: '',
+  iconPause: '',
+  iconReplay: '',
+  iconFullscreen: '',
+  iconLock: '',
+  iconUnlock: '',
+  iconPreview: '',
+  iconMore: '',
+  iconCast: '',
+  iconScreenshot: '',
   replayText: '',
   replayFontSize: 28,
   progressTrackColor: '#40FFFFFF',
@@ -103,7 +111,8 @@ const uiDefaults: UiStyle = {
 /* The keys this layer owns (PlayerCore's switches route these to the string-capable path). */
 export const UI_KEYS: string[] = [
   'iconBack', 'iconPlay', 'iconPause', 'iconReplay', 'iconFullscreen', 'iconLock',
-  'iconUnlock', 'iconPreview', 'iconMore', 'replayText', 'replayFontSize',
+  'iconUnlock', 'iconPreview', 'iconMore', 'iconCast', 'iconScreenshot',
+  'replayText', 'replayFontSize',
   'progressTrackColor', 'progressPlayedColor', 'progressBufferedColor', 'progressThickness',
   'sliderIcon', 'loadingColor', 'feedbackFontSize', 'feedbackColor', 'progressGesture',
   'longPressSpeed', 'doubleTapStep', 'panelStayOnPause',
@@ -126,6 +135,8 @@ export function uiDefault(key: string): number | boolean | string {
     case 'iconUnlock': return uiDefaults.iconUnlock;
     case 'iconPreview': return uiDefaults.iconPreview;
     case 'iconMore': return uiDefaults.iconMore;
+    case 'iconCast': return uiDefaults.iconCast;
+    case 'iconScreenshot': return uiDefaults.iconScreenshot;
     case 'replayText': return uiDefaults.replayText;
     case 'replayFontSize': return uiDefaults.replayFontSize;
     case 'progressTrackColor': return uiDefaults.progressTrackColor;
@@ -161,6 +172,8 @@ export function setUiDefault(key: string, value: number | boolean | string): boo
     case 'iconUnlock': uiDefaults.iconUnlock = value as string; return true;
     case 'iconPreview': uiDefaults.iconPreview = value as string; return true;
     case 'iconMore': uiDefaults.iconMore = value as string; return true;
+    case 'iconCast': uiDefaults.iconCast = value as string; return true;
+    case 'iconScreenshot': uiDefaults.iconScreenshot = value as string; return true;
     case 'replayText': uiDefaults.replayText = value as string; return true;
     case 'replayFontSize': uiDefaults.replayFontSize = value as number; return true;
     case 'progressTrackColor': uiDefaults.progressTrackColor = value as string; return true;
@@ -197,6 +210,8 @@ export function resolveUi(read: (key: string) => number | boolean | string): UiS
     iconUnlock: read('iconUnlock') as string,
     iconPreview: read('iconPreview') as string,
     iconMore: read('iconMore') as string,
+    iconCast: read('iconCast') as string,
+    iconScreenshot: read('iconScreenshot') as string,
     replayText: read('replayText') as string,
     replayFontSize: read('replayFontSize') as number,
     progressTrackColor: read('progressTrackColor') as string,

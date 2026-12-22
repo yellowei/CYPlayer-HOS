@@ -9,6 +9,7 @@ import gestureInjectionTest from './GestureInjection.test';
 import menuPanelTest from './MenuPanel.test';
 import breakpointTest from './Breakpoint.test';
 import uiSettingsTest from './UiSettings.test';
+import styleIconTest from './StyleIcon.test';
 import timeFormatTest from './TimeFormat.test';
 import subtitlesTest from './Subtitles.test';
 import listSceneTest from './ListScene.test';
@@ -74,6 +75,9 @@ export default function testsuite() {
   // contract, the resolve, D8-on-strings, the gesture switch and the loading model run here.
   // It moves one global (iconPlay) and puts it back; Settings still gets to be last.
   uiSettingsTest();
+  // player-ui-polish 1.4: the icon convention's pure half (branch + mapping coverage) — pure,
+  // no native, same placement rule: before Settings gets to be last.
+  styleIconTest();
   // refine-player-ux 2.1: the pure time formatter (TimeFormat.ets imports nothing) — same
   // placement rule as the panel's: pure, no native, before Settings gets to be last.
   timeFormatTest();

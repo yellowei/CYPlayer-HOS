@@ -870,17 +870,31 @@ hdc shell "aa test -b com.yellowei.player -m cyplayer_test -s unittest OpenHarmo
 
 | 导出 | 说明 |
 | --- | --- |
-| `PlayerView` | 组装式组件（4.1）：XComponent + 控制面板 + 手势 + 菜单 + loading + 字幕 + 表面生命周期全在里面。对外只有 `src / streamIndex / title / autoplay / showControls / defaultInstance / active / controller / callbacks` |
-| `PlayerViewController` | 宿主对组件下命令的小闭包：`play / pause / stop / seekTo / state` |
-| `PlayerViewCallbacks` | 组件往上报的事件：状态、错误、时长/位置 |
+| `PlayerView` | 组装式组件（4.1）：XComponent + 控制面板 + 手势 + 菜单 + loading + 字幕 + 表面生命周期全在里面。对外只有 `src / streamIndex / title / subtitle / autoplay / showControls / defaultInstance / active / controller / callbacks / menuEntries / quickEntries`。`subtitle`（player-ui-polish）是顶栏第二行标题，空串保持单行 |
+| `PlayerViewController` | 宿主对组件下命令的小闭包：`play / pause / stop / seekTo / state / status`（`status` 为 player-ui-polish 新增：位置/缓冲/时长快照，供宿主接 `onNext` 时读自己那一路的进度） |
+| `PlayerViewCallbacks` | 组件往上报的事件：状态、错误、时长/位置；`onNext`（player-ui-polish）提供后面板才显示"下一集"按钮，点击转发给宿主（联播机制在宿主） |
 | `ControlPanel` / `PanelModel` / `ControlPanelCallbacks` | 控制面板（播放/暂停、进度、倍速、全屏、截图入口）；`ControlPanel.statusOf` 让宿主注入"这次读哪个实例"的状态源 |
 | `GestureLayer` / `GestureModel` / `GestureVerbs` / `GestureGate` | 手势层（单击、双击、横向 seek、左侧亮度、右侧音量） |
 | `MenuPanel` / `MenuModel` / `MenuEntry` / `MenuSubItem` / `MenuSlider` | 更多设置面板（数据驱动） |
-| `LoadingIndicator` / `LoadingModel` / `resolveUi` / `uiDefault` / `setUiDefault` / `isUiKey` / `UI_KEYS` / `UiStyle` | 加载态与可定制的外观项 |
+| `LoadingIndicator` / `LoadingModel` / `resolveUi` / `uiDefault` / `setUiDefault` / `isUiKey` / `UI_KEYS` / `UiStyle` | 加载态与可定制的外观项（图标键约定见下） |
 | `formatTimeUs` | 纯时间格式化器（refine-player-ux 2.1，D-ux3）：µs → 可读时间（`01:23:45` 形状），时长未知给 `--:--`；面板两端与 seek 预览气泡消费它 |
 | `SubtitleView` / `SubtitleModel` | 字幕渲染与事件模型 |
 | `BreakpointTracker` / `breakpointForWidth` / `layoutFor` / `controlRowMinWidthVp` / `BP_BOUNDARIES` / `BP_TIER_MIN` / `BreakpointTier` / `LayoutPanel` / `attachBreakpoint` | 响应式断点（sm/md/lg 三档与面板布局） |
 | `VisibilityModel` / `VisibilityCb` | 可见性模型：喂给"滚动即播/即停"的边沿事件 |
+
+#### 图标键约定（player-ui-polish）
+
+`icon*` 设置键（`iconBack / iconPlay / iconPause / iconReplay / iconFullscreen / iconLock /
+iconUnlock / iconPreview / iconMore / iconCast / iconScreenshot`）按同一约定解析：
+
+- **空串（出厂默认）= 内置矢量图标**。图标取自 Lucide（ISC 许可，声明随 HAR 分发：
+  `rawfile/licenses/lucide-ISC.txt`），离线转成 fill 路径 SVG 打包在
+  `resources/base/media/ic_cy_*.svg`，随主题染色（常态白、激活态强调色）。
+- **非空字符串 = 字形文本**，按旧方式原样渲染（兼容既有定制）。想要旧版字符观感的宿主
+  显式传回即可，例如 `setGlobalDefault('iconPlay', '▶')`。
+
+注意默认值变化：polish 之前 `icon*` 默认是字符字形（`'▶'` 等），现在默认是 `''`；
+读默认值的宿主会看到空串，渲染效果是矢量图标而非空白。
 
 ### 媒体信息与诊断
 

@@ -33,7 +33,7 @@ import native from 'libcyffmpeg.so';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { image } from '@kit.ImageKit';
 import { MediaOptions, PlayerCore, PlayerState, redactUrl } from './PlayerCore';
-import { PlayerKernel } from './PlayerKernel';
+import { PlayerKernel, PlaybackStatus } from './PlayerKernel';
 import { resolveKernel } from './KernelRegistry';
 import { PanelModel, ControlPanel, ControlPanelCallbacks, QuickEntry } from './ControlPanel';
 import { MenuModel, MenuPanel, MenuEntry } from './MenuPanel';
@@ -42,6 +42,8 @@ import { LoadingModel } from './UiSettings';
 import { LoadingIndicator } from './LoadingIndicator';
 import { SubtitleModel, SubtitleView } from './Subtitles';
 import { UiStyle, resolveUi, uiDefault } from './UiSettings';
+import { BreakpointTracker, BreakpointTier, LayoutPanel, layoutFor } from './Breakpoint';
+import { attachBreakpoint } from './BreakpointObserver';
 
 const DOMAIN = 0xC123;
 const TAG = 'cyplayer';
@@ -53,6 +55,9 @@ export interface PlayerViewCallbacks {
   onFullscreen?: () => void;
   onCast?: () => void;   /* player-ui-design 2.3 (D-design4): the host's cast mechanism — the
                           * panel's header button fires it; the HAR supplies button + hook only */
+  onNext?: () => void;   /* player-ui-polish 2.5 (D3): the host's next-episode mechanism (联播) —
+                          * providing it makes the panel's next button appear; the HAR only
+                          * forwards the click */
 }
 
 /* The host's handle on a view it did not build.  ArkUI components cannot be called into from a
@@ -64,6 +69,12 @@ export class PlayerViewController {
   stop: () => void = () => {};
   seekTo: (targetUs: number) => void = () => {};
   state: () => PlayerState = () => PlayerState.Idle;
+  /* player-ui-polish 2.5: the status snapshot for hosts wiring onNext (the next-episode
+   * action needs the current position; registry instances cannot read the default-only
+   * playbackStatus()).  Same three numbers the panel polls. */
+  status: () => PlaybackStatus = () => {
+    return { position_us: 0, buffered_us: 0, duration_us: 0 };
+  };
   /* 4.5 (D-ux7): the aspect entry's verb — it rides the per-instance SETTINGS channel
    * (4.4's gate routes it: a registry instance's own handle gets setModeH, the owner the
    * legacy setMode).  The host writes into the instance the same way the menu does. */
@@ -97,6 +108,9 @@ export struct PlayerView {
    * menuEntries' host-supplied shape).  Plain field, host-set-once; null = no chips. */
   quickEntries: QuickEntry[] | null = null;
   @Prop title: string = '';
+  /* player-ui-polish 2.5 (D3): the panel's optional second title line — passed straight through
+   * (the design's 第 3 集 · 1080P · 已缓存 82%; '' keeps the single-line look). */
+  @Prop subtitle: string = '';
   @Prop autoplay: boolean = true;
   @Prop showControls: boolean = true;
   @Prop defaultInstance: boolean = false;
@@ -129,6 +143,13 @@ export struct PlayerView {
   private loading: LoadingModel = new LoadingModel();
   private subs: SubtitleModel = new SubtitleModel();
   private style: UiStyle = resolveUi(uiDefault);
+  /* player-ui-polish 3.2 (D4): the sheet's PLACEMENT breakpoint — sm is the bottom sheet
+   * (full-width, slide-up), md+ keeps the right-side card (MenuPanel's menuSidePanel branch).
+   * The view needs its own tracker because the positioning container lives HERE, not in the
+   * panel (the panel reports its shape; the container places it). */
+  private bpTracker: BreakpointTracker = new BreakpointTracker();
+  @State bpLayout: LayoutPanel = layoutFor('sm');
+  private bpDetach: (() => void) | null = null;
   private panelCallbacks: ControlPanelCallbacks | null = null;
   private viewTag: string = 'cyplayer_view_' + (nextViewId++);
   private surfaceId: string = '';
@@ -192,12 +213,28 @@ export struct PlayerView {
                                                                     * re-arms the panel, no flash */
     });
     this.style = resolveUi(uiDefault);
+    /* 3.2 (D4): the placement tracker — same attach pattern the panels use. */
+    this.bpLayout = this.bpTracker.layout;
+    this.bpTracker.onTierChange = (_t: BreakpointTier, l: LayoutPanel) => { this.bpLayout = l; };
+    const bpCtx = this.getUIContext().getHostContext();
+    if (bpCtx) {
+      attachBreakpoint(bpCtx, this.bpTracker).then((d: () => void) => { this.bpDetach = d; });
+    }
     /* 4.3: host entries land in the owned model; the open state mirrors into @State so the
      * sheet re-renders whether the open came from the more button or from a leaf action
-     * closing the menu (MenuPanel's row onClick calls toggleOpen too). */
+     * closing the menu (MenuPanel's row onClick calls toggleOpen too).
+     * player-ui-polish 3.2: the step-aside/restore lives HERE so EVERY open path (onMore,
+     * openAt via a quick entry, controller.openMenu) hides the panel, and every close path
+     * (leaf fire, head close, mask tap) restores it. */
     if (this.menuEntries)
       this.menu.setEntries(this.menuEntries);
-    this.menu.onOpenChange = (o: boolean) => { this.menuOpen = o; };
+    this.menu.onOpenChange = (o: boolean) => {
+      this.menuOpen = o;
+      if (o)
+        this.panelModel.hide();
+      else
+        this.panelModel.show();
+    };
     this.panelCallbacks = {
       onPlayPause: () => { this.togglePlayPause(); },
       onBack: () => { if (this.callbacks && this.callbacks.onBack) this.callbacks.onBack(); },
@@ -215,12 +252,20 @@ export struct PlayerView {
       onReplay: () => { this.replay(); },
       onCast: () => { if (this.callbacks && this.callbacks.onCast) this.callbacks.onCast(); },
     };
+    /* player-ui-polish 2.5 (D3): the next entry is conditional — ControlPanel renders the
+     * button only when onNext exists, so it is wired only when the host supplies one. */
+    if (this.callbacks && this.callbacks.onNext && this.panelCallbacks) {
+      this.panelCallbacks.onNext = () => {
+        if (this.callbacks && this.callbacks.onNext) this.callbacks.onNext();
+      };
+    }
     if (this.controller) {
       this.controller.play = () => { this.playOrOpen(); };
       this.controller.pause = () => { this.core.pause(); };
       this.controller.stop = () => { this.close(); };
       this.controller.seekTo = (targetUs: number) => { this.core.seek(targetUs); };
       this.controller.state = () => { return this.core.getState(); };
+      this.controller.status = () => { return this.core.status(); };
       /* 4.5 (D-ux7): the aspect entry's verb — the settings channel, so 4.4's gate routes it
        * (registry instance -> its own handle; owner -> the legacy verb). */
       this.controller.setRenderMode = (mode: number) => { this.core.setSetting('renderMode', mode); };
@@ -237,6 +282,11 @@ export struct PlayerView {
     fallbackSinks.delete(this.core.handle);
     this.core.onStateChange(() => {});
     this.core.onEvent(() => {});
+    this.bpTracker.onTierChange = null;
+    if (this.bpDetach) {
+      this.bpDetach();
+      this.bpDetach = null;
+    }
   }
 
   /* The open/close edges — the only two places the instance is touched. */
@@ -420,16 +470,34 @@ export struct PlayerView {
 
       if (this.showControls) {
         GestureLayer({ model: this.gestures, style: this.style })
-        ControlPanel({ model: this.panelModel, title: this.title, state: this.state,
+        ControlPanel({ model: this.panelModel, title: this.title, subtitle: this.subtitle,
+          state: this.state,
           callbacks: this.panelCallbacks, style: this.style, gestureModel: this.gestures,
           quickEntries: this.quickEntries, statusOf: () => { return this.core.status(); } })
-        /* 4.3: the menu rides ABOVE the panel in the Stack — the panel's tap target is always
-         * present and would eat every sheet tap from beneath.  Opening hides the panel (see
-         * onMore), so the sheet is the only overlay while it is up; taps outside the sheet fall
-         * through to the tap target (the sheet Column is content-sized: Visibility.None while
-         * closed removes it from hit-testing entirely).  Position is the Stack's default
-         * (centered card); D11's bottom-sheet/side placement is a 5.x follow-up. */
-        MenuPanel({ model: this.menu, visible: this.menuOpen, style: this.style })
+        /* player-ui-polish 3.2 (D4): the sheet is a real bottom sheet now — the mask eats the
+         * outside taps (closing on click), the container places the sheet (sm: bottom full-
+         * width slide-up; md+: the right-side card, opacity only), and the if-mount drives the
+         * enter/exit transitions (the old Visibility switch could not animate).  The menu rides
+         * ABOVE the panel in the Stack; opening hides the panel (onOpenChange), closing
+         * restores it. */
+        if (this.menuOpen) {
+          Column()
+            .width('100%').height('100%')
+            .backgroundColor('#8C000000')
+            .onClick(() => { this.menu.toggleOpen(); })
+            .transition(TransitionEffect.OPACITY.animation({ duration: 250, curve: Curve.EaseInOut }))
+          Column() {
+            MenuPanel({ model: this.menu, visible: this.menuOpen, style: this.style })
+          }
+          .width('100%').height('100%')
+          .justifyContent(this.bpLayout.menuSidePanel ? FlexAlign.Center : FlexAlign.End)
+          .alignItems(this.bpLayout.menuSidePanel ? HorizontalAlign.End : HorizontalAlign.Center)
+          .hitTestBehavior(HitTestMode.Transparent)
+          .transition(this.bpLayout.menuSidePanel
+            ? TransitionEffect.OPACITY.animation({ duration: 250, curve: Curve.EaseInOut })
+            : TransitionEffect.translate({ y: '100%' })
+              .animation({ duration: 300, curve: Curve.EaseInOut }))
+        }
         LoadingIndicator({ model: this.loading, style: this.style })
         SubtitleView({ model: this.subs })
       }

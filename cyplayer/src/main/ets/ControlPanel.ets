@@ -28,6 +28,8 @@ import { window } from '@kit.ArkUI';          /* the window API lives in the Ark
 import { BreakpointTracker, BreakpointTier, LayoutPanel, layoutFor } from './Breakpoint';
 import { attachBreakpoint } from './BreakpointObserver';
 import { UiStyle, resolveUi, uiDefault } from './UiSettings';
+import { StyleIcon } from './StyleIcon';   /* player-ui-polish 2.1 (D2): the shared icon renderer —
+                                           * '' = built-in vector, non-empty = the host's glyph */
 import { GestureModel } from './GestureLayer';
 import { formatTimeUs } from './TimeFormat';   /* refine-player-ux 2.1's formatter — the panel's
                                                 * both-ends time text and the drag bubble (2.3) */
@@ -186,6 +188,9 @@ export interface ControlPanelCallbacks {
   onFullscreen?: () => void;
   onCast?: () => void;            /* player-ui-design 2.3 (D-design4): the cast entry's hook —
                                    * the mechanism is the host's; the HAR adds the button only */
+  onNext?: () => void;            /* player-ui-polish 2.3 (D3): the next-episode entry — rendered
+                                   * ONLY when the host provides this callback (the spec's
+                                   * 下一集入口按回调显隐); the mechanism (联播) is the host's */
 }
 
 /* player-ui-design 2.2 (D-design3): a host-supplied quick entry — a bottom-row chip that fires
@@ -208,6 +213,9 @@ export interface QuickEntry {
 export struct ControlPanel {
   model: PanelModel = new PanelModel();
   title: string = '';
+  /* player-ui-polish 2.2 (D3): the optional second title line (the design's 第 3 集 · 1080P ·
+   * 已缓存 82%) — host-supplied; '' keeps the single-line look. */
+  subtitle: string = '';
   state: number = 0;                       /* PlayerState — Completed (4) shows the replay entry */
   callbacks: ControlPanelCallbacks | null = null;
   /* player-ui-design 2.2 (D-design3): the host's quick entries — bottom-row chips that fire
@@ -391,26 +399,47 @@ export struct ControlPanel {
       if (this.visible) {
         Column() {
           Row() {
-            Button({ type: ButtonType.Circle }) { Text(this.style.iconBack).fontSize(22) }
+            Button({ type: ButtonType.Circle }) {
+              StyleIcon({ glyph: this.style.iconBack, iconKey: 'iconBack', iconSize: 19 })
+            }
               .onClick(() => { if (this.locked) return; this.model.activity(); if (this.callbacks) this.callbacks.onBack(); })
+              .backgroundColor('#52000000')   /* 2.1 (D3): the design's rgba(0,0,0,.32) button base */
               .size({ width: this.layout.buttonSizeVp, height: this.layout.buttonSizeVp })
               .margin({ right: this.layout.gapVp })
-            Text(this.title).fontSize(16).fontColor(Color.White).layoutWeight(1)
-              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-              .margin({ right: this.layout.gapVp })
+            /* 2.2 (D3): the two-line title — the main line plus the host's optional subtitle. */
+            Column() {
+              Text(this.title).fontSize(15).fontWeight(FontWeight.Bold).fontColor(Color.White)
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                .width('100%')
+              if (this.subtitle !== '') {
+                Text(this.subtitle).fontSize(11).fontColor('#B8FFFFFF')
+                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .width('100%').margin({ top: 2 })
+              }
+            }
+            .layoutWeight(1).alignItems(HorizontalAlign.Start)
+            .margin({ right: this.layout.gapVp })
             /* player-ui-design 2.3 (D-design4): the cast entry — a button + the host's onCast
-             * callback (the mechanism is the host's; the HAR adds the button and the hook only).
-             * The design's top bar is back/title/cast/⋯, so it sits before the more button. */
-            Button({ type: ButtonType.Circle }) { Text('📶').fontSize(16) }
+             * callback.  player-ui-polish 2.1: its icon rides the iconCast settings key. */
+            Button({ type: ButtonType.Circle }) {
+              StyleIcon({ glyph: this.style.iconCast, iconKey: 'iconCast', iconSize: 17 })
+            }
               .onClick(() => { if (this.locked) return; this.model.activity(); if (this.callbacks && this.callbacks.onCast) this.callbacks.onCast(); })
+              .backgroundColor('#52000000')
               .size({ width: this.layout.buttonSizeVp, height: this.layout.buttonSizeVp })
               .margin({ right: this.layout.gapVp })
-            Button({ type: ButtonType.Circle }) { Text(this.style.iconMore).fontSize(18) }
+            Button({ type: ButtonType.Circle }) {
+              StyleIcon({ glyph: this.style.iconMore, iconKey: 'iconMore', iconSize: 18 })
+            }
               .onClick(() => { if (this.locked) return; this.model.activity(); if (this.callbacks) this.callbacks.onMore(); })
+              .backgroundColor('#52000000')
               .size({ width: this.layout.buttonSizeVp, height: this.layout.buttonSizeVp })
               .margin({ right: this.layout.gapVp })
-            Button({ type: ButtonType.Circle }) { Text('◉').fontSize(16) }
+            Button({ type: ButtonType.Circle }) {
+              StyleIcon({ glyph: this.style.iconScreenshot, iconKey: 'iconScreenshot', iconSize: 17 })
+            }
               .onClick(() => { if (this.locked) return; this.model.activity(); if (this.callbacks) this.callbacks.onScreenshot(); })
+              .backgroundColor('#52000000')
               .size({ width: this.layout.buttonSizeVp, height: this.layout.buttonSizeVp })
           }
           .width('100%').padding({ left: this.layout.hPaddingVp, right: this.layout.hPaddingVp,
@@ -420,26 +449,22 @@ export struct ControlPanel {
 
           if (this.state === 4) {   /* Completed — the spec's replay entry */
             Button({ type: ButtonType.Circle }) {
-              Text(this.style.replayText !== '' ? this.style.replayText : this.style.iconReplay)
-                .fontSize(this.style.replayFontSize)
+              if (this.style.replayText !== '') {
+                Text(this.style.replayText).fontSize(this.style.replayFontSize)
+              } else {
+                StyleIcon({ glyph: this.style.iconReplay, iconKey: 'iconReplay', iconSize: 26 })
+              }
             }
               .onClick(() => { if (this.locked) return; this.model.activity(); if (this.callbacks) this.callbacks.onReplay(); })
+              .backgroundColor('#52000000')
               .size({ width: this.layout.buttonSizeVp, height: this.layout.buttonSizeVp })
           }
 
+          /* player-ui-polish 2.3 (D3): the bottom is TWO rows — the progress row (time + bar +
+           * time) and the button row (left group: play/pause + next; right group: the host's
+           * quick chips + fullscreen).  The drag/preview/buffer logic is unchanged; only the
+           * arrangement moved (the design's .progress-row / .btn-row split). */
           Row() {
-            Button({ type: ButtonType.Circle }) { Text(this.state === 2 ? this.style.iconPause : this.style.iconPlay).fontSize(18) }
-              .onClick(() => { if (this.locked) return; this.model.activity(); if (this.callbacks) this.callbacks.onPlayPause(); })
-              .size({ width: this.layout.buttonSizeVp, height: this.layout.buttonSizeVp })
-              .backgroundColor(this.style.accentColor)   /* 5.1 (D-design1): the center play is the
-                                                           * accent — the design's green circle */
-              .margin({ right: this.layout.gapVp })
-            /* The progress bar WITH the buffered segment — track, buffered, progress, in
-             * order; the numbers are the bridge's (playbackStatus), polled while visible.
-             * D-ux3's layout target (task 2.3): | 01:23:45  =====O=====buffered====  02:05:10 |
-             * — human-readable time text at BOTH ends, a knob at the played fraction that
-             * follows the preview, a preview bubble showing human time ONLY while dragging,
-             * and the bar itself IS the drag target (same preview shape as the gesture swipe). */
             Text(formatTimeUs(this.playedPos()))
               .fontSize(11).fontColor(this.style.feedbackColor)
               .margin({ right: this.layout.gapVp })
@@ -454,10 +479,17 @@ export struct ControlPanel {
                 .backgroundColor(this.style.accentColor)   /* 5.1 (D-design1): the played bar
                                                              * carries the theme accent (green) */
                 .borderRadius(this.style.progressThickness / 2)
-              /* The knob — at the played fraction, following the preview while dragging. */
-              Circle().width(14).height(14)
-                .fill(this.style.accentColor)   /* 5.1 (D-design1): the knob carries the accent */
-                .position({ x: this.knobX(), y: 5 })   /* 5 = (24 − 14) / 2: vertically centered */
+              /* 2.4 (D3): the knob is a WHITE dot with an accent halo (the design's white
+               * thumb + rgba(accent,.28) ring — activeBg IS that 18% accent), scaling 1.35
+               * while dragging.  The halo circle is 22 vp, the dot 14 vp; knobX() returns the
+               * dot's left edge (center − 7), so the halo sits 4 vp further left. */
+              Stack() {
+                Circle().width(22).height(22).fill(this.style.activeBg)
+                Circle().width(14).height(14).fill(Color.White)
+              }
+              .width(22).height(22)
+              .position({ x: this.knobX() - 4, y: 1 })   /* 1 = (24 − 22) / 2 */
+              .scale({ x: this.dragging ? 1.35 : 1, y: this.dragging ? 1.35 : 1 })
               /* The preview bubble — human time, ONLY while dragging (D-ux3).  -40 centers the
                * ~80 vp bubble on the knob; HitTestMode.None is the standing overlay lesson —
                * an overlay that eats the click breaks the next tap. */
@@ -482,24 +514,56 @@ export struct ControlPanel {
             )
             Text(formatTimeUs(this.status.duration_us))
               .fontSize(11).fontColor(this.style.feedbackColor)
-            /* player-ui-design 2.2 (D-design3): the host's quick entries as bottom-row chips.
-             * Each fires its action on click (the host decides what it does).  chipBg is the
-             * theme's chip background; the row's layoutWeight progress bar shrinks to make room. */
-            ForEach(this.quickEntries ?? [], (q: QuickEntry) => {
-              Text(q.label)
-                .fontSize(12).fontColor(Color.White)
-                .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-                .backgroundColor(this.style.chipBg)
-                .borderRadius(14)
-                .margin({ left: this.layout.gapVp })
-                .onClick(() => { if (this.locked) return; this.model.activity(); q.action(); })
-            }, (q: QuickEntry) => q.label)
-            Button({ type: ButtonType.Circle }) { Text(this.style.iconFullscreen).fontSize(16) }
-              .onClick(() => { if (this.locked) return; this.model.activity(); this.fullscreen(); })
-              .size({ width: this.layout.buttonSizeVp, height: this.layout.buttonSizeVp })
           }
           .width('100%').padding({ left: this.layout.hPaddingVp, right: this.layout.hPaddingVp,
-            top: 8, bottom: 8 })
+            top: 4 })
+
+          Row() {
+            /* Left group: play/pause + the next-episode entry (2.3 — rendered ONLY when the
+             * host wires onNext; the 联播 mechanism is the host's, the panel adds the button). */
+            Row() {
+              Button({ type: ButtonType.Circle }) {
+                StyleIcon({ glyph: this.state === 2 ? this.style.iconPause : this.style.iconPlay,
+                  iconKey: this.state === 2 ? 'iconPause' : 'iconPlay', iconSize: 22 })
+              }
+                .onClick(() => { if (this.locked) return; this.model.activity(); if (this.callbacks) this.callbacks.onPlayPause(); })
+                .backgroundColor(Color.Transparent)
+                .size({ width: this.layout.buttonSizeVp, height: this.layout.buttonSizeVp })
+              if (this.callbacks && this.callbacks.onNext) {
+                Button({ type: ButtonType.Circle }) {
+                  StyleIcon({ iconKey: 'next', iconSize: 20 })
+                }
+                  .onClick(() => {
+                    if (this.locked) return;
+                    this.model.activity();
+                    if (this.callbacks && this.callbacks.onNext) this.callbacks.onNext();
+                  })
+                  .backgroundColor(Color.Transparent)
+                  .size({ width: this.layout.buttonSizeVp, height: this.layout.buttonSizeVp })
+              }
+            }
+            Blank()
+            /* Right group: the host's quick chips (player-ui-design 2.2) + fullscreen. */
+            Row() {
+              ForEach(this.quickEntries ?? [], (q: QuickEntry) => {
+                Text(q.label)
+                  .fontSize(12).fontColor(Color.White)
+                  .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                  .backgroundColor(this.style.chipBg)
+                  .borderRadius(14)
+                  .margin({ left: this.layout.gapVp })
+                  .onClick(() => { if (this.locked) return; this.model.activity(); q.action(); })
+              }, (q: QuickEntry) => q.label)
+              Button({ type: ButtonType.Circle }) {
+                StyleIcon({ glyph: this.style.iconFullscreen, iconKey: 'iconFullscreen', iconSize: 18 })
+              }
+                .onClick(() => { if (this.locked) return; this.model.activity(); this.fullscreen(); })
+                .backgroundColor(Color.Transparent)
+                .size({ width: this.layout.buttonSizeVp, height: this.layout.buttonSizeVp })
+            }
+          }
+          .width('100%').padding({ left: this.layout.hPaddingVp, right: this.layout.hPaddingVp,
+            top: 4, bottom: 8 })
         }
         .width('100%').height('100%')
         .constraintSize({ maxWidth: this.layout.maxContentWidthVp > 0
@@ -522,15 +586,17 @@ export struct ControlPanel {
        * row uses.  HitTestMode stays the DEFAULT on purpose: unlike a feedback overlay, this
        * control SHOULD eat the click inside its circle. */
       if (this.visible && this.state === 3) {   /* 3 = PlayerState.Paused */
-        Button({ type: ButtonType.Circle }) { Text(this.style.iconPlay).fontSize(30) }
+        Button({ type: ButtonType.Circle }) {
+          StyleIcon({ glyph: this.style.iconPlay, iconKey: 'iconPlay', iconSize: 30 })
+        }
           .onClick(() => {
             if (this.locked) return;
             this.model.activity();
             if (this.callbacks) this.callbacks.onPlayPause();
           })
           .width(74).height(74)
-          .backgroundColor(this.style.chipBg)
-          .fontColor(Color.White)
+          .backgroundColor('#6B000000')   /* 2.1 (D3): the design's rgba(0,0,0,.42) + white ring */
+          .border({ width: 1.5, color: '#CCFFFFFF' })
           .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseInOut }))
       }
 
@@ -541,13 +607,16 @@ export struct ControlPanel {
        * does not eat the taps the GestureLayer behind needs — only the button consumes. */
       if (this.isFullscreen && !this.locked) {
         Row() {
-          Button({ type: ButtonType.Circle }) { Text(this.style.iconLock).fontSize(16) }
+          Button({ type: ButtonType.Circle }) {
+            StyleIcon({ glyph: this.style.iconLock, iconKey: 'iconLock', iconSize: 18 })
+          }
             .onClick(() => {
               if (!this.gestureModel) return;
               this.locked = true;
               this.gestureModel.lock();
               this.model.setLocked(true);   /* 2.4: the overlay hides; the unlock pill takes over */
             })
+            .backgroundColor('#52000000')
             .size({ width: this.layout.buttonSizeVp, height: this.layout.buttonSizeVp })
         }
         .width('100%').height('100%')
@@ -560,7 +629,9 @@ export struct ControlPanel {
        * centered.  Normal HitTestMode on purpose: it SHOULD eat the click (it is the click).
        * Unlocking restores the overlay (setLocked(false) → show) and the rail returns. */
       if (this.locked) {
-        Button({ type: ButtonType.Circle }) { Text(this.style.iconUnlock).fontSize(20) }
+        Button({ type: ButtonType.Circle }) {
+          StyleIcon({ glyph: this.style.iconUnlock, iconKey: 'iconUnlock', iconSize: 22 })
+        }
           .onClick(() => {
             if (!this.gestureModel) return;
             this.locked = false;
@@ -568,8 +639,8 @@ export struct ControlPanel {
             this.model.setLocked(false);   /* 2.4: the overlay returns + re-arms */
           })
           .width(56).height(56)
-          .backgroundColor(this.style.chipBg)
-          .fontColor(Color.White)
+          .backgroundColor('#99000000')
+          .border({ width: 1, color: '#80FFFFFF' })
       }
     }
     .width('100%').height('100%')

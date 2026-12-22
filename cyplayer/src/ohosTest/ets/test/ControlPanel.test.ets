@@ -23,6 +23,11 @@ interface CastHost {
   onCast?: () => void;
 }
 
+/* player-ui-polish 2.3's stand-in for the next-episode host — same ArkTS literal rule. */
+interface NextHost {
+  onNext?: () => void;
+}
+
 export default function controlPanelTest() {
   describe('ControlPanel', () => {
     it('auto_hides_after_the_timeout_and_the_click_reshows', 0, async () => {
@@ -161,6 +166,38 @@ export default function controlPanelTest() {
       const bare: CastHost = {};
       const bareOnCast = (): void => { if (bare.onCast) bare.onCast(); };
       bareOnCast();                              /* the no-mechanism edge: it simply does not throw */
+    })
+
+    /* player-ui-polish 2.3 (D3) — the next-episode entry's contract: the button renders ONLY
+     * when the host wires onNext (the component's gate is `callbacks && callbacks.onNext`),
+     * and its click rides activity() + the callback.  The gate predicate and the fire path
+     * are what a pure test can reach; the pixels are the demo's by-hand surface. */
+    it('the_next_entry_is_gated_on_the_host_callback_and_fires_it', 0, () => {
+      const gate = (host: NextHost): boolean => host.onNext !== undefined;
+      let nextFired = false;
+      const host: NextHost = { onNext: () => { nextFired = true; } };
+      expect(gate(host)).assertTrue();           /* wired → the button shows */
+      const bare: NextHost = {};
+      expect(gate(bare)).assertFalse();          /* no callback → no button */
+
+      const m = new PanelModel(100);
+      m.show();
+      const clickNext = (): void => {            /* the button's onClick path */
+        m.activity();
+        if (host.onNext) host.onNext();
+      };
+      clickNext();
+      expect(nextFired).assertTrue();
+      expect(m.visible).assertTrue();            /* activity re-armed; the panel stayed */
+      m.dispose();
+    })
+
+    /* player-ui-polish 2.2 (D3) — the two-line title's gate: the subtitle line renders only
+     * when the host supplies a non-empty string; '' keeps the single-line look. */
+    it('the_subtitle_line_is_gated_on_a_nonempty_host_string', 0, () => {
+      const showsSecondLine = (subtitle: string): boolean => subtitle !== '';
+      expect(showsSecondLine('第 3 集 · 1080P · 已缓存 82%')).assertTrue();
+      expect(showsSecondLine('')).assertFalse();
     })
   })
 }

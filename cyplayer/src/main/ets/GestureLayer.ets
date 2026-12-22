@@ -31,6 +31,8 @@
  */
 
 import { UiStyle, resolveUi, uiDefault } from './UiSettings';
+import { StyleIcon } from './StyleIcon';   /* player-ui-polish 4.1 (D5): the feedback graphics —
+                                           * built-in vectors instead of platform emoji */
 /* D-ux9 (5.3): the seek pill's human time — the same formatter the panel's time ends use. */
 import { formatTimeUs } from './TimeFormat';
 import { hilog } from '@kit.PerformanceAnalysisKit';   /* TEMP UX53 probe — remove after 5.3 */
@@ -508,9 +510,10 @@ export struct GestureLayer {
            * the click breaks the next gesture, and these sit exactly where the next gesture
            * lands (the injection test found this with the centered label). */
           Column({ space: 8 }) {
-            Text(this.feedbackKind === 'volume' ? '🔊' : '☀')
-              .fontSize(this.style.feedbackFontSize + 6)
-              .fontColor(this.style.feedbackColor)
+            /* player-ui-polish 4.1 (D5): the side bars' graphics are the built-in vectors
+             * (volume-2 / sun), tinted by feedbackColor — the spec's 提示图形矢量化. */
+            StyleIcon({ iconKey: this.feedbackKind === 'volume' ? 'volume' : 'sun',
+              iconSize: this.style.feedbackFontSize + 6, iconColor: this.style.feedbackColor })
             Stack({ alignContent: Alignment.Bottom }) {
               Column()
                 .width(6)
@@ -538,14 +541,28 @@ export struct GestureLayer {
             .backgroundColor('#66000000').borderRadius(18)
             .hitTestBehavior(HitTestMode.None)
         } else if (this.feedbackKind === 'zone') {
-          /* 4.1 (D-design7): the zone double-tap's radial hint, on the side it happened. */
-          Text(this.feedback)
-            .fontSize(this.style.feedbackFontSize + 4).fontColor(this.style.feedbackColor)
+          /* 4.1 (D-design7): the zone double-tap's radial hint, on the side it happened.
+           * player-ui-polish 4.1 (D5): the direction graphic is the built-in rewind /
+           * fast-forward vector + the step text (the model's '⏪ N 秒' string stays for the
+           * tests; the pixels split it into icon + text).  A locked tap keeps the raw label. */
+          if (this.feedback === 'locked') {
+            Text(this.feedback)
+              .fontSize(this.style.feedbackFontSize).fontColor(this.style.feedbackColor)
+              .padding(6).backgroundColor('#66000000').borderRadius(4)
+              .hitTestBehavior(HitTestMode.None)
+          } else {
+            Row({ space: 6 }) {
+              StyleIcon({ iconKey: this.flashSide === 'left' ? 'zoneBack' : 'zoneForward',
+                iconSize: 18, iconColor: this.style.feedbackColor })
+              Text((this.flashSide === 'left' ? '快退 ' : '快进 ') + this.model.doubleTapStep + ' 秒')
+                .fontSize(this.style.feedbackFontSize + 2).fontColor(this.style.feedbackColor)
+            }
             .padding({ left: 16, right: 16, top: 10, bottom: 10 })
             .backgroundColor('#66000000').borderRadius(24)
             .position({ x: this.flashSide === 'left' ? 24 : this.compWidth - 160,
               y: this.containerHeight / 2 - 30 })
             .hitTestBehavior(HitTestMode.None)
+          }
         } else {
           /* The plain centered label — the tap/long-press/double-tap paths' strings. */
           Text(this.feedback)

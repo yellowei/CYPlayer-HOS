@@ -166,5 +166,42 @@ export default function menuPanelTest() {
       expect(sel.layout).assertEqual('grid');
       expect(sel.subItems ? sel.subItems.length : 0).assertEqual(2);
     })
+
+    /* player-ui-polish 3.1 (D4) — the head close button's path: it is the SAME toggleOpen the
+     * leaf rows use, so the host's onOpenChange mirror fires false and the container unmounts
+     * (the exit transition).  The mask tap rides the identical call. */
+    it('the_head_close_and_mask_tap_fold_the_sheet_via_toggle_open', 0, () => {
+      const m = new MenuModel();
+      const mirror: boolean[] = [];
+      m.onOpenChange = (o: boolean) => { mirror.push(o); };
+      m.setEntries([{ title: 'x', icon: '', action: () => {} }]);
+      m.toggleOpen();                            /* open */
+      expect(m.open).assertTrue();
+      m.toggleOpen();                            /* the head close button's onClick */
+      expect(m.open).assertFalse();
+      m.toggleOpen();                            /* reopen */
+      m.toggleOpen();                            /* the mask's onClick */
+      expect(m.open).assertFalse();
+      expect(mirror.join(',')).assertEqual('true,false,true,false');
+    })
+
+    /* player-ui-polish 3.4 (D4) — the grid's playing badge predicate: the item the host's
+     * current-level callback names carries the accent state + the dot; the rest stay plain.
+     * The pixels are the demo's by-hand surface; this pins the predicate the grid renders. */
+    it('the_grid_badge_follows_the_hosts_current_level', 0, () => {
+      let current = 1;
+      const m = new MenuModel();
+      m.setCurrentCallback(() => current);
+      m.setEntries([{ title: '选集', icon: '', layout: 'grid', subItems: [
+        { title: '第 1 集', icon: '', action: () => {} },
+        { title: '第 2 集', icon: '', action: () => {} },
+      ] }]);
+      const badge = (i: number): boolean => m.currentLevel() === i;
+      expect(badge(0)).assertFalse();
+      expect(badge(1)).assertTrue();             /* the playing item carries the dot */
+      current = 0;                               /* the host's answer moves */
+      expect(badge(0)).assertTrue();
+      expect(badge(1)).assertFalse();
+    })
   })
 }
