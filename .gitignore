@@ -48,3 +48,6 @@ cyplayer/src/main/resources/rawfile/licenses/
 /dist/
 .agents
 .claude
+
+# OpenSpec planning/spec archive lives on this machine only (2026-12-22); untracked on purpose.
+/openspec/
