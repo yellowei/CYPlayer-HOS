@@ -773,6 +773,42 @@ AudioTrack 2/2、FfMain 3/3 无回归）：
 线程日志 `hilog -x -T cyplayer | grep "video decode:"`。真机 DEL-AL20（14 核，预期
 `threads=4 cpu=14`）待设备在线后复测补数。
 
+## 持续解码滞后的可恢复降级（变更 fix-4k-hevc-playback，任务 3.1–3.3）
+
+线程策略（上节）把 4K60 从"不可能"变成"大多数设备可行"，但解码仍可能慢于片源帧率
+（更弱的设备、更重的片源）。旧行为是 `pace()` 的 100 ms 预算永久丢帧：状态 `playing`、
+进度前进、画面停死。D3 把这条死路改成**可观察、可恢复的降级**——降低的是解码负载
+（`skip_frame` 让解码器少干活），不是把已经解出来的帧扔掉。
+
+状态机（全部在播放线程内，`draw_frame`/`pace` 路径触发；阈值是内部常量，无公共设置项）：
+
+| 参数 | 值 | 含义 |
+| --- | --- | --- |
+| `DEGRADE_AFTER_US` | 1 000 000（1 s） | 连续迟到帧的墙钟时长门槛 |
+| `DEGRADE_MIN_DROPS` | 12 | 且至少丢这么多帧（防单帧抖动误触发） |
+| `RECOVER_AFTER_US` | 1 000 000（1 s） | 恢复需要连续按时出帧的墙钟时长 |
+| `RECOVER_MIN_DRAWN` | 8 | 且期间至少真实画出这么多帧 |
+
+- **进入**：满足门槛后置 `avctx->skip_frame = AVDISCARD_NONREF`（不再解码非参考帧，
+  它们的参考帧仍解），落日志 `decode degraded: level=1`，在既有事件桥上发一次
+  **`degraded`** 事件（additive，旧消费方忽略未知事件即可，不会破坏）。
+- **升级**：NONREF 仍不够（再持续 1 s + 12 丢帧）则升到 `AVDISCARD_BIDIR`（level 2，
+  丢弃双向预测帧）。**到此为止**——不再往 NONKEY/ALL 走，那会丢掉被参考的帧、破坏解码。
+- **恢复**：连续 1 s 按时且 ≥8 帧真实画出 → 还原 `AVDISCARD_DEFAULT`，落日志
+  `decode recovered`，发 **`recovered`** 事件。迟到回来就再次进入，同一机制。
+- **观察**：`frames_drawn` / `frames_dropped` 仍是机器可读证据；native `isDegraded(handle)`
+  答当前是否降级（只读，测试用它兜底事件丢失）；事件是通知。UI 可以完全忽略。
+- **测试钩子**：`setVideoThreadLimitForTest(limit)` 把下一次视频打开的帧线程限到 limit
+  （0 = 恢复策略默认），沿 `setForceFallback` 的 test-only 先例，**不进公共 HAR 导出**。
+
+实测（2026-12-23，模拟器，4K60 夹具 + 线程限 1）：~1.03 s 进入 level 1（41 丢帧），
+NONREF 不够 ~2.1 s 升 level 2；降级中 2 s 窗口 drawn 7→21（**不再零帧**）；
+15 帧按时 / 1.08 s 后恢复，事件序列 `degraded,recovered`。正常 4 线程播放同夹具
+3.5 s drawn 216 / dropped 0，全程不降级。测试：`Degradation`（cyffmpeg_test）。
+
+取舍：不加公共的"降级开关/帧率上限"设置项——契约是状态与事件的可观察性，消费方可以
+在其上自建 UI；阈值由实测定（design D3 的 open question），改阈值改常量并复跑本测试。
+
 ## 消费面：动态符号表与 STL 陪跑（任务 2.1）
 
 一个 HAR 被别人装进工程时，它的 `.so` 会被加载进**对方的全局符号作用域**。默认设置下我们
