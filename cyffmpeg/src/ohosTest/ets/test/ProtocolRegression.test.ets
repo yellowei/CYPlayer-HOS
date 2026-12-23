@@ -565,17 +565,62 @@ export default function protocolRegressionTest() {
 
     /* Task 5.2 — ftp and sftp against REAL servers, not a closed port.  The bed is the local
      * docker trio (tests/beds/start-bed.ps1: host 2121 ftp / 2222 sftp / 4445 smbp, media =
-     * the repo's rawfile fixtures, test credentials cyp/cyp-pass); the emulator reaches the
-     * host as 10.0.2.2.  Same conditional
-     * shape as https: if the bed is not up the open answers a connection-class error and the
-     * case records it as device-pending; if it opens, the full pipeline is asserted — that is
-     * the difference between 5.1's "protocol is linked" and 5.2's "transfer actually works". */
+     * tests/beds/media, test credentials cyp/cyp-pass); the emulator reaches the host as
+     * 10.0.2.2.  Same conditional shape as https: if the bed is not up the open answers a
+     * connection-class error and the case records it as device-pending; if it opens, the full
+     * pipeline is asserted — that is the difference between 5.1's "protocol is linked" and
+     * 5.2's "transfer actually works". */
     it('ftp_full_pipeline_over_a_real_server', 0, async () => {
       expect(await realServerCase(`ftp://cyp:cyp-pass@${BED_HOST}:2121/golden.mp4`, 'ftp')).assertEqual('');
     })
 
     it('sftp_full_pipeline_over_a_real_server', 0, async () => {
       expect(await realServerCase(`sftp://cyp:cyp-pass@${BED_HOST}:2222/golden.mp4`, 'sftp')).assertEqual('');
+    })
+
+    /* The player-side REAL-footage 4K60 HEVC source (fix-4k-hevc-playback): Big Buck Bunny,
+     * (c) Blender Foundation CC-BY 3.0, the PlayReady clear stream — Main10 3840x2160 60fps
+     * ~24 Mbps, trimmed to ~10 s by stream copy (tests/beds/get-media.ps1).  The synthetic
+     * ladder rung is the deterministic regression; this is real encoder output at the bitrate
+     * class the consumer FTP sample proved single-thread cannot carry.  Media is gitignored:
+     * absent bed OR absent media records, not fails (the strict protocol verdicts live in the
+     * golden.mp4 cases above).  On 4 emulator vCPUs the clip may run degraded — that is the
+     * fix working, not a failure; what must hold is that frames keep being drawn and seeking
+     * still lands. */
+    it('ftp_plays_the_real_4k60_source', 0, async () => {
+      const url = `ftp://cyp:cyp-pass@${BED_HOST}:2121/bbb-4k60-hevc.mp4`;
+      const probe = await prepareAsyncProbe(url);
+      if (!probe.live) {
+        hilog.warn(0xC123, 'cyplayer',
+          'real-4k60: bed/media not ready — device-pending (%{public}s)', probe.msg);
+        return;
+      }
+      native.play();
+      try {
+        await settle(1500);
+        const s0 = native.playbackStatus();
+        /* The trimmed clip is ~10 s — a sanity pin that the bed serves the REAL source,
+         * not some other file that happens to open. */
+        expect(s0.duration_us > 9000000 && s0.duration_us < 11000000).assertTrue();
+        await settle(2000);
+        const mid = native.playbackStatus();
+        hilog.info(0xC123, 'cyplayer',
+          'real-4k60: drawn %{public}d->%{public}d pos=%{public}d dropped=%{public}d degraded=%{public}d',
+          s0.frames_drawn, mid.frames_drawn, mid.position_us, mid.frames_dropped,
+          native.isDegraded(0) ? 1 : 0);
+        expect(mid.frames_drawn > s0.frames_drawn).assertTrue();
+        expect(mid.position_us > s0.position_us).assertTrue();
+        native.seekTo(Math.floor(s0.duration_us / 2));
+        await settle(2000);
+        const after = native.playbackStatus();
+        hilog.info(0xC123, 'cyplayer',
+          'real-4k60 after seek: drawn %{public}d->%{public}d pos=%{public}d degraded=%{public}d',
+          mid.frames_drawn, after.frames_drawn, after.position_us, native.isDegraded(0) ? 1 : 0);
+        expect(after.frames_drawn > mid.frames_drawn).assertTrue();
+      } finally {
+        native.stopVideo();
+        await settle(500);
+      }
     })
   })
 }

@@ -855,6 +855,29 @@ ftp/smb 挂 `tests/beds/media`（脚本从 rawfile 拷入协议用例用到的 g
 三台齐备后全量复跑 cyffmpeg_test：**54 run / 51 pass / 3 failure**——非绿仅剩
 Screenshot 2（GL 读回）与 HLS 1，全部是修复前基线复现过的既有账；协议类环境红清零。
 
+### 播放器侧的真实 4K60 片源（同日补记）
+
+合成阶梯夹具（`ladder-4k-h265-60.mp4`，本机 PyAV/libx265 生成）是确定性回归，但消费端
+FTP 上那条 26 Mbps 原片源证明的问题，播放器侧也得有**真实编码器输出**对着测。公开样片选型：
+test-videos.co.uk 的 H.265 档现最高 1080p（2160 直链已 404）；bbb3d 的 4K60 是 H.264；
+最终取 **PlayReady 测试内容里的 Big Buck Bunny 明流**（HEVC Main10 8-bit 深度之外唯一的
+4K60 HEVC 公开直链，且 24 Mbps 码率级别正好对齐消费端原片源）：
+
+- 来源：`https://test.playready.microsoft.com/media/profficialsite/bbb-3840x2160-cfg02-frag-24mbps.mp4`
+  （343 587 771 字节，120.1 s；**HEVC Main 10，3840×2160，60/1 fps，yuv420p10le**，PyAV 实测）。
+  Big Buck Bunny © 2008 Blender Foundation / www.bigbuckbunny.org，**CC-BY 3.0**。
+- 落地：`tests/beds/get-media.ps1` 下载全片到 scratch（gitignore），`tests/beds/trim4k60.py`
+  **流拷贝**裁前 ~10 s（不重编码，保留真实编码参数）→ `tests/beds/media/bbb-4k60-hevc.mp4`
+  （48.7 MB / 9.98 s，gitignore）。`start-bed.ps1 up` 自动装载：ftp/smb 走 media 挂载，
+  sftp `docker cp`。media 目录仍只有用例用到的两个文件（golden.mp4 + 本片）。
+- 用例：`ProtocolRegression#ftp_plays_the_real_4k60_source`——bed 或片源缺席记 device-pending
+  不红（片源 gitignore，`get-media.ps1` 获取）；开起来则钉时长 ~10 s（确保 served 的是真片源），
+  断言出帧持续增长、时钟前进、seek 后仍出帧。**模拟器 4 vCPU 上降级是修复在工作，不是失败**。
+- 实测（2026-12-23，模拟器）：首窗 drawn 0→67 / 2 s（pos 3.89 s，dropped 98）；seek 到 5 s 后
+  drawn 67→93 / 2 s，`degraded=1`——真实 24 Mbps Main10 超出模拟器预算，降级路径接住，
+  画面持续出帧（修复前这种片源就是冻结）。`ProtocolRegression` 全类 **20 run / 19 pass**，
+  唯一非绿仍是 `hls_full_pipeline_like_local` 既有账（基线逐字一致）。
+
 ## 持续解码滞后的可恢复降级（变更 fix-4k-hevc-playback，任务 3.1–3.3）
 
 线程策略（上节）把 4K60 从"不可能"变成"大多数设备可行"，但解码仍可能慢于片源帧率

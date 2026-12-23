@@ -5,9 +5,9 @@
 
 | 容器 | 镜像 | 宿主端口 | 账号 | 片源 |
 | --- | --- | --- | --- | --- |
-| cyplayer-bed-ftp | fauria/vsftpd | 2121（被动 42000–42100） | cyp / cyp-pass | 根下只有 golden.mp4 |
-| cyplayer-bed-sftp | atmoz/sftp:alpine | 2222 | cyp / cyp-pass | /golden.mp4 |
-| cyplayer-bed-smb | dperson/samba | **4445** | cyp / cyp-pass | 共享 `share`（只有 golden.mp4） |
+| cyplayer-bed-ftp | fauria/vsftpd | 2121（被动 42000–42100） | cyp / cyp-pass | 根下只有 golden.mp4（+ 可选真实 4K60 片源） |
+| cyplayer-bed-sftp | atmoz/sftp:alpine | 2222 | cyp / cyp-pass | /golden.mp4（+ 可选真实 4K60 片源） |
+| cyplayer-bed-smb | dperson/samba | **4445** | cyp / cyp-pass | 共享 `share`（只有 golden.mp4，+ 可选真实 4K60 片源） |
 
 - **容器复用，不频繁删除**：`up` 只启动已有容器、缺什么建什么；`down` 只停不删。
   仅当容器自身布局变了（media 目录 / PASV 地址，记录在容器 label 上）或显式 `-Recreate` 才重建。
@@ -27,6 +27,21 @@ pwsh tests/beds/start-bed.ps1 up -PasvAddress 192.168.50.220  # 真机（宿主 
 pwsh tests/beds/start-bed.ps1 down                            # 只停不删，留着复用
 pwsh tests/beds/start-bed.ps1 up -Recreate                    # 显式全量重建（少用）
 ```
+
+## 真实 4K60 片源（可选，gitignore）
+
+`ftp_plays_the_real_4k60_source` 用例要真实编码器输出的 4K60 HEVC（合成阶梯夹具之外的
+真实世界冒烟）。获取：
+
+```powershell
+pwsh tests/beds/get-media.ps1        # 下载 ~328 MB 全片到 scratch + 流拷贝裁前 10 s
+pwsh tests/beds/start-bed.ps1 up     # 装载（ftp/smb 走挂载，sftp docker cp）
+```
+
+- 来源：PlayReady 测试内容的 Big Buck Bunny 明流（HEVC Main10 3840×2160 60fps ~24 Mbps）。
+  **Big Buck Bunny © 2008 Blender Foundation / www.bigbuckbunny.org，CC-BY 3.0**。
+- 产物 `media/bbb-4k60-hevc.mp4`（~49 MB / ~10 s，流拷贝不重编码）；缺席时用例记
+  device-pending 不红。media 目录只放用例用到的文件，别挂整个 rawfile。
 
 脚本内注释记录了三个实测坑（vsftpd 反向 DNS 12 s、fauria 的 local_root、
 atmoz 的 chroot 属主检查），详见 `docs/integration.md` 的协议测试台节。

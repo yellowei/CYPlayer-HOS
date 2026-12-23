@@ -106,6 +106,15 @@ if ($LASTEXITCODE -ne 0) {
   docker cp $dst cyplayer-bed-sftp:/home/cyp/golden.mp4
   docker exec -u 0 cyplayer-bed-sftp sh -c 'chown root:root /home/cyp/golden.mp4; chmod 644 /home/cyp/golden.mp4'
 }
+# The real-footage 4K60 source (tests/beds/get-media.ps1) — optional, served when present.
+$real = Join-Path $media 'bbb-4k60-hevc.mp4'
+if (Test-Path $real) {
+  docker exec cyplayer-bed-sftp test -f /home/cyp/bbb-4k60-hevc.mp4
+  if ($LASTEXITCODE -ne 0) {
+    docker cp $real cyplayer-bed-sftp:/home/cyp/bbb-4k60-hevc.mp4
+    docker exec -u 0 cyplayer-bed-sftp sh -c 'chown root:root /home/cyp/bbb-4k60-hevc.mp4; chmod 644 /home/cyp/bbb-4k60-hevc.mp4'
+  }
+}
 $wantPub = (Get-Content (Join-Path $beds 'keys\sftp_host_ed25519.pub') -Raw).Trim()
 $havePub = [string] (docker exec cyplayer-bed-sftp sh -c 'cat /etc/ssh/ssh_host_ed25519_key.pub 2>/dev/null')
 if ($havePub.Trim() -ne $wantPub) {
