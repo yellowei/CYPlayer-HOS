@@ -1,0 +1,28 @@
+# 协议测试台（谁测谁本地起）
+
+2026-12-23 起的约定：**不再依赖任何固定远端测试机**（原 Mac 台 192.168.50.20 已退役）。
+跑 `ProtocolRegression` 前，测试者在本机用 docker 起三个服务：
+
+| 容器 | 镜像 | 宿主端口 | 账号 | 片源 |
+| --- | --- | --- | --- | --- |
+| cyplayer-bed-ftp | fauria/vsftpd | 2121（被动 42000–42100） | cyp / cyp-pass | 根下 golden.mp4 等 |
+| cyplayer-bed-sftp | atmoz/sftp:alpine | 2222 | cyp / cyp-pass | /golden.mp4 |
+| cyplayer-bed-smb | dperson/samba | **4445** | cyp / cyp-pass | 共享 `share` |
+
+- SMB 用 4445 不用 445：Windows 自身 SMB 服务占着 445；`smbp://` 支持 `host:port`。
+- 片源直接挂仓库夹具目录 `cyplayer/src/ohosTest/resources/rawfile`（只读），无需额外拷贝。
+- SFTP 主机密钥固定为 `keys/sftp_host_ed25519`（一次性测试密钥，非秘密）——
+  `sftp_verify_host_passes_when_the_key_is_known` 的 known_hosts 写死了这把公钥。
+- 模拟器经 `10.0.2.2` 访问宿主；真机走局域网时用宿主的 WLAN 地址重建 FTP
+  （PASV 应答地址必须是客户端可达的地址）。
+
+## 用法
+
+```powershell
+pwsh tests/beds/start-bed.ps1 up                              # 模拟器
+pwsh tests/beds/start-bed.ps1 up -PasvAddress 192.168.50.220  # 真机（宿主 WLAN IP）
+pwsh tests/beds/start-bed.ps1 down
+```
+
+脚本内注释记录了三个实测坑（vsftpd 反向 DNS 12 s、fauria 的 local_root、
+atmoz 的 chroot 属主检查），详见 `docs/integration.md` 的协议测试台节。

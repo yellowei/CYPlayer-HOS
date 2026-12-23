@@ -13,15 +13,10 @@
  *              list, 2026-11-01); this VM's outbound TCP 443 hangs (DNS/ICMP/LAN fine), so the
  *              case is conditional: opens -> full pipeline asserted; network failure -> recorded
  *              device-pending
- *   smbp       the 1.2 share — the bed MOVED to this Mac 2026-11-07 (the Windows box at
- *              192.168.50.208 is off; the Mac is 192.168.50.20).  Share point "share" →
- *              ~/cyplayer-smb-share, fixture test.mp4 (151,666 bytes, staged 2026-11-07).
- *              The password is the TESTER'S (the 1.2 rule: must not be committed) —
- *              it arrives as a pushed file (filesDir/smbp_pass.txt, hdc file send, not in the
- *              repo); the bed's account is mickey (GUI-configured 2026-11-07 — the CLI-created
- *              share points were never published and the CLI-set accounts carry no NTLM hash;
- *              mickey over the LAN answers auth and lists "share").  Without the pushed file
- *              the case runs GUEST (global SMB guest is on)
+ *   smbp       the local docker bed (tests/beds/start-bed.ps1, 2026-12-23 rule: whoever
+ *              runs the suite starts it; the Mac at 192.168.50.20 is retired).  Samba on
+ *              host port 4445 (Windows owns 445), share "share", test credentials
+ *              cyp/cyp-pass — smbp:// carries host:port.
  *   smb://     the old prefix (the BREAKING change) — the demux check answers the
  *              distinguishable error that NAMES smbp:// (the spec's 提示改用) — asserted
  *   RTMP/RTSP  no live server on this box — what IS provable: the protocols are COMPILED IN
@@ -37,8 +32,9 @@ import { MediaOptions, redactUrl } from '@cy/harmonyos-player';
 import native from 'libcyffmpeg.so';
 import { onDevice } from '../shared/InjectionRecorder';
 
-/* How each platform sees the host-side bed (scratch/servers): the emulator reaches it as
- * 10.0.2.2; a real device on the LAN reaches it as the host's WLAN address. */
+/* How each platform sees the host-side bed (tests/beds/start-bed.ps1 — local docker, the
+ * 2026-12-23 rule): the emulator reaches it as 10.0.2.2; a real device on the LAN reaches
+ * it as the host's WLAN address. */
 const BED_HOST = onDevice() ? '192.168.50.220' : '10.0.2.2';
 
 function settle(ms: number): Promise<void> {
@@ -170,7 +166,7 @@ async function realServerCase(url: string, label: string): Promise<string> {
     hilog.info(0xC123, 'cyplayer', '5.2 %{public}s open -> %{public}s', label, probe.msg);
     if (isBedAbsent(probe.msg)) {
       hilog.warn(0xC123, 'cyplayer',
-        '5.2 %{public}s: bed not up — device-pending (start scratch/servers/%{public}s.js)', label, label);
+        '5.2 %{public}s: bed not up — device-pending (tests/beds/start-bed.ps1)', label);
       return '';
     }
     return `open failed: ${probe.msg}`;
@@ -306,21 +302,14 @@ export default function protocolRegressionTest() {
       native.stopVideo();
     })
 
-    it('smbp_plays_with_the_tester_credential_or_records', 0, async () => {
-      const d = abilityDelegatorRegistry.getAbilityDelegator();
-      const ctx = d.getAppContext().getApplicationContext().createModuleContext('cyplayer_test');
-      const pw = ctx.filesDir + '/smbp_pass.txt';
-      if (fs.accessSync(pw) && fs.readTextSync(pw).trim()) {
-        /* The tester-credential path (the 1.2 rule): the pushed file carries the bed account's
-         * password — mickey on this bed (the GUI-configured account; the CLI-set accounts here
-         * carry no NTLM hash — SHA512-PBKDF2 + SRP only, measured 2026-11-07). */
-        expect(await runCase('smbp://mickey:' + fs.readTextSync(pw).trim() + '@192.168.50.20/share/test.mp4', true)).assertEqual('');
-        return;
-      }
-      /* The Mac bed (the 2026-11-07 move): System Settings share point, global SMB guest on —
-       * no credentials.  The name's "or records" half stays for a dead bed; on a live one the
-       * case runs the full pipeline like every other case. */
-      expect(await runCase('smbp://192.168.50.20/share/test.mp4', true)).assertEqual('');
+    it('smbp_plays_over_the_local_bed', 0, async () => {
+      /* The Mac bed (192.168.50.20) is RETIRED (2026-12-23): whoever runs the suite starts
+       * the bed locally — tests/beds/start-bed.ps1.  Samba rides host port 4445 because
+       * Windows' own SMB service owns 445; smbp:// carries host:port (parse_smbp keeps the
+       * port attached and libsmb2 connects to it).  Test credentials only, like ftp/sftp.
+       * Same conditional shape: a connection-class refusal records device-pending. */
+      expect(await realServerCase(`smbp://cyp:cyp-pass@${BED_HOST}:4445/share/golden.mp4`,
+        'smbp')).assertEqual('');
     })
 
     it('old_smb_prefix_names_the_replacement', 0, async () => {
@@ -328,7 +317,7 @@ export default function protocolRegressionTest() {
        * that 提示改用 smbp:// — the demux check, before any round-trip. */
       let msg = '';
       try {
-        native.prepare('smb://192.168.50.20/share/test.mp4', 0);
+        native.prepare(`smb://${BED_HOST}:4445/share/golden.mp4`, 0);
       } catch (e) {
         msg = (e as Error).message;
       }
@@ -574,9 +563,10 @@ export default function protocolRegressionTest() {
       expect(p1 > 500000 ? '' : `dash clock only advanced ${p1} us`).assertEqual('');
     })
 
-    /* Task 5.2 — ftp and sftp against REAL servers, not a closed port.  The bed is the host's
-     * scratch/servers/{ftp-mini.js,sftp.js} (0.0.0.0:2121 and :2222, media/golden.mp4, test
-     * credentials cyp/cyp-pass); the emulator reaches the host as 10.0.2.2.  Same conditional
+    /* Task 5.2 — ftp and sftp against REAL servers, not a closed port.  The bed is the local
+     * docker trio (tests/beds/start-bed.ps1: host 2121 ftp / 2222 sftp / 4445 smbp, media =
+     * the repo's rawfile fixtures, test credentials cyp/cyp-pass); the emulator reaches the
+     * host as 10.0.2.2.  Same conditional
      * shape as https: if the bed is not up the open answers a connection-class error and the
      * case records it as device-pending; if it opens, the full pipeline is asserted — that is
      * the difference between 5.1's "protocol is linked" and 5.2's "transfer actually works". */

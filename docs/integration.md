@@ -811,7 +811,7 @@ DEL-AL20（14 核 arm64，NEON）预期余量更大，数字待设备在线补�
 | --- | --- | --- | --- |
 | cyffmpeg_test | 54 run / 45 pass | Screenshot 2（`rgb_fallback…`/`gl_path_readback…`） | **修复前基线 worktree@`0269e6d` 同样失败**（2/3，逐字相同）——GL 读回既有账在当日模拟器状态下复现，非本变更引入 |
 | | | ProtocolRegression `hls_full_pipeline_like_local` | 修复前基线同样失败（`clock only advanced 120000 us; resume lagged (0 us)`），且与上文既有 HLS 账逐字同形 |
-| | | `smbp_plays…`（errno 4） | 既有账：模拟器到不了 SMB 主机 |
+| | | `smbp_plays…`（errno 4） | 既有账：模拟器到不了 SMB 主机（**同日已解**：Mac 台退役，本地 docker samba 台 4445 端口，见下节） |
 | | | sftp 5 条 + ftp 1 条 | 宿主侧协议测试台没起（2222 无监听；2121 无监听）——**环境，非本变更问题**。见下节：docker 起台后这 6 条全绿 |
 | cyplayer_test | 116 run / 115 pass | ListScene `recycle_cycles_come_back_to_baseline`（FDs grew 124） | 既有 FD 账（上文记录 123，框架每轮留存），非本变更引入 |
 
@@ -823,24 +823,35 @@ StatusContract、Degradation、Playback4K60。**结论：无新增失败。**
 
 那 6 条 sftp/ftp 不是"服务不可用"，是**宿主侧测试台没起**（测试期望：host 2121 = FTP、host 2222 = SFTP，
 账号 `cyp/cyp-pass`，根下 `golden.mp4`；宿主原本在跑的 `cyfb-ftp` 是另一项目的 21 端口/testuser，不是这个台）。
-docker 起台方式（容器名 `cyplayer-ftp-bed2` / `cyplayer-sftp-bed2`，模拟器经 `10.0.2.2` 访问）：
+
+**2026-12-23 起的约定：Mac 台（192.168.50.20）退役，谁跑测试谁在本地用 docker 起台。**
+一键脚本 `tests/beds/start-bed.ps1`（up/down；真机走局域网时 `-PasvAddress <宿主 WLAN IP>`），
+三个容器 `cyplayer-bed-{ftp,sftp,smb}`，片源直接挂仓库夹具目录
+`cyplayer/src/ohosTest/resources/rawfile`（只读），模拟器经 `10.0.2.2` 访问：
 
 - **FTP**：`fauria/vsftpd`，`-p 2121:21 -p 42000-42100:42000-42100`，`FTP_USER=cyp FTP_PASS=cyp-pass
   PASV_ADDRESS=10.0.2.2 PASV_ADDR_RESOLVE=NO REVERSE_LOOKUP_ENABLE=NO`。片源要挂在
   `/home/vsftpd/cyp`（镜像的 `local_root=/home/vsftpd/$USER`），不是 `/home/vsftpd`。
   踩坑：`REVERSE_LOOKUP_ENABLE` 镜像默认 `YES`，反向域名查询每次连接 ~12 s（curl 实测 12.7 s）→ 撞
-  SDK 的 2 s 网络打开上限（"network open timed out after 2000 ms"）；改 `NO` 后 146 ms。
+  SDK 的 2 s 网络打开上限（"network open timed out after 2000 ms"）；改 `NO` 后 ~130 ms。
 - **SFTP**：`atmoz/sftp:alpine cyp:cyp-pass:1001:1001`，`-p 2222:22`。**别把 Windows 绑定目录当 chroot 根**
   （挂载权限 777 → sshd 报 `bad ownership or modes for chroot directory "/home/cyp"`，客户端看到
   `avformat_open_input failed (-12)`）；改为容器起来后 `docker cp` 片源进 `/home/cyp`。主机密钥必须换成
-  `scratch/servers/sftp_host_ed25519(.pub)`（拷到 `/etc/ssh/ssh_host_ed25519_key`、root 600 后重启容器）——
-  测试 `sftp_verify_host_passes_when_the_key_is_known` 的 known_hosts 写死了这把公钥。
-- **SMB**：`smbp` 用例硬编码 `192.168.50.20`（Mac 台），本机不可达；且 Windows 的 445 被系统 SMB 服务占用，
-  docker 无法直接接管——未处理，仍记既有环境账。
+  `tests/beds/keys/sftp_host_ed25519(.pub)`（拷到 `/etc/ssh/ssh_host_ed25519_key`、root 600 后重启容器）——
+  测试 `sftp_verify_host_passes_when_the_key_is_known` 的 known_hosts 写死了这把公钥（一次性测试密钥，非秘密）。
+- **SMB**：`dperson/samba`，**宿主端口 4445**（Windows 自身 SMB 服务占着 445，换端口即可），
+  `-u 'cyp;cyp-pass' -s 'share;/share;yes;yes;no;cyp'`。`smbp://` 支持 `host:port`
+  （`parse_smbp` 保留端口、libsmb2 直连），用例改为
+  `smbp://cyp:cyp-pass@<BED_HOST>:4445/share/golden.mp4`；原"推送口令文件/mickey/guest"分支随 Mac 台一并移除。
 
-复跑 `ProtocolRegression`（模拟器，连跑两次结果一致）：**19 run / 17 pass / 1 failure / 1 error**——
-原 5 条 sftp + 1 条 ftp **全绿**（含 wrong-password 速拒、verifyHost 正反例、注入凭据、ftp/sftp 全管线）；
-剩余两条：`hls_full_pipeline_like_local`（既有账，修复前基线同样失败）与 `smbp_plays…`。
+复跑 `ProtocolRegression`（模拟器）：起 ftp/sftp 两台时 **19 run / 17 pass**（sftp 5 + ftp 1 全绿，
+含 wrong-password 速拒、verifyHost 正反例、注入凭据、全管线）；补起 SMB 台并改用例后
+**19 run / 18 pass / 1 failure**——`smbp_plays_over_the_local_bed` 全管线通过（8.9 s，含暂停/恢复/seek），
+`smb://` 旧前缀提示改用 `smbp://` 依旧绿。**只剩 `hls_full_pipeline_like_local` 一条既有账**
+（修复前基线同样失败，见上）。
+
+三台齐备后全量复跑 cyffmpeg_test：**54 run / 51 pass / 3 failure**——非绿仅剩
+Screenshot 2（GL 读回）与 HLS 1，全部是修复前基线复现过的既有账；协议类环境红清零。
 
 ## 持续解码滞后的可恢复降级（变更 fix-4k-hevc-playback，任务 3.1–3.3）
 

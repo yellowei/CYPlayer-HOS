@@ -49,8 +49,8 @@ PlayerView({ src: url, active: this.vis[i] })
 ## 已知限制（先读这段）
 
 - `ftp://`、`sftp://`、DASH(`.mpd`) 已编译进库（2026-12-13）：`sftp` 走 libssh 0.11.5 + mbedTLS 后端，
-  DASH 走 libxml2 2.12.10。目前验证到"协议在、能起播"这一层（DASH 用手写 MPD + 本地片源跑通；sftp/ftp
-  是连接类错误的编译在证明），**真实服务器上的全流程回归还没做**。
+  DASH 走 libxml2 2.12.10。ftp/sftp/smbp 的全流程回归已对本地 docker 测试台跑通
+  （2026-12-23 起谁测谁本地起台：`tests/beds/start-bed.ps1`，见 `docs/integration.md` 协议测试台节）。
 - **硬解未接**：当前全部走软解。真机上 AVC/HEVC/AV1/VP9 四个解码器都能起来（`hwProbe` 2026-12-06 全
   PASS），但框架不交应用可寻址缓冲，取不到帧——这是平台约束，不是开关没打开；4K 高码率请按软解预算，
   4K AV1 在节拍路径上尤其紧（数字见 `docs/integration.md` 的 dav1d 节）。

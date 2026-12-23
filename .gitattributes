@@ -16,3 +16,6 @@
 # Shell scripts are executed inside WSL: a CRLF shebang or a 'set -o pipefail' with a
 # trailing CR is an immediate hard failure there (measured 2026-12-05, sonic.sh line 7).
 *.sh text eol=lf
+# The sftp bed's host key is read by sshd inside the container: a CRLF checkout makes
+# OpenSSH refuse the key (invalid format).  Byte-exact on checkout, like the goldens.
+tests/beds/keys/* binary
