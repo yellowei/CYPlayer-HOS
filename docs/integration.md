@@ -824,10 +824,12 @@ StatusContract、Degradation、Playback4K60。**结论：无新增失败。**
 那 6 条 sftp/ftp 不是"服务不可用"，是**宿主侧测试台没起**（测试期望：host 2121 = FTP、host 2222 = SFTP，
 账号 `cyp/cyp-pass`，根下 `golden.mp4`；宿主原本在跑的 `cyfb-ftp` 是另一项目的 21 端口/testuser，不是这个台）。
 
-**2026-12-23 起的约定：Mac 台（192.168.50.20）退役，谁跑测试谁在本地用 docker 起台。**
+**2026-12-23 起的约定：Mac 台（192.168.50.20）退役，谁跑测试谁在本地用 docker 起台；
+容器复用不频繁删除（`down` 只停不删，`up` 启动已有容器，仅布局变化或显式 `-Recreate` 才重建）。**
 一键脚本 `tests/beds/start-bed.ps1`（up/down；真机走局域网时 `-PasvAddress <宿主 WLAN IP>`），
-三个容器 `cyplayer-bed-{ftp,sftp,smb}`，片源直接挂仓库夹具目录
-`cyplayer/src/ohosTest/resources/rawfile`（只读），模拟器经 `10.0.2.2` 访问：
+三个容器 `cyplayer-bed-{ftp,sftp,smb}`，模拟器经 `10.0.2.2` 访问。**served 目录要干净**：
+ftp/smb 挂 `tests/beds/media`（脚本从 rawfile 拷入协议用例用到的 golden.mp4，gitignore）——
+曾把整个 rawfile 挂上去，夹具淹没在 ~40 个无关文件里不好找，已改：
 
 - **FTP**：`fauria/vsftpd`，`-p 2121:21 -p 42000-42100:42000-42100`，`FTP_USER=cyp FTP_PASS=cyp-pass
   PASV_ADDRESS=10.0.2.2 PASV_ADDR_RESOLVE=NO REVERSE_LOOKUP_ENABLE=NO`。片源要挂在
