@@ -50,6 +50,8 @@ interface LadderCase {
   label: string;
   minDrawn: number;    /* 0 = record only; the structural assertion otherwise */
   paced: boolean;      /* run the unpaced decode pass too (AV1 10-bit is measured on the clock only) */
+  frames?: number;     /* clip frame count; default 96 (4 s at 24 fps) */
+  fps?: number;        /* source frame rate for the log; default 24 */
 }
 
 const CASES: LadderCase[] = [
@@ -60,6 +62,12 @@ const CASES: LadderCase[] = [
   { file: 'ladder-1080-av1.mp4', label: '1080p AV1', minDrawn: 90, paced: true },
   { file: 'ladder-1080-av1-10bit.mp4', label: '1080p AV1 10-bit', minDrawn: 1, paced: false },
   { file: 'ladder-4k-av1.mp4', label: '4K AV1', minDrawn: 1, paced: true },
+  /* fix-4k-hevc-playback 4.1: the 60 fps rung — 240 frames at 59.94 fps, crf 26 / medium /
+   * bframes=4 (gen.py 60).  Single-thread decode cannot carry it (the pre-fix miss: the
+   * sync budget freezes the picture after ~0.3 s, drawn stays in the tens); 4 frame threads
+   * must clear it with headroom.  200/240 is the structural line, not a benchmark. */
+  { file: 'ladder-4k-h265-60.mp4', label: '4K H.265 60fps', minDrawn: 200, paced: true,
+    frames: 240, fps: 59.94 },
 ];
 
 export default function codecLadderTest() {
@@ -88,7 +96,7 @@ export default function codecLadderTest() {
         native.destroyInstance(h);
         const drawn = st.frames_drawn;
         const dropped = st.frames_dropped;
-        const factor = drawn / CLIP_FRAMES;
+        const factor = drawn / (c.frames ?? CLIP_FRAMES);
         /* The unpaced half: the same file through the decode layer with no clock, timed.  It
          * carries the per-frame checksum (decode.c's comparison field), so it is a floor for
          * raw decode headroom, not a pure decoder benchmark — labelled as such. */
@@ -102,8 +110,8 @@ export default function codecLadderTest() {
         }
         hilog.info(DOMAIN, TAG,
           'CodecLadder %{public}s: drawn %{public}d, dropped %{public}d, position %{public}d us, ' +
-          'real-time x%{public}s of 24 fps over %{public}d ms%{public}s%{public}s',
-          c.label, drawn, dropped, st.position_us, factor.toFixed(3), RUN_MS,
+          'real-time x%{public}s of %{public}s fps over %{public}d ms%{public}s%{public}s',
+          c.label, drawn, dropped, st.position_us, factor.toFixed(3), (c.fps ?? 24).toString(), RUN_MS,
           prepErr === '' ? '' : (', error: ' + prepErr), pass);
         if (c.minDrawn > 0) {
           /* The structural half: a codec with a software decoder must produce frames; the rate
