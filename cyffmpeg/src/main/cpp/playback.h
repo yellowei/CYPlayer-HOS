@@ -16,6 +16,14 @@
  *
  * Pacing: the first frame's pts anchors a CLOCK_MONOTONIC clock; each frame is drawn when its
  * pts comes due.  No audio yet (2.6) — the clock is the video's own.
+ *
+ * Video decode threading (fix-4k-hevc-playback D1): FFmpeg 7.1.5's AVCodecContext.thread_count
+ * DEFAULTS TO 1 — not auto.  prepare_core applies the shared policy in video_threads.h before
+ * avcodec_open2: frame-thread-capable VIDEO decoders get thread_count = clamp(av_cpu_count(),
+ * 1, 4), thread_type = FF_THREAD_FRAME.  The cap is 4, not auto, because a 4K frame-thread
+ * context holds several full-size frames PER thread (14 cores on the phone would multiply
+ * memory for little gain — 4 threads already clear 4K60).  decode.c's decode_stream calls the
+ * same helper; the open log "video decode: threads=N cpu=C WxH" is the evidence.
  */
 #ifndef CYPLAYER_PLAYBACK_H
 #define CYPLAYER_PLAYBACK_H

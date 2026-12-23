@@ -17,6 +17,12 @@
  * No allocation on the queue path: the queue is a fixed array of fixed-size records, so the
  * test exercises the policy and not our bookkeeping (the same rule demux.h states for the
  * probe).  The heap here is the decoder struct itself and swresample's own buffers.
+ *
+ * Video decode threading (fix-4k-hevc-playback D1): the software open below applies
+ * video_threads.h's shared policy — FFmpeg's thread_count default is 1 (not auto); frame-
+ * thread-capable VIDEO decoders get clamp(av_cpu_count(), 1, 4) frame threads, the same
+ * policy as playback.c's prepare_core.  Audio streams opened through this same path are
+ * untouched (the helper is a no-op on them).
  */
 #include "decode.h"
 #include "decode_internal.h"

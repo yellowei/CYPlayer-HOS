@@ -730,6 +730,49 @@ SubtitleGolden 2/2、MultiInstance 6/6、Concurrency 2/2——全绿。真机 DE
 - `Screenshot` 2/3：`5.5 screenshot GL path: center diffs 1024/1024`——GL 读回路径在真机上
   与软件路径不一致，模拟器上过；需要单独查 GPU/驱动读回。
 
+## 视频软解线程策略（变更 fix-4k-hevc-playback，任务 1.1/1.3）
+
+**FFmpeg 7.1.5 的 `AVCodecContext.thread_count` 默认是 1，不是 auto。** 本变更之前两处视频
+软解入口（`playback.c` 的 `prepare_core`、`decode.c` 的 `decode_stream`）都直接
+`avcodec_open2(..., NULL)`，等于全程单线程。4K60 HEVC Main ~26 Mbps 片源单线程只有
+~0.6× 实时，`pace()` 的 100 ms 预算于是永久丢帧——状态 `playing`、进度前进、画面停死。
+
+策略（`video_threads.h`，两处入口共用同一个 helper，不允许漂移）：
+
+- 仅对声明 `AV_CODEC_CAP_FRAME_THREADS` 的**视频**解码器：
+  `thread_count = clamp(av_cpu_count(), 1, 4)`，`thread_type = FF_THREAD_FRAME`（显式）。
+- **上限 4，不用 auto**：4K 帧线程上下文每线程要持有数张全尺寸帧，真机 14 核 / 宿主机 32 核
+  会把内存乘上去，而收益在 4 线程后很小（宿主机 20 s 切片趋势：1 线程 36 fps → 2→67 →
+  4→108 → 8→170 → auto→231；4 线程已稳过 60）。内存吃紧的设备可回落 2。
+- 音频与无帧线程能力的解码器（如 dav1d，`AV_CODEC_CAP_OTHER_THREADS`，自管线程池）不受影响。
+- 打开时落日志 `video decode: threads=N cpu=C WxH`（domain 0xC123 / tag cyplayer），
+  线程选择是证据不是猜测。
+
+对旧结论的两处纠正：
+
+1. 上文「编解码阶梯」一节的 **“4K 60 fps 不可能”是单线程测量下的结论**，只对单线程成立；
+   多线程后 4K H.265 的余量见下表，60 fps 片源的正式回归由本变更任务 4.1/4.2 补。
+2. 既有的 **“4K H.265 ×1.000 实时”记录只覆盖 24 fps 夹具**（4 s / 96 帧），不能读作
+   4K60 的承诺；本节表格同样仍是 24 fps 夹具。
+
+重测（2026-12-23，模拟器 x86_64，`threads=4 cpu=4`，CodecLadder 7/7 绿；
+AudioTrack 2/2、FfMain 3/3 无回归）：
+
+| 素材（24 fps 夹具） | drawn / dropped | 实时倍率 | 无节拍解码（含校验和） | 单线程旧值 |
+| --- | --- | --- | --- | --- |
+| 1080p H.265 | 96 / 0 | ×1.000 | 252 ms ≈ 381.0 fps | ≈169 fps |
+| 1080p VP9 | 96 / 0 | ×1.000 | 388 ms ≈ 247.4 fps | ≈116 fps |
+| 4K H.265 | 96 / 0 | ×1.000 | 738 ms ≈ 130.1 fps | ≈42 fps |
+| 4K VP9 | 96 / 0 | ×1.000 | 1412 ms ≈ 68.0 fps | ≈30 fps |
+| 1080p AV1 8-bit | 96 / 0 | ×1.000 | 852 ms ≈ 112.7 fps | ≈105.5 fps（dav1d 自管线程，不变） |
+| 1080p AV1 10-bit | 96 / 0 | ×1.000 | 未测（只走节拍） | 同左 |
+| 4K AV1 | 63 / 33 | ×0.656 | 3041 ms ≈ 31.6 fps | 53/43 ×0.552（历史区间内，dav1d 不受本策略影响） |
+
+复现命令：`./scripts/build.ps1 test` 后
+`hdc -t 127.0.0.1:5555 shell "aa test -b com.yellowei.player -m cyffmpeg_test -s unittest OpenHarmonyTestRunner -s class CodecLadder -s timeout 300000"`，
+线程日志 `hilog -x -T cyplayer | grep "video decode:"`。真机 DEL-AL20（14 核，预期
+`threads=4 cpu=14`）待设备在线后复测补数。
+
 ## 消费面：动态符号表与 STL 陪跑（任务 2.1）
 
 一个 HAR 被别人装进工程时，它的 `.so` 会被加载进**对方的全局符号作用域**。默认设置下我们
