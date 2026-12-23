@@ -35,6 +35,11 @@ export interface PlaybackStatus {
   position_us: number;
   buffered_us: number;
   duration_us: number;
+  /* fix-4k-hevc-playback D2: optional sync counters — kernel B always fills them (the
+   * native loop's two outcomes); kernel A has no frame counters and answers -1 for both.
+   * Optional keeps every existing consumer object literal source-compatible. */
+  frames_drawn?: number;
+  frames_dropped?: number;
 }
 
 export interface PlayerKernel {

@@ -125,23 +125,29 @@ export function clocks(): ClocksResult {
   return native.clocks();
 }
 
-/* Mirrors the .d.ts — see the note at the top of the file.  Task 3.1's panel status. */
+/* Mirrors the .d.ts — see the note at the top of the file.  Task 3.1's panel status.
+ * fix-4k-hevc-playback D2: the optional sync counters join the mirror — kernel B fills them
+ * on both routes; -1 = not reported.  Optional keeps existing consumer literals compatible. */
 export interface PlaybackStatus {
   position_us: number;
   buffered_us: number;
   duration_us: number;
+  frames_drawn?: number;
+  frames_dropped?: number;
 }
 
 export function playbackStatus(): PlaybackStatus {
   return native.playbackStatus();
 }
 
-/* Task 6.3b interstitial: the same three numbers for ANY instance (the panel and PlayerView need
- * them for registry players — the no-argument twin above only ever answers the default).  The
- * native shape carries the counters too; this narrows to the panel's three. */
+/* Task 6.3b interstitial: the same numbers for ANY instance (the panel and PlayerView need
+ * them for registry players — the no-argument twin above only ever answers the default).
+ * fix-4k-hevc-playback D2: the counters ride along — "playing with zero frames" must be
+ * visible here too, not narrowed away. */
 export function instanceStatus(handle: number): PlaybackStatus {
   const s = native.statusH(handle);
-  return { position_us: s.position_us, buffered_us: s.buffered_us, duration_us: s.duration_us };
+  return { position_us: s.position_us, buffered_us: s.buffered_us, duration_us: s.duration_us,
+           frames_drawn: s.frames_drawn, frames_dropped: s.frames_dropped };
 }
 
 /* Mirrors the .d.ts — see the note at the top of the file.  Task 3.2's gesture verbs. */

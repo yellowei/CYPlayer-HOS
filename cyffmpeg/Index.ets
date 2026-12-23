@@ -117,21 +117,26 @@ export function clocks(): ClocksResult {
   return native.clocks();
 }
 
+/* fix-4k-hevc-playback D2: the optional sync counters — kernel B fills them on both routes;
+ * -1 = not reported.  Kept in step with cyplayer/Index.ets's mirror (one contract). */
 export interface PlaybackStatus {
   position_us: number;
   buffered_us: number;
   duration_us: number;
+  frames_drawn?: number;
+  frames_dropped?: number;
 }
 
 export function playbackStatus(): PlaybackStatus {
   return native.playbackStatus();
 }
 
-/* The same three numbers for ANY instance (the default-instance twin above only ever
- * answers handle 0). */
+/* The same numbers for ANY instance (the default-instance twin above only ever answers
+ * handle 0).  D2: the counters ride along — not narrowed away. */
 export function instanceStatus(handle: number): PlaybackStatus {
   const s = native.statusH(handle);
-  return { position_us: s.position_us, buffered_us: s.buffered_us, duration_us: s.duration_us };
+  return { position_us: s.position_us, buffered_us: s.buffered_us, duration_us: s.duration_us,
+           frames_drawn: s.frames_drawn, frames_dropped: s.frames_dropped };
 }
 
 export function seekTo(targetUs: number): void {

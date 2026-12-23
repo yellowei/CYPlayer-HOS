@@ -245,7 +245,10 @@ export class AVPlayerCore implements PlayerKernel {
     const posMs = this.av ? this.av.currentTime : -1;
     const durMs = this.av ? this.av.duration : -1;
     const pos = posMs >= 0 ? Math.floor(posMs * 1000) : this.survivedPositionUs;
-    return { position_us: pos, buffered_us: pos, duration_us: durMs >= 0 ? Math.floor(durMs * 1000) : -1 };
+    /* fix-4k-hevc-playback D2: kernel A exposes no frame counters — -1 is the contract
+     * ("not supported"), distinct from kernel B's real counts; the time fields are untouched. */
+    return { position_us: pos, buffered_us: pos, duration_us: durMs >= 0 ? Math.floor(durMs * 1000) : -1,
+             frames_drawn: -1, frames_dropped: -1 };
   }
 
   screenshot(): Promise<ScreenshotResult> {

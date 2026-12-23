@@ -123,12 +123,16 @@ export class PlayerCore implements PlayerKernel {
    * reads position/buffered/duration through here instead of the .so (PlayerView's rewiring
    * lands with 3.4; the method is the surface). */
   status(): PlaybackStatus {
+    /* fix-4k-hevc-playback D2: the legacy kernel-B shape carries the counters too — it is
+     * not on the default resolution path, but it must not keep dropping the fields. */
     if (this.handle !== 0) {
       const s = native.statusH(this.handle);
-      return { position_us: s.position_us, buffered_us: s.buffered_us, duration_us: s.duration_us };
+      return { position_us: s.position_us, buffered_us: s.buffered_us, duration_us: s.duration_us,
+               frames_drawn: s.frames_drawn, frames_dropped: s.frames_dropped };
     }
     const s = native.playbackStatus();
-    return { position_us: s.position_us, buffered_us: s.buffered_us, duration_us: s.duration_us };
+    return { position_us: s.position_us, buffered_us: s.buffered_us, duration_us: s.duration_us,
+             frames_drawn: s.frames_drawn, frames_dropped: s.frames_dropped };
   }
 
   /* Task 5.2 (the panel gate's answer): kernel B serves the settings API it has always

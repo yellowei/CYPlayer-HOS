@@ -973,6 +973,7 @@ static napi_value clocks(napi_env env, napi_callback_info info) {
  * one honestly is).  Marshals; the thing under test is playback.c's status read. */
 static napi_value playbackStatus(napi_env env, napi_callback_info info) {
   long long position_us = -1, buffered_us = -1, duration_us = -1;
+  long long drawn = -1, dropped = -1;
   napi_value out;
 
   (void)info;
@@ -981,6 +982,11 @@ static napi_value playbackStatus(napi_env env, napi_callback_info info) {
   set_i64(env, out, "position_us", position_us);
   set_i64(env, out, "buffered_us", buffered_us);
   set_i64(env, out, "duration_us", duration_us);
+  /* fix-4k-hevc-playback D2: the same counters statusH carries — handle 0 resolves to the
+   * legacy default instance, so the legacy route stops hiding "playing with zero frames". */
+  playback_counters_h(0, &drawn, &dropped);
+  set_i64(env, out, "frames_drawn", drawn);
+  set_i64(env, out, "frames_dropped", dropped);
   return out;
 }
 

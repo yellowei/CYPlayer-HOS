@@ -233,6 +233,12 @@ export interface PlaybackStatus {
   position_us: number;
   buffered_us: number;
   duration_us: number;
+  /* fix-4k-hevc-playback D2: the sync counters, same values statusH reports for handle 0 —
+   * "playing with zero frames" must be visible through the public status, not only the
+   * per-instance route.  -1 = no instance / not reported.  (Kept in step with cyffmpeg's
+   * types/libcyffmpeg/Index.d.ts — the two copies are one contract.) */
+  frames_drawn: number;
+  frames_dropped: number;
 }
 
 export function playbackStatus(): PlaybackStatus;
