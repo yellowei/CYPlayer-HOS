@@ -6,6 +6,7 @@ import hwProbeTest from './HwProbe.test';
 import hwDecodeTest from './HwDecode.test';
 import codecLadderTest from './CodecLadder.test';
 import degradationTest from './Degradation.test';
+import playback4k60Test from './Playback4K60.test';
 import renderProbeTest from './RenderProbe.test';
 import audioSpikeTest from './AudioSpike.test';
 import subtitleGoldenTest from './SubtitleGolden.test';
@@ -27,6 +28,7 @@ export default function testsuite() {
   hwDecodeTest();
   codecLadderTest();
   degradationTest();
+  playback4k60Test();
   renderProbeTest();
   audioSpikeTest();
   subtitleGoldenTest();
