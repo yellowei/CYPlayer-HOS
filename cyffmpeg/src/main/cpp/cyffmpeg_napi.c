@@ -320,6 +320,23 @@ static napi_value setForceFallback(napi_env env, napi_callback_info info) {
   return NULL;
 }
 
+/* fix-4k-hevc-playback D3: the degradation level (0 normal / 1 NONREF / 2 BIDIR) — read-only
+ * observability beside the degraded/recovered events, so a test never depends on catching
+ * an event it might have missed. */
+static napi_value isDegraded(napi_env env, napi_callback_info info) {
+  napi_value argv[1], out;
+  size_t argc = 1;
+  int32_t handle = 0;
+
+  if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) != napi_ok || argc < 1) {
+    napi_throw_error(env, NULL, "isDegraded(handle)");
+    return NULL;
+  }
+  napi_get_value_int32(env, argv[0], &handle);
+  napi_get_boolean(env, playback_degraded(handle) > 0, &out);
+  return out;
+}
+
 static napi_value setRenderFlip(napi_env env, napi_callback_info info) {
   napi_value argv[2];
   size_t argc = 2;
@@ -1856,6 +1873,7 @@ static napi_value Init(napi_env env, napi_value exports) {
     { "ffmpegCommand", NULL, ffmpegCommand, NULL, NULL, NULL, napi_default, NULL },
     { "screenshot",   NULL, screenshot,   NULL, NULL, NULL, napi_default, NULL },
     { "setForceFallback", NULL, setForceFallback, NULL, NULL, NULL, napi_default, NULL },
+    { "isDegraded", NULL, isDegraded, NULL, NULL, NULL, napi_default, NULL },
     { "setRenderFlip", NULL, setRenderFlip, NULL, NULL, NULL, napi_default, NULL },
     { "subtitleEvents", NULL, subtitleEvents, NULL, NULL, NULL, napi_default, NULL },
   };

@@ -387,6 +387,10 @@ export function screenshot(handle?: number): Promise<ScreenshotResult>;
  * test's device branch uses it (renderProbe/hwProbe are the same test-surface precedent). */
 export function setForceFallback(handle: number, on: boolean): void;
 
+/* fix-4k-hevc-playback D3: true while the instance is in sustained-lag degradation (skip_frame
+ * shed).  Read-only observability beside the additive 'degraded'/'recovered' events. */
+export function isDegraded(handle: number): boolean;
+
 /* The V-flip switch (not public API — a platform fact, not a feature): 1 mirrors the quad's V
  * axis for GL stacks that keep textbook GL semantics, where the authored quad shows the picture
  * upside down.  Measured 2026-12-02 on the emulator; the DEL-AL20 keeps the authored shape.

@@ -124,6 +124,14 @@ struct playback {
   char shot_err[128];             /* the readback's failure, if any (the JS side throws it) */
   int sub_index;                  /* the live subtitle stream — loop-owned (this thread decodes it) */
   AVCodecContext *sub_avctx;      /* the subtitle decoder, opened on this thread */
+  /* fix-4k-hevc-playback D3: recoverable sustained-lag degradation — ALL of these are
+   * playback-thread-only (the loop owns the decoder; skip_frame is toggled between
+   * receives, never from another thread).  level: 0 = normal, 1 = NONREF, 2 = BIDIR. */
+  int degrade_level;
+  long long late_run_start_us;    /* mono clock of the current consecutive-late run's first drop; 0 = none */
+  int late_run_drops;
+  long long ontime_run_start_us;  /* mono clock of the first on-time draw after the last drop; 0 = none */
+  int ontime_run_drawn;
 };
 
 static struct playback *g_pb;     /* the DEFAULT instance (handle 0) — the legacy entry points
@@ -152,6 +160,11 @@ static void init_defaults(struct playback *p) {
                                   * must not go backwards before the first draw) */
   p->resume_on_play = 0;         /* set by unbind only (the recycle boundary) */
   p->frames_drawn = p->frames_dropped = 0;   /* task 4.4: the counters the spec's criterion reads */
+  p->degrade_level = 0;          /* D3: a new session starts at normal pace */
+  p->late_run_start_us = 0;
+  p->late_run_drops = 0;
+  p->ontime_run_start_us = 0;
+  p->ontime_run_drawn = 0;
   p->seek_us = -1;
   p->track_req = -1;
   p->sub_req = -1;
@@ -452,6 +465,77 @@ static int pace(struct playback *p, long long pts_us, int *have_t0, struct times
   return 1;
 }
 
+/* fix-4k-hevc-playback D3 — recoverable sustained-lag degradation.  The playback loop is the
+ * only owner of the decoder, so the state lives here: when frames stay late past the wall-
+ * clock threshold, STOP DECODING non-reference pictures (skip_frame removes decoder WORK —
+ * dropping already-decoded output forever is what froze the picture while state stayed
+ * "playing").  Enter once per episode, escalate NONREF -> BIDIR if still late (never beyond
+ * reference-independent pictures), recover after a quiet on-time run.  The events are
+ * additive on the existing bridge; counters stay the machine-readable evidence.
+ * Thresholds are internal constants (design D3; settled from measurement, not a public knob). */
+#define DEGRADE_AFTER_US 1000000   /* sustained late for 1 s of wall clock ... */
+#define DEGRADE_MIN_DROPS 12       /* ... and at least this many dropped frames */
+#define RECOVER_AFTER_US 1000000   /* quiet on-time run for 1 s ... */
+#define RECOVER_MIN_DRAWN 8        /* ... with at least this many frames actually drawn */
+
+static long long mono_us(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (long long)ts.tv_sec * 1000000LL + ts.tv_nsec / 1000;
+}
+
+/* One late (dropped) frame, called on the playback thread only. */
+static void degrade_note_late(struct playback *p) {
+  long long now = mono_us();
+
+  p->ontime_run_start_us = 0;
+  p->ontime_run_drawn = 0;
+  if (!p->late_run_start_us)
+    p->late_run_start_us = now;
+  p->late_run_drops++;
+  if (p->paused || p->degrade_level >= 2)
+    return;
+  if (now - p->late_run_start_us < DEGRADE_AFTER_US || p->late_run_drops < DEGRADE_MIN_DROPS)
+    return;
+  if (p->degrade_level == 0) {
+    p->degrade_level = 1;
+    p->avctx->skip_frame = AVDISCARD_NONREF;
+    OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
+                 "decode degraded: level=1 (NONREF) after %{public}d drops in %{public}d us",
+                 p->late_run_drops, (int)(now - p->late_run_start_us));
+    playback_emit_event("degraded", 0, "", 0, 0, p->handle);
+  } else {
+    p->degrade_level = 2;
+    p->avctx->skip_frame = AVDISCARD_BIDIR;
+    OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
+                 "decode degraded: level=2 (BIDIR) — NONREF was not enough");
+  }
+  /* restart the late run: escalation (if any) needs its own sustained-lag evidence */
+  p->late_run_start_us = now;
+  p->late_run_drops = 0;
+}
+
+/* One on-time drawn frame, same thread. */
+static void degrade_note_ontime(struct playback *p) {
+  long long now = mono_us();
+
+  p->late_run_start_us = 0;
+  p->late_run_drops = 0;
+  if (!p->ontime_run_start_us)
+    p->ontime_run_start_us = now;
+  p->ontime_run_drawn++;
+  if (p->degrade_level > 0 &&
+      now - p->ontime_run_start_us >= RECOVER_AFTER_US &&
+      p->ontime_run_drawn >= RECOVER_MIN_DRAWN) {
+    p->degrade_level = 0;
+    p->avctx->skip_frame = AVDISCARD_DEFAULT;
+    OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
+                 "decode recovered: %{public}d on-time frames over %{public}d us",
+                 p->ontime_run_drawn, (int)(now - p->ontime_run_start_us));
+    playback_emit_event("recovered", 0, "", 0, 0, p->handle);
+  }
+}
+
 /* Task 5.5: the renderer calls this right before the swap (render_gles.h's hook) — the back
  * buffer holds the frame just drawn, the frame about to be displayed.  Answer a pending shot
  * here; the JS side's poll (playback_screenshot) takes it.  Runs on the gl thread with the
@@ -506,15 +590,18 @@ static void draw_frame(struct playback *p, struct renderer *r, int *have_t0,
   pts_us = (f->pts == AV_NOPTS_VALUE) ? -1
          : (long long)av_rescale_q(f->pts, p->tb, (AVRational){ 1, 1000000 });
   if (!pace(p, pts_us, have_t0, t0)) {
-    if (!p->stop)
+    if (!p->stop) {
       p->frames_dropped++;   /* task 4.4: the budget's other outcome — counted, so the
                               * degradation stays visible (the spec's 无静默丢帧) */
+      degrade_note_late(p);  /* D3: sustained late -> shed decoder work, not just output */
+    }
     return;   /* dropped: the clock ran more than the budget past this frame */
   }
   if (p->stop)
     return;
   p->frames_drawn++;   /* task 4.4: passed the budget — handed to the screen (the fallback and
                         * headless paths are the same decision, so they count too) */
+  degrade_note_ontime(p);   /* D3: a quiet on-time run is the recovery evidence */
   p->last_drawn_pts = pts_us;   /* the video clock: what the screen is showing */
   if (f->format != AV_PIX_FMT_YUV420P || p->force_fallback) {   /* task 6.2: the hook routes
 	                                                   * yuv420p here too (playback.h) */
@@ -1384,6 +1471,14 @@ void playback_set_force_fallback(int handle, int on) {
   struct playback *p = resolve(handle);
   if (p)
     p->force_fallback = on;
+}
+
+/* fix-4k-hevc-playback D3: the degradation level as observability (0 normal / 1 NONREF /
+ * 2 BIDIR).  Read-only — the loop owns the transitions; tests poll this alongside the
+ * degraded/recovered events so a missed event cannot hide the state. */
+int playback_degraded(int handle) {
+  struct playback *p = resolve(handle);
+  return p ? p->degrade_level : 0;
 }
 
 /* The V-flip switch (playback.h).  Remembered on the instance — the demo asks before the bind —

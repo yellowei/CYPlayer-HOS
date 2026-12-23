@@ -187,6 +187,14 @@ int playback_fallback_active(int handle);
  * The Screenshot test's device branch uses it; the JS bridge's setForceFallback mirrors it. */
 void playback_set_force_fallback(int handle, int on);
 
+/* fix-4k-hevc-playback D3: sustained-lag degradation as observability.  The playback loop
+ * enters when frames stay late past DEGRADE_AFTER_US (1 s) with >= DEGRADE_MIN_DROPS (12)
+ * drops: skip_frame = AVDISCARD_NONREF (escalates to BIDIR if still late), event "degraded";
+ * a quiet on-time run (RECOVER_AFTER_US 1 s, >= RECOVER_MIN_DRAWN 8 draws) restores
+ * AVDISCARD_DEFAULT and emits "recovered".  playback_degraded answers the level (0/1/2);
+ * the counters remain the machine-readable evidence.  No public tuning knob. */
+int playback_degraded(int handle);
+
 /* The V-flip switch (render_gles.h has the measurements): 1 mirrors the quad's V axis, for GL
  * stacks that keep textbook GL semantics — the emulator's passthrough draws the authored quad
  * upside down there.  Remembered per instance, so a call before bind still lands on the
