@@ -54,6 +54,12 @@ PlayerView({ src: url, active: this.vis[i] })
 - **硬解未接**：当前全部走软解。真机上 AVC/HEVC/AV1/VP9 四个解码器都能起来（`hwProbe` 2026-12-06 全
   PASS），但框架不交应用可寻址缓冲，取不到帧——这是平台约束，不是开关没打开；4K 高码率请按软解预算，
   4K AV1 在节拍路径上尤其紧（数字见 `docs/integration.md` 的 dav1d 节）。
+- **4K 软解预算（fix-4k-hevc-playback，2026-12-23）**：视频软解启用受限帧线程
+  （`clamp(核数, 1, 4)`，FFmpeg 默认是单线程）；4K60 HEVC Main 已有回归夹具与播放级测试
+  （修复前单线程冻结在个位数帧，修复后模拟器连续出帧 ×0.858、真机数字待补）。解码持续跟不上时
+  进入可观察、可恢复的降级（`degraded`/`recovered` 事件 + 公共状态里的 `frames_drawn`/`frames_dropped`），
+  不再"进度在走画面停死"。24 fps 的旧 ×1.000 数字只覆盖 24 fps 夹具，别读作 4K60 承诺
+  （详见 `docs/integration.md` 的线程策略与 4K60 回归节）。
 - ABI：分发包只有 `arm64-v8a`。仓库的调试构建另带 `x86_64` 给模拟器，用 `scripts/pack.ps1` 裁掉。
 - 实例上限 8、表面槽 8，超了报 `the surface registry is full`。
 - 兼容 SDK：`compatibleSdkVersion 26.0.0`。

@@ -751,7 +751,7 @@ SubtitleGolden 2/2、MultiInstance 6/6、Concurrency 2/2——全绿。真机 DE
 对旧结论的两处纠正：
 
 1. 上文「编解码阶梯」一节的 **“4K 60 fps 不可能”是单线程测量下的结论**，只对单线程成立；
-   多线程后 4K H.265 的余量见下表，60 fps 片源的正式回归由本变更任务 4.1/4.2 补。
+   多线程后 4K H.265 的余量见下表，60 fps 片源的正式回归见下节「4K60 回归」。
 2. 既有的 **“4K H.265 ×1.000 实时”记录只覆盖 24 fps 夹具**（4 s / 96 帧），不能读作
    4K60 的承诺；本节表格同样仍是 24 fps 夹具。
 
@@ -772,6 +772,36 @@ AudioTrack 2/2、FfMain 3/3 无回归）：
 `hdc -t 127.0.0.1:5555 shell "aa test -b com.yellowei.player -m cyffmpeg_test -s unittest OpenHarmonyTestRunner -s class CodecLadder -s timeout 300000"`，
 线程日志 `hilog -x -T cyplayer | grep "video decode:"`。真机 DEL-AL20（14 核，预期
 `threads=4 cpu=14`）待设备在线后复测补数。
+
+## 4K60 回归：修复前冻结、修复后连续出帧（变更 fix-4k-hevc-playback，任务 4.1/4.2/4.4）
+
+夹具 `ladder-4k-h265-60.mp4`（`tests/ladder/gen.py 60` 生成，0.45 MB 随测试 HAP）：
+3840×2160、**59.94 fps**、240 帧 / 4.004 s、HEVC Main L5.1、crf 26 / medium / bframes 4
+（B 帧 186/240——NONREF 降级有非参考帧可丢；ultrafast 无 B 帧，会让降级测试失效）。
+刻意比 24 fps 夹具重：单线程解码明显低于实时，才能证明修复前的 miss。
+
+**修复前失败复现**（git worktree @ `0269e6d`，即线程策略之前的提交，模拟器）：
+
+| 测法 | 修复前 | 修复后（threads=4 cpu=4） |
+| --- | --- | --- |
+| CodecLadder 60fps 行程（4.5 s 节拍播放） | **drawn 2 / 240，×0.008**，162 丢帧，position 冻结在 16.7 ms | drawn 206 / 240，×0.858，34 丢帧 |
+| 无节拍解码（100 帧含校验和） | 3381 ms ≈ **29.6 fps**（0.49× 实时） | 1579 ms ≈ 63.3 fps |
+| Playback4K60 窗口 0（预热后 500 ms） | **+0，drawn 冻结在 11**——“Playing 但零帧” | +31 |
+
+修复后的播放级数字（`Playback4K60`，模拟器）：预热 600 ms 后六个 500 ms 窗口增量
+**+31/+31/+30/+31/+30/+31**（≈60 fps 满节拍）；seek 到 2.0 s 后位置达 3.02 s（1 s 采样后）、
+drawn 339→400 恢复增长；全程 `isDegraded=false`。结构线：阶梯 drawn ≥ 200/240、
+每窗口正增量（任何 ≥1 s 零帧区间即失败）。
+
+读法：模拟器（4 vCPU x86_64 VM）上 4K60 节拍播放 ×0.858——**连续出帧成立、满帧率贴线**，
+34 丢帧集中在起播管线填充与偶发抖动；这不是 24 fps 夹具那种 ×1.000 的从容。真机
+DEL-AL20（14 核 arm64，NEON）预期余量更大，数字待设备在线补测。FTP 原片源
+（26 Mbps MPEG-TS）的端到端实测属任务 4.3（消费端 CYFileBrowser-HOS），另行记录。
+
+复现：`./scripts/build.ps1 test` 后
+`hdc -t 127.0.0.1:5555 shell "aa test -b com.yellowei.player -m cyffmpeg_test -s unittest OpenHarmonyTestRunner -s class CodecLadder#ladder_4k_h_265_60fps,Playback4K60 -s timeout 300000"`；
+修复前对照用 `git worktree add <dir> 0269e6d` 拷入夹具与测试后同命令（注意
+`Playback4K60` 的 `isDegraded` 断言在修复前代码上不存在，对照副本需去掉该行）。
 
 ## 持续解码滞后的可恢复降级（变更 fix-4k-hevc-playback，任务 3.1–3.3）
 
