@@ -149,6 +149,10 @@ static struct playback *g_default_pending;
  * default instance exists (that one is born in playback_prepare).  New instances inherit it. */
 static int g_pending_flip;
 
+/* fix-4k-hevc-playback 3.2: the test-only video thread cap override (video_threads.h states
+ * the contract; 0 = policy default).  One definition for both open sites. */
+int g_video_threads_test_cap;
+
 /* The loop's sentinels — the struct's zero is 0, and 0 is a real stream index (3.6 measured
  * the cost of forgetting this) — plus the survival-boundary defaults (volume/speed: the spec's
  * list of what lives through unbind starts at these).  Both create and the legacy prepare
@@ -1479,6 +1483,13 @@ void playback_set_force_fallback(int handle, int on) {
 int playback_degraded(int handle) {
   struct playback *p = resolve(handle);
   return p ? p->degrade_level : 0;
+}
+
+/* fix-4k-hevc-playback 3.2 test hook (video_threads.h): cap the NEXT video open's frame
+ * threads.  0 restores the policy default.  Global, not per-instance — thread_count is an
+ * open-time option, and the test sets it while idle (the setForceFallback precedent). */
+void playback_set_video_thread_limit_for_test(int limit) {
+  g_video_threads_test_cap = limit < 0 ? 0 : limit;
 }
 
 /* The V-flip switch (playback.h).  Remembered on the instance — the demo asks before the bind —

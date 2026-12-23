@@ -387,6 +387,11 @@ export function screenshot(handle?: number): Promise<ScreenshotResult>;
  * test's device branch uses it (renderProbe/hwProbe are the same test-surface precedent). */
 export function setForceFallback(handle: number, on: boolean): void;
 
+/* fix-4k-hevc-playback 3.2 TEST HOOK (not public API — the setForceFallback precedent): cap
+ * the NEXT video open's frame threads (0 = policy default), so the D3 degraded path stays
+ * reproducible after the D1 thread fix.  Set while idle; thread_count is an open-time option. */
+export function setVideoThreadLimitForTest(limit: number): void;
+
 /* fix-4k-hevc-playback D3: true while the instance is in sustained-lag degradation (skip_frame
  * shed).  Read-only observability beside the additive 'degraded'/'recovered' events. */
 export function isDegraded(handle: number): boolean;

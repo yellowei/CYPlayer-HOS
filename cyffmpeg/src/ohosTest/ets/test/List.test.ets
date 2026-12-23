@@ -5,6 +5,7 @@ import goldenDecodeTest from './GoldenDecode.test';
 import hwProbeTest from './HwProbe.test';
 import hwDecodeTest from './HwDecode.test';
 import codecLadderTest from './CodecLadder.test';
+import degradationTest from './Degradation.test';
 import renderProbeTest from './RenderProbe.test';
 import audioSpikeTest from './AudioSpike.test';
 import subtitleGoldenTest from './SubtitleGolden.test';
@@ -25,6 +26,7 @@ export default function testsuite() {
   hwProbeTest();
   hwDecodeTest();
   codecLadderTest();
+  degradationTest();
   renderProbeTest();
   audioSpikeTest();
   subtitleGoldenTest();

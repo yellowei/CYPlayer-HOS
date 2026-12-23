@@ -320,6 +320,23 @@ static napi_value setForceFallback(napi_env env, napi_callback_info info) {
   return NULL;
 }
 
+/* fix-4k-hevc-playback 3.2 test hook (playback.h): cap the NEXT video open's frame threads —
+ * reproduces the single-thread lag after the D1 fix so the D3 degraded path is testable.
+ * Test-only, the setForceFallback precedent; 0 restores the policy default. */
+static napi_value setVideoThreadLimitForTest(napi_env env, napi_callback_info info) {
+  napi_value argv[1];
+  size_t argc = 1;
+  int32_t limit = 0;
+
+  if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) != napi_ok || argc < 1) {
+    napi_throw_error(env, NULL, "setVideoThreadLimitForTest(limit)");
+    return NULL;
+  }
+  napi_get_value_int32(env, argv[0], &limit);
+  playback_set_video_thread_limit_for_test(limit);
+  return NULL;
+}
+
 /* fix-4k-hevc-playback D3: the degradation level (0 normal / 1 NONREF / 2 BIDIR) — read-only
  * observability beside the degraded/recovered events, so a test never depends on catching
  * an event it might have missed. */
@@ -1873,6 +1890,7 @@ static napi_value Init(napi_env env, napi_value exports) {
     { "ffmpegCommand", NULL, ffmpegCommand, NULL, NULL, NULL, napi_default, NULL },
     { "screenshot",   NULL, screenshot,   NULL, NULL, NULL, napi_default, NULL },
     { "setForceFallback", NULL, setForceFallback, NULL, NULL, NULL, napi_default, NULL },
+    { "setVideoThreadLimitForTest", NULL, setVideoThreadLimitForTest, NULL, NULL, NULL, napi_default, NULL },
     { "isDegraded", NULL, isDegraded, NULL, NULL, NULL, napi_default, NULL },
     { "setRenderFlip", NULL, setRenderFlip, NULL, NULL, NULL, napi_default, NULL },
     { "subtitleEvents", NULL, subtitleEvents, NULL, NULL, NULL, napi_default, NULL },

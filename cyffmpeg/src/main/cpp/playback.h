@@ -194,6 +194,11 @@ void playback_set_force_fallback(int handle, int on);
  * AVDISCARD_DEFAULT and emits "recovered".  playback_degraded answers the level (0/1/2);
  * the counters remain the machine-readable evidence.  No public tuning knob. */
 int playback_degraded(int handle);
+/* 3.2 TEST HOOK (not public API — the setForceFallback precedent): cap the NEXT video open's
+ * frame threads so the degraded path is reproducible after the thread fix.  0 = policy
+ * default.  The JS bridge's setVideoThreadLimitForTest mirrors it; the HAR surface does not
+ * export it. */
+void playback_set_video_thread_limit_for_test(int limit);
 
 /* The V-flip switch (render_gles.h has the measurements): 1 mirrors the quad's V axis, for GL
  * stacks that keep textbook GL semantics — the emulator's passthrough draws the authored quad

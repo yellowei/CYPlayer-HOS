@@ -30,6 +30,12 @@
 
 #include <hilog/log.h>
 
+/* Test-only cap override (fix-4k-hevc-playback D3 / task 3.2): 0 = the policy default.
+ * DEFINED in playback.c, set through the NAPI hook setVideoThreadLimitForTest BEFORE an
+ * open (thread_count is an open-time option).  Not a public tuning knob — the public HAR
+ * surface does not export it; the .d.ts marks it test-only like setForceFallback. */
+extern int g_video_threads_test_cap;
+
 /* Call after avcodec_parameters_to_context, BEFORE avcodec_open2 — thread_count/type are
  * open-time options.  No-op for audio and for decoders without frame threading. */
 static inline void video_threads_apply(AVCodecContext *ctx, const AVCodec *codec) {
@@ -44,6 +50,8 @@ static inline void video_threads_apply(AVCodecContext *ctx, const AVCodec *codec
 
   cpu = av_cpu_count();
   n = cpu < 1 ? 1 : (cpu > 4 ? 4 : cpu);
+  if (g_video_threads_test_cap > 0 && n > g_video_threads_test_cap)
+    n = g_video_threads_test_cap;
   ctx->thread_count = n;
   ctx->thread_type = FF_THREAD_FRAME;
 
