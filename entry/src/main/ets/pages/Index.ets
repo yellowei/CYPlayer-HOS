@@ -207,6 +207,11 @@ struct Index {
 
   private async protocolRegression(): Promise<void> {
     const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    /* The page's own PlayerView owns the DEFAULT handle (defaultInstance: true) and has the
+     * staged sample open (Prepared) from page start — the legacy playVideo() below would be
+     * refused with "playback already running (the DEFAULT instance is single)".  Stop the view
+     * first: close() → stop → reset → Idle frees native's default slot for the legacy verbs. */
+    this.viewCtrl.stop();
     /* Stage the HLS family (the 2.1 lesson: the master opens its playlists by relative name —
      * staging only the master reports ZERO streams and reads like a demuxer bug). */
     const hls = ['golden.m3u8', 'high.m3u8', 'high0.m4s', 'high1.m4s', 'high2.m4s', 'high3.m4s',
