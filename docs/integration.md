@@ -770,8 +770,24 @@ AudioTrack 2/2、FfMain 3/3 无回归）：
 
 复现命令：`./scripts/build.ps1 test` 后
 `hdc -t 127.0.0.1:5555 shell "aa test -b com.yellowei.player -m cyffmpeg_test -s unittest OpenHarmonyTestRunner -s class CodecLadder -s timeout 300000"`，
-线程日志 `hilog -x -T cyplayer | grep "video decode:"`。真机 DEL-AL20（14 核，预期
-`threads=4 cpu=14`）待设备在线后复测补数。
+线程日志 `hilog -x -T cyplayer | grep "video decode:"`。
+
+**真机 DEL-AL20 复测（2026-12-23，`threads=4 cpu=9`，CodecLadder 8/8 绿）：**
+
+| 素材（真机 arm64，24 fps 夹具） | drawn / dropped | 实时倍率 | 无节拍解码（含校验和） |
+| --- | --- | --- | --- |
+| 1080p H.265 | 96 / 0 | ×1.000 | 158 ms ≈ 607.6 fps |
+| 1080p VP9 | 96 / 0 | ×1.000 | 192 ms ≈ 500.0 fps |
+| 4K H.265 | 96 / 0 | ×1.000 | 547 ms ≈ 175.5 fps |
+| 4K VP9 | 96 / 0 | ×1.000 | 567 ms ≈ 169.3 fps |
+| 1080p AV1 8-bit | 96 / 0 | ×1.000 | 247 ms ≈ 388.7 fps |
+| 1080p AV1 10-bit | 96 / 0 | ×1.000 | 未测（只走节拍） |
+| 4K AV1 | 95 / 1 | ×0.990 | 880 ms ≈ 109.1 fps |
+| 4K H.265 60 fps | **240 / 240，0 丢** | **×1.000** | 100 帧 888 ms ≈ 112.6 fps（cap 100，含校验和） |
+
+打开日志实测 `video decode: threads=4 cpu=9 3840x2160`（`av_cpu_count()` 在这台机上回 9，
+上限 4 生效）。对照 2026-12-05 真机记录：4K AV1 当时 68–81/96 ×0.71–0.84，这次 95/1 ×0.990
+（dav1d 自管线程不受策略影响，属于历史区间内偏好的那端）。
 
 ## 4K60 回归：修复前冻结、修复后连续出帧（变更 fix-4k-hevc-playback，任务 4.1/4.2/4.4）
 
@@ -795,7 +811,8 @@ drawn 339→400 恢复增长；全程 `isDegraded=false`。结构线：阶梯 dr
 
 读法：模拟器（4 vCPU x86_64 VM）上 4K60 节拍播放 ×0.858——**连续出帧成立、满帧率贴线**，
 34 丢帧集中在起播管线填充与偶发抖动；这不是 24 fps 夹具那种 ×1.000 的从容。真机
-DEL-AL20（14 核 arm64，NEON）预期余量更大，数字待设备在线补测。FTP 原片源
+DEL-AL20 的数字见下节「真机 DEL-AL20 复测」：4K60 阶梯 240/240、0 丢、×1.000，
+Playback4K60 六个窗口各 +30 帧——比模拟器从容得多。FTP 原片源
 （26 Mbps MPEG-TS）的端到端实测属任务 4.3（消费端 CYFileBrowser-HOS），另行记录。
 
 复现：`./scripts/build.ps1 test` 后
@@ -817,7 +834,43 @@ DEL-AL20（14 核 arm64，NEON）预期余量更大，数字待设备在线补�
 
 本变更直接相关的类全绿：CodecLadder（含 60fps 行程）、AudioTrack、FfMain、
 StatusContract、Degradation、Playback4K60。**结论：无新增失败。**
-真机受影响类（CodecLadder/FfMain/AudioTrack/并发与回收）待 DEL-AL20 在线补跑。
+真机受影响类 2026-12-23 已补跑，见下节。
+
+### 真机 DEL-AL20 复测：4.1 / 4.2 / 4.4 / 5.1（2026-12-23）
+
+设备 DEL-AL20（`5QV0225B26000922`，API 26，arm64-v8a，`av_cpu_count()=9`，日志
+`video decode: threads=4 cpu=9 3840x2160`）；测试 HAP 来自 `./scripts/build.ps1 test`，
+提交 **4585b3b**（本轮的三个真机测试适配，见文末）。协议台 `-PasvAddress 192.168.50.220`
+（真机走 LAN，`BED_HOST=192.168.50.220`）。
+
+| 类（任务） | 真机结果 | 数字 / 归因 |
+| --- | --- | --- |
+| `CodecLadder`（1.1 / 4.1） | **8/8 绿** | 4K60 HEVC **drawn 240/240、dropped 0、×1.000、position 3.90 s**；无节拍解码 100 帧 888 ms ≈ 112.6 fps；其余 7 档见「视频软解线程策略」真机表 |
+| `Playback4K60`（4.2） | **1/1 绿** | 预热后 6 个 500 ms 窗口各 **+30 帧**（drawn 62→212，= 60 fps 满节拍）；seek 到 2 s 后 drawn 330→390、position 2.94 s、最小窗口增量 30 |
+| `Degradation`（4.4） | **2/2 绿** | 正常路径 drawn 205、dropped 0、`degraded=no`；限 1 线程路径在这台机上 **1 帧线程就跑了满实时（drawn 240/240、dropped 0、pos 3.95 s）** → 注入的滞后前提不可达，按记录通过（分支要求满帧零丢才放行，否则照旧红）；降级/恢复契约仍由模拟器覆盖：1250 ms 进 NONREF、2 s 窗 drawn 4→15、1.08 s 恢复（`degraded,recovered`） |
+| `ProtocolRegression`（4.3 的播放器侧替身） | **20 / 19 过** | 真实 4K60（`bbb-4k60-hevc.mp4`，Main10 24 Mbps，FTP@192.168.50.220）：首 2 s drawn 74→195（≈60 fps）、dropped 0、`degraded=0`、pos 3.29 s；seek 5 s 后 drawn 195→228、pos 5.88 s、`degraded=1`（seek 后 1 s 内 44 丢 → level=1 NONREF，仍持续出帧）；唯一红是既有 `hls_full_pipeline_like_local`（与模拟器同文） |
+| `AudioTrack`（5.1） | 1/2 | 既有真机账：`live_track_switch_keeps_the_audio_clock_moving`（时钟不续，2026-11-07 设备级 live reconfiguration 既有红） |
+| `FfMain`（5.1） | **3/3 绿**（修后） | 修前 2/3：`fifty_rounds…` 第 1 轮 `clocks().video_us > 0` 在 250 ms 预热 + 一次快抓帧后仍为 0（真机抓帧 36 ms，首个 tick 还没落地）——竞态；改为 3 s 有界轮询首个 tick 后 3/3（该次日志实测 0 ms 已 tick），模拟器同改后 3/3 |
+| `Concurrency` / `MultiInstance`（5.1） | **2/2、7/7 绿** | |
+| `ListScene`（5.1） | 0/1 | 既有真机账：`recycle_cycles_come_back_to_baseline` RSS 100 轮涨 **396 MB**（同上文 2026-11-07 的 9–25 MB 同一条 RSS 断言，数值更大；与模拟器的 FD 断言不是同一条） |
+
+真机测试适配（提交 4585b3b，三条都是**测试自身在真机上的毛病**，不改产品代码）：
+
+1. cyffmpeg 的 `CodecLadder` / `ProtocolRegression` / `Screenshot` 写死了
+   `createModuleContext('cyplayer_test')`——`cyffmpeg_test` 模块里没有 `cyplayer_test`
+   （之前能过是因为设备上碰巧还装着旧的 cyplayer_test 模块；干净安装单测时 stage() 直接
+   "Invalid input parameter"）。改为取 `-m` 参数（与其它文件一致，缺省 `cyffmpeg_test`）。
+2. `Degradation` 的降级注入前提（限 1 线程 → 超时）只在 4 vCPU 模拟器成立；真机 1 帧线程
+   就跑满 4K60 实时 → 不降级才是正确行为。加「满帧零丢即记录通过」分支。
+3. `FfMain` 五十轮抓帧：真机抓帧太快，第 1 轮时钟断言先于首个 tick；第 1 轮改为 3 s 有界
+   轮询（后续轮次照旧直接断言）。
+
+真机复跑命令（`-t 5QV0225B26000922`；cyffmpeg 类用 `-m cyffmpeg_test`，cyplayer 类用
+`-m cyplayer_test`）：
+`aa test -b com.yellowei.player -m cyffmpeg_test -s unittest OpenHarmonyTestRunner -s class CodecLadder -s timeout 240000`
+（`Playback4K60` / `Degradation` / `AudioTrack` / `ProtocolRegression` 同形；cyplayer 侧
+`FfMain` / `Concurrency` / `MultiInstance` / `ListScene` 把 `-m` 换成 `cyplayer_test`）。
+逐套日志在 `scratch/real4k/`（gitignore）。
 
 ### 协议测试台用 docker 补起后 ProtocolRegression 复跑（同日补记）
 

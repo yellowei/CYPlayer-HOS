@@ -56,7 +56,8 @@ PlayerView({ src: url, active: this.vis[i] })
   4K AV1 在节拍路径上尤其紧（数字见 `docs/integration.md` 的 dav1d 节）。
 - **4K 软解预算（fix-4k-hevc-playback，2026-12-23）**：视频软解启用受限帧线程
   （`clamp(核数, 1, 4)`，FFmpeg 默认是单线程）；4K60 HEVC Main 已有回归夹具与播放级测试
-  （修复前单线程冻结在个位数帧，修复后模拟器连续出帧 ×0.858、真机数字待补）。解码持续跟不上时
+  （修复前单线程冻结在个位数帧，修复后模拟器连续出帧 ×0.858；真机 DEL-AL20 实测 240/240 满帧、0 丢、
+  ×1.000）。解码持续跟不上时
   进入可观察、可恢复的降级（`degraded`/`recovered` 事件 + 公共状态里的 `frames_drawn`/`frames_dropped`），
   不再"进度在走画面停死"。24 fps 的旧 ×1.000 数字只覆盖 24 fps 夹具，别读作 4K60 承诺
   （详见 `docs/integration.md` 的线程策略与 4K60 回归节）。
