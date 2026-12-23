@@ -9,9 +9,11 @@
 # what is missing; `down` STOPS them, never removes.  A container is recreated only when its
 # own layout changed (media dir or PASV address, tracked as container labels) or -Recreate.
 #
-# The served media dir is tests/beds/media — ONLY the fixtures the protocol cases open
-# (golden.mp4), copied from the repo's rawfile.  Mounting the whole rawfile buried the
-# fixture among ~40 unrelated files (the "hard to find" complaint); don't do that again.
+# The served media dir is tests/beds/media — ONLY the fixtures the protocol cases open:
+# golden.mp4 (the script's copy from rawfile, untracked) and bbb-4k60-hevc.mp4 (the real
+# 4K60 source, COMMITTED — test resources <=100 MB live in git, 2026-12-23 rule).
+# Mounting the whole rawfile buried the fixture among ~40 unrelated files (the "hard to
+# find" complaint); don't do that again.
 #
 # SMB rides 4445, NOT 445: Windows' own SMB service owns 445 and cannot be displaced;
 # smbp:// carries host:port (parse_smbp keeps the port attached, libsmb2 connects to it).
@@ -106,7 +108,7 @@ if ($LASTEXITCODE -ne 0) {
   docker cp $dst cyplayer-bed-sftp:/home/cyp/golden.mp4
   docker exec -u 0 cyplayer-bed-sftp sh -c 'chown root:root /home/cyp/golden.mp4; chmod 644 /home/cyp/golden.mp4'
 }
-# The real-footage 4K60 source (tests/beds/get-media.ps1) — optional, served when present.
+# The real-footage 4K60 source — committed (<=100 MB rule); get-media.ps1 only regenerates it.
 $real = Join-Path $media 'bbb-4k60-hevc.mp4'
 if (Test-Path $real) {
   docker exec cyplayer-bed-sftp test -f /home/cyp/bbb-4k60-hevc.mp4

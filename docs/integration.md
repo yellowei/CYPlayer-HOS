@@ -866,13 +866,15 @@ test-videos.co.uk 的 H.265 档现最高 1080p（2160 直链已 404）；bbb3d �
 - 来源：`https://test.playready.microsoft.com/media/profficialsite/bbb-3840x2160-cfg02-frag-24mbps.mp4`
   （343 587 771 字节，120.1 s；**HEVC Main 10，3840×2160，60/1 fps，yuv420p10le**，PyAV 实测）。
   Big Buck Bunny © 2008 Blender Foundation / www.bigbuckbunny.org，**CC-BY 3.0**。
-- 落地：`tests/beds/get-media.ps1` 下载全片到 scratch（gitignore），`tests/beds/trim4k60.py`
-  **流拷贝**裁前 ~10 s（不重编码，保留真实编码参数）→ `tests/beds/media/bbb-4k60-hevc.mp4`
-  （48.7 MB / 9.98 s，gitignore）。`start-bed.ps1 up` 自动装载：ftp/smb 走 media 挂载，
-  sftp `docker cp`。media 目录仍只有用例用到的两个文件（golden.mp4 + 本片）。
-- 用例：`ProtocolRegression#ftp_plays_the_real_4k60_source`——bed 或片源缺席记 device-pending
-  不红（片源 gitignore，`get-media.ps1` 获取）；开起来则钉时长 ~10 s（确保 served 的是真片源），
-  断言出帧持续增长、时钟前进、seek 后仍出帧。**模拟器 4 vCPU 上降级是修复在工作，不是失败**。
+- 落地：`tests/beds/media/bbb-4k60-hevc.mp4`（48.7 MB / 9.98 s，流拷贝不重编码，保留真实
+  编码参数）**已提交到 git**——≤100 MB 的测试资源入库（2026-12-23 约定），新克隆起台即用。
+  溯源/重新生成走 `tests/beds/get-media.ps1 -Force`（下载全片到 scratch，gitignore）+
+  `tests/beds/trim4k60.py`（PyAV 流拷贝裁前 ~10 s）。`start-bed.ps1 up` 自动装载：
+  ftp/smb 走 media 挂载，sftp `docker cp`。media 目录仍只有用例用到的两个文件
+  （golden.mp4 脚本拷入 + 本片入库）。
+- 用例：`ProtocolRegression#ftp_plays_the_real_4k60_source`——bed 没起记 device-pending
+  不红；开起来则钉时长 ~10 s（确保 served 的是真片源），断言出帧持续增长、时钟前进、
+  seek 后仍出帧。**模拟器 4 vCPU 上降级是修复在工作，不是失败**。
 - 实测（2026-12-23，模拟器）：首窗 drawn 0→67 / 2 s（pos 3.89 s，dropped 98）；seek 到 5 s 后
   drawn 67→93 / 2 s，`degraded=1`——真实 24 Mbps Main10 超出模拟器预算，降级路径接住，
   画面持续出帧（修复前这种片源就是冻结）。`ProtocolRegression` 全类 **20 run / 19 pass**，

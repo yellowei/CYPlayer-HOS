@@ -52,5 +52,7 @@ cyplayer/src/main/resources/rawfile/licenses/
 # OpenSpec planning/spec archive lives on this machine only (2026-12-22); untracked on purpose.
 /openspec/
 
-# protocol bed's served media (assembled from rawfile by tests/beds/start-bed.ps1)
-tests/beds/media/
+# protocol bed's served media: golden.mp4 is the script's copy from rawfile (regenerated,
+# untracked); real test sources <=100 MB ARE committed (2026-12-23 rule) — bbb-4k60-hevc.mp4
+# (48.7 MB) lives in git so the bed works on a fresh clone without get-media.ps1.
+tests/beds/media/golden.mp4

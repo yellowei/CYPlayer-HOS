@@ -580,13 +580,13 @@ export default function protocolRegressionTest() {
 
     /* The player-side REAL-footage 4K60 HEVC source (fix-4k-hevc-playback): Big Buck Bunny,
      * (c) Blender Foundation CC-BY 3.0, the PlayReady clear stream — Main10 3840x2160 60fps
-     * ~24 Mbps, trimmed to ~10 s by stream copy (tests/beds/get-media.ps1).  The synthetic
-     * ladder rung is the deterministic regression; this is real encoder output at the bitrate
-     * class the consumer FTP sample proved single-thread cannot carry.  Media is gitignored:
-     * absent bed OR absent media records, not fails (the strict protocol verdicts live in the
-     * golden.mp4 cases above).  On 4 emulator vCPUs the clip may run degraded — that is the
-     * fix working, not a failure; what must hold is that frames keep being drawn and seeking
-     * still lands. */
+     * ~24 Mbps, trimmed to ~10 s by stream copy and COMMITTED (tests/beds/media, <=100 MB
+     * rule; get-media.ps1 regenerates).  The synthetic ladder rung is the deterministic
+     * regression; this is real encoder output at the bitrate class the consumer FTP sample
+     * proved single-thread cannot carry.  Bed down records, not fails (the strict protocol
+     * verdicts live in the golden.mp4 cases above).  On 4 emulator vCPUs the clip may run
+     * degraded — that is the fix working, not a failure; what must hold is that frames keep
+     * being drawn and seeking still lands. */
     it('ftp_plays_the_real_4k60_source', 0, async () => {
       const url = `ftp://cyp:cyp-pass@${BED_HOST}:2121/bbb-4k60-hevc.mp4`;
       const probe = await prepareAsyncProbe(url);

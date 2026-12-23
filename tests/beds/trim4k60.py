@@ -3,7 +3,8 @@
 
 Input : scratch/bbb-4k60-hevc-full.mp4  (Big Buck Bunny, (c) Blender Foundation, CC-BY 3.0;
         the PlayReady clear test stream: HEVC Main10 3840x2160 60fps ~24 Mbps, ~328 MB)
-Output: tests/beds/media/bbb-4k60-hevc.mp4 (~30 MB — the bed serves this, gitignored)
+Output: tests/beds/media/bbb-4k60-hevc.mp4 (~49 MB — COMMITTED: test resources <=100 MB
+        live in git, 2026-12-23 rule; this script regenerates it via get-media.ps1 -Force)
 
 The point is REAL encoder output (real motion, real B-pyramid, real bitrate) at the class
 the consumer FTP sample proved single-thread cannot carry — the synthetic ladder rung stays
