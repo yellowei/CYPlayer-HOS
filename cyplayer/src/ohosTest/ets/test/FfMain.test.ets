@@ -79,6 +79,20 @@ function settle(ms: number): Promise<void> {
   return new Promise<void>((resolve) => setTimeout(() => resolve(), ms));
 }
 
+/* Wait for the freshly-armed pipeline's first clock tick — bounded.  Measured on DEL-AL20
+ * (2026-12-23): with 4 frame threads the first tick can land after the first grab has
+ * already returned, so a single check right after the grab raced the pipeline's start.
+ * Returns the ms waited, or -1 if the clock never ticked inside the bound. */
+async function waitClock(boundMs: number): Promise<number> {
+  const t0 = Date.now();
+  while (Date.now() - t0 < boundMs) {
+    if (clocks().video_us > 0)
+      return Date.now() - t0;
+    await settle(20);
+  }
+  return -1;
+}
+
 export default function ffmainTest() {
   describe('FfMain', () => {
     beforeAll(() => {
@@ -124,8 +138,17 @@ export default function ffmainTest() {
         }
         /* The pipeline is alive: pacing runs headless (playback.c's note), so a dead
          * pipeline shows as a stuck clock.  Checked before the re-arm, while the
-         * playback thread that has been running since the last arm is still up. */
-        expect(clocks().video_us > 0).assertTrue();
+         * playback thread that has been running since the last arm is still up.
+         * Round 1 polls (the first tick races the fast grab, see waitClock); later rounds
+         * reuse that proof — the clock has no way to go back to zero. */
+        if (round === 1) {
+          const waited = await waitClock(3000);
+          hilog.info(0xC123, 'cyplayer', 'ffmain stress: first video clock tick %{public}d ms after grab 1',
+            waited);
+          expect(waited >= 0 ? '' : 'video clock never ticked within 3 s of grab 1').assertEqual('');
+        } else {
+          expect(clocks().video_us > 0).assertTrue();
+        }
         if (round % 10 === 0) {
           expect(p.stop()).assertTrue();
           expect(p.reset()).assertTrue();   /* Stopped -> Idle; prepare needs Idle */

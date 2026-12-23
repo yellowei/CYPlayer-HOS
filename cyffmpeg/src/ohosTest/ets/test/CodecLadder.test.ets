@@ -36,7 +36,7 @@ function settle(ms: number): Promise<void> {
  * measured trap). */
 async function stage(name: string): Promise<string> {
   const d = abilityDelegatorRegistry.getAbilityDelegator();
-  const ctx = d.getAppContext().getApplicationContext().createModuleContext('cyplayer_test');
+  const ctx = d.getAppContext().getApplicationContext().createModuleContext(abilityDelegatorRegistry.getArguments().parameters['-m'] ?? 'cyffmpeg_test');
   const data = ctx.resourceManager.getRawFileContentSync(name);
   const path = ctx.filesDir + '/' + name;
   const file = fs.openSync(path, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);

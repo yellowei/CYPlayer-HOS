@@ -67,7 +67,7 @@ async function waitFor(fn: () => boolean, ms: number): Promise<boolean> {
 
 async function stage(name: string): Promise<string> {
   const d = abilityDelegatorRegistry.getAbilityDelegator();
-  const ctx = d.getAppContext().getApplicationContext().createModuleContext('cyplayer_test');
+  const ctx = d.getAppContext().getApplicationContext().createModuleContext(abilityDelegatorRegistry.getArguments().parameters['-m'] ?? 'cyffmpeg_test');
   const data = ctx.resourceManager.getRawFileContentSync(name);
   const path = ctx.filesDir + '/' + name;
   const file = fs.openSync(path, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
@@ -100,7 +100,7 @@ function referenceRgba(name: string): Uint8Array {
    * the sandbox mount view is the app's; the 2.1 lesson).  Made on the host with the
    * reference tool, commands in the header note. */
   const d = abilityDelegatorRegistry.getAbilityDelegator();
-  const ctx = d.getAppContext().getApplicationContext().createModuleContext('cyplayer_test');
+  const ctx = d.getAppContext().getApplicationContext().createModuleContext(abilityDelegatorRegistry.getArguments().parameters['-m'] ?? 'cyffmpeg_test');
   return ctx.resourceManager.getRawFileContentSync(name);
 }
 
@@ -158,7 +158,7 @@ export default function screenshotTest() {
        * tool's own extraction of the same fixture.  This is the spec's 一致 in its
        * assertable form on this emulator. */
       const d = abilityDelegatorRegistry.getAbilityDelegator();
-      const ctx = d.getAppContext().getApplicationContext().createModuleContext('cyplayer_test');
+      const ctx = d.getAppContext().getApplicationContext().createModuleContext(abilityDelegatorRegistry.getArguments().parameters['-m'] ?? 'cyffmpeg_test');
       const path = await stage('rgbmov.mov');   /* the sandbox copy — for the native side */
       const want = referenceRgba('ref_rgbmov_rgba.bin');   /* the reference tool's frame 0 */
 
@@ -198,7 +198,7 @@ export default function screenshotTest() {
        * against the reference (the garbled-testsrc caveat keeps the full frame a record
        * until a real device). */
       const d = abilityDelegatorRegistry.getAbilityDelegator();
-      const ctx = d.getAppContext().getApplicationContext().createModuleContext('cyplayer_test');
+      const ctx = d.getAppContext().getApplicationContext().createModuleContext(abilityDelegatorRegistry.getArguments().parameters['-m'] ?? 'cyffmpeg_test');
       const path = await stage('golden.mp4');   /* the sandbox copy — for the native side */
       const want = referenceRgba('ref_golden_rgba.bin');   /* the reference tool's frame 0 */
 

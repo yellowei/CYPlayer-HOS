@@ -102,7 +102,7 @@ async function prepareAsyncProbe(url: string, opts?: MediaOptions,
  * measured trap). */
 async function stage(name: string): Promise<string> {
   const d = abilityDelegatorRegistry.getAbilityDelegator();
-  const ctx = d.getAppContext().getApplicationContext().createModuleContext('cyplayer_test');
+  const ctx = d.getAppContext().getApplicationContext().createModuleContext(abilityDelegatorRegistry.getArguments().parameters['-m'] ?? 'cyffmpeg_test');
   const data = ctx.resourceManager.getRawFileContentSync(name);
   const path = ctx.filesDir + '/' + name;
   const file = fs.openSync(path, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
@@ -254,7 +254,7 @@ export default function protocolRegressionTest() {
 
     it('local_full_pipeline', 0, async () => {
       const d = abilityDelegatorRegistry.getAbilityDelegator();
-      const ctx = d.getAppContext().getApplicationContext().createModuleContext('cyplayer_test');
+      const ctx = d.getAppContext().getApplicationContext().createModuleContext(abilityDelegatorRegistry.getArguments().parameters['-m'] ?? 'cyffmpeg_test');
       expect(await runCase(ctx.filesDir + '/golden.mp4', false)).assertEqual('');
     })
 
@@ -262,7 +262,7 @@ export default function protocolRegressionTest() {
       /* The spec's HLS scenario: 正常起播、seek、暂停,行为与本地片源一致 — same case function,
        * same thresholds (the family is local, so net=false). */
       const d = abilityDelegatorRegistry.getAbilityDelegator();
-      const ctx = d.getAppContext().getApplicationContext().createModuleContext('cyplayer_test');
+      const ctx = d.getAppContext().getApplicationContext().createModuleContext(abilityDelegatorRegistry.getArguments().parameters['-m'] ?? 'cyffmpeg_test');
       expect(await runCase(ctx.filesDir + '/golden.m3u8', false)).assertEqual('');
     })
 
@@ -380,7 +380,7 @@ export default function protocolRegressionTest() {
      * staging already put in filesDir — the dash demuxer's single-file path. */
     it('dash_mpd_opens_and_plays', 0, async () => {
       const d = abilityDelegatorRegistry.getAbilityDelegator();
-      const ctx = d.getAppContext().getApplicationContext().createModuleContext('cyplayer_test');
+      const ctx = d.getAppContext().getApplicationContext().createModuleContext(abilityDelegatorRegistry.getArguments().parameters['-m'] ?? 'cyffmpeg_test');
       const mpd = ctx.filesDir + '/golden.mpd';
       const xml = '<?xml version="1.0" encoding="utf-8"?>\n' +
         '<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" ' +
@@ -501,7 +501,7 @@ export default function protocolRegressionTest() {
         return;
       }
       const d = abilityDelegatorRegistry.getAbilityDelegator();
-      const ctx = d.getAppContext().getApplicationContext().createModuleContext('cyplayer_test');
+      const ctx = d.getAppContext().getApplicationContext().createModuleContext(abilityDelegatorRegistry.getArguments().parameters['-m'] ?? 'cyffmpeg_test');
       const known = ctx.filesDir + '/known_hosts';
       const key = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPn02OkMldoA93WcfC5xHG2AE2aj/b2hgIEzWGKGHB7G';
       const f = fs.openSync(known, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
@@ -535,7 +535,7 @@ export default function protocolRegressionTest() {
      * segment machinery — fetch init, fetch N chunks, keep the clock. */
     it('dash_multi_segment_mpd_muxed_then_played', 0, async () => {
       const d = abilityDelegatorRegistry.getAbilityDelegator();
-      const ctx = d.getAppContext().getApplicationContext().createModuleContext('cyplayer_test');
+      const ctx = d.getAppContext().getApplicationContext().createModuleContext(abilityDelegatorRegistry.getArguments().parameters['-m'] ?? 'cyffmpeg_test');
       const mpd = ctx.filesDir + '/dash-out.mpd';
       const rc = await ffmpegCommand(['ffmpeg', '-y', '-i', ctx.filesDir + '/golden.mp4',
         '-c', 'copy', '-f', 'dash', '-seg_duration', '2', mpd]);
