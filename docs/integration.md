@@ -803,6 +803,22 @@ DEL-AL20（14 核 arm64，NEON）预期余量更大，数字待设备在线补�
 修复前对照用 `git worktree add <dir> 0269e6d` 拷入夹具与测试后同命令（注意
 `Playback4K60` 的 `isDegraded` 断言在修复前代码上不存在，对照副本需去掉该行）。
 
+### 收口全量回归（fix-4k-hevc-playback 任务 5.1，2026-12-23，模拟器）
+
+两个测试模块全量（`-s timeout 240000`，屏 awake）：
+
+| 模块 | 跑数 | 非绿 | 归因 |
+| --- | --- | --- | --- |
+| cyffmpeg_test | 54 run / 45 pass | Screenshot 2（`rgb_fallback…`/`gl_path_readback…`） | **修复前基线 worktree@`0269e6d` 同样失败**（2/3，逐字相同）——GL 读回既有账在当日模拟器状态下复现，非本变更引入 |
+| | | ProtocolRegression `hls_full_pipeline_like_local` | 修复前基线同样失败（`clock only advanced 120000 us; resume lagged (0 us)`），且与上文既有 HLS 账逐字同形 |
+| | | `smbp_plays…`（errno 4） | 既有账：模拟器到不了 SMB 主机 |
+| | | sftp 4 条 + ftp 1 条 | 连接类超时（`cannot reach 10.0.2.2:2222` / `no answer from the host`）；本机 2222 无监听，测试服务未起——环境，与解码/渲染/状态路径无关 |
+| cyplayer_test | 116 run / 115 pass | ListScene `recycle_cycles_come_back_to_baseline`（FDs grew 124） | 既有 FD 账（上文记录 123，框架每轮留存），非本变更引入 |
+
+本变更直接相关的类全绿：CodecLadder（含 60fps 行程）、AudioTrack、FfMain、
+StatusContract、Degradation、Playback4K60。**结论：无新增失败。**
+真机受影响类（CodecLadder/FfMain/AudioTrack/并发与回收）待 DEL-AL20 在线补跑。
+
 ## 持续解码滞后的可恢复降级（变更 fix-4k-hevc-playback，任务 3.1–3.3）
 
 线程策略（上节）把 4K60 从"不可能"变成"大多数设备可行"，但解码仍可能慢于片源帧率
