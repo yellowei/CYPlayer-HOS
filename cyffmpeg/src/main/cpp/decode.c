@@ -22,6 +22,7 @@
 #include "decode_internal.h"
 #include "decode_hw.h"
 #include "demux.h"
+#include "video_threads.h"   /* fix-4k-hevc-playback D1: the shared video thread policy */
 
 #include <errno.h>
 #include <stdio.h>
@@ -373,6 +374,9 @@ int decode_stream(const char *url, int stream_index, double window_min_s, double
       reason(err, errlen, "avcodec_parameters_to_context", ret);
       goto fail_sw;
     }
+    /* D1: the same policy as the playback pipeline (video_threads.h).  decode_stream also
+     * opens AUDIO streams — the helper is a no-op on them and on non-frame-thread codecs. */
+    video_threads_apply(d->avctx, codec);
     if ((ret = avcodec_open2(d->avctx, codec, NULL)) < 0) {
       reason(err, errlen, "avcodec_open2", ret);
       goto fail_sw;

@@ -14,6 +14,7 @@
 #include "audio.h"
 #include "subtitles.h"   /* task 3.6: the live subtitle path — the strip + the timing rule */
 #include "xcomp.h"       /* task 4.1: the surface registry (D10's bind side) */
+#include "video_threads.h"   /* fix-4k-hevc-playback D1: the shared video thread policy */
 
 #include <errno.h>
 #include <stdio.h>
@@ -815,8 +816,14 @@ static int prepare_core(struct playback *p, const char *url, int stream_index,
     snprintf(err, errlen, "out of memory");
     goto fail_src;
   }
-  if ((ret = avcodec_parameters_to_context(p->avctx, st->codecpar)) < 0 ||
-      (ret = avcodec_open2(p->avctx, codec, NULL)) < 0) {
+  if ((ret = avcodec_parameters_to_context(p->avctx, st->codecpar)) < 0) {
+    snprintf(err, errlen, "decoder open failed (%d)", ret);
+    goto fail_src;
+  }
+  /* D1: bounded frame threading before open — FFmpeg's default is 1, which cannot carry
+   * 4K60 HEVC (video_threads.h has the measured trend).  Same helper as decode.c. */
+  video_threads_apply(p->avctx, codec);
+  if ((ret = avcodec_open2(p->avctx, codec, NULL)) < 0) {
     snprintf(err, errlen, "decoder open failed (%d)", ret);
     goto fail_src;
   }
