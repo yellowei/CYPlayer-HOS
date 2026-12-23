@@ -880,6 +880,26 @@ test-videos.co.uk 的 H.265 档现最高 1080p（2160 直链已 404）；bbb3d �
   画面持续出帧（修复前这种片源就是冻结）。`ProtocolRegression` 全类 **20 run / 19 pass**，
   唯一非绿仍是 `hls_full_pipeline_like_local` 既有账（基线逐字一致）。
 
+### entry 的 4K 专项演示页 + 新机体检（同日再补记）
+
+- `entry/src/main/ets/pages/Play4K.ets`（首页 5 个入口的第 1 个「4K 专项测试」）：本地 4 档 4K 阶梯
+  （`entry/rawfile` 新拷入 4 个 `ladder-4k-*.mp4`，与 ohosTest 同一批夹具，~1.85 MB）点选即播 +
+  真实 4K60 片源（`ftp://cyp:cyp-pass@<bedHost>:2121/bbb-4k60-hevc.mp4`，`bedHost` 可编辑，默认
+  `10.0.2.2`）；实时读数用 `PlayerViewController.status()` 的 `frames_drawn / frames_dropped`
+  与 `onEvent` 的 `degraded / recovered`；**一键巡检**顺序播 4 个本地片源（1.3 s 预热 + 2 s 窗口），
+  列出各自实测帧率与是否降级。
+- 实测（2026-12-23，模拟器 4 vCPU）：4K60 HEVC **51.4 fps**（drawn +103 / 丢 18，2 s 窗）、
+  4K HEVC 24.0、4K AV1 14.5、4K VP9 24.0；真实 4K60 档 drawn 0→105、dropped 170、位置 6.06/10.0 s、
+  `degraded` 事件到（`降级：是`）。页面不发 `defaultInstance`（首页 Index 的 PlayerView 在
+  `router.pushUrl` 后仍占着 handle 0，第二个 default 持有者会被单实例规则拒掉——registry 实例
+  `bind → 1+` 才是多页并存的正路，`status()` 两条路由都带帧计数）。
+- 首页 `Index.ets` 过期默认值（已退役 Mac 台 192.168.50.20 / mickey / test.mp4）改为本地测试台：
+  `10.0.2.2:4445`、share、`golden.mp4`、cyp/cyp-pass；协议回归新增 ftp（2121）/ sftp（2222）两腿
+  （字段可编辑），rtmp/rtsp 指向 10.0.2.2 的关闭端口（"连接被拒"仍是协议已编入的证明）。
+- 新机开门：`scripts/doctor.ps1` 体检 DevEco 工具链 / hdc / git / docker（+可选的 python、签名），
+  人话输出缺什么、怎么覆盖（`DEVECO_HOME`）；README 新增「换一台电脑：克隆下来就能开工」。
+  `openspec/` 是本地台账不跟 git，新克隆没有它属预期。
+
 ## 持续解码滞后的可恢复降级（变更 fix-4k-hevc-playback，任务 3.1–3.3）
 
 线程策略（上节）把 4K60 从"不可能"变成"大多数设备可行"，但解码仍可能慢于片源帧率

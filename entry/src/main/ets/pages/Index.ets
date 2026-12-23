@@ -40,36 +40,31 @@ struct Index {
   @State ffmpeg: string = '(not probed)';
   @State deps: string = '(not probed)';
   @State probeOut: string = '(not probed)';
-  /* Defaults now point at a real, reachable target — the fields are still editable, but
-   * on a 2 GB emulator guest the input method gets killed (measured: ImsaKit OnImeDied),
-   * so typing is not a reliable path here.  smbProbe exercises the AVIO bridge
-   * (connect/auth/open/read/AVSEEK_SIZE) and never reaches a demuxer, so the file's first
-   * 16 bytes and its exact size are the checkable part — probe.bin (arbitrary bytes, written
-   * 2026-10-21) and test.mp4 (the reference project's own file, a real ftypisom container,
-   * 20955211 bytes) are both in the share and both were predicted in advance before running.
+  /* Defaults now point at the LOCAL protocol bed (tests/beds/start-bed.ps1 up): the docker
+   * containers cyplayer-bed-ftp / -sftp / -smb serve tests/beds/media on 2121 / 2222 / 4445 with
+   * account cyp / cyp-pass.  The emulator reaches the host as 10.0.2.2; a real device needs the
+   * host's WLAN IP in these fields (and the bed started with -PasvAddress <that IP>).  The
+   * fields stay editable — a tester's own share is theirs to fill; nothing here is a secret
+   * (the bed's account is documented in tests/beds/README.md and committed there on purpose).
    *
-   * The user is the interactive account of the box acting as the server, not 'guest':
-   * measured 2026-10-21, the built-in Guest is disabled here (error 1331, "this account is
-   * currently disabled"), and a blank password cannot authenticate over the network at all
-   * because LimitBlankPasswordUse=1 restricts local blank passwords to console logon — the
-   * host's own 'net use' succeeding proves nothing there, it reuses the interactive token.
-   * So the password below is the tester's to fill in, and it is the one value that must not
-   * be committed; on 2026-10-21 it was set as the default for the run and reverted after. */
-  /* The bed MOVED to this Mac 2026-11-07 (the Windows box at .208 is off): GUI share point
-   * "share" → ~/cyplayer-smb-share, account mickey (the CLI-set accounts here carry no NTLM
-   * hash — only the GUI-configured one authenticates).  The rtmp/rtsp cases point at the Mac's
-   * closed ports — a connection-refused answer is the connection-class proof that the protocols
-   * are compiled in (an uncompiled one answers "Protocol not found"). */
-  @State server: string = '192.168.50.20';
+   * smbp:// carries host:port (avio_smbp.h keeps host[:port]); the bed uses 4445 because
+   * Windows' own SMB service owns 445.  The served media dir holds only the fixtures the
+   * protocol cases use (golden.mp4 — see tests/beds/README.md); the 2026-11 Mac bed at
+   * 192.168.50.20 and its share "share"/user mickey are gone. */
+  @State server: string = '10.0.2.2:4445';
   @State share: string = 'share';
-  @State remotePath: string = 'test.mp4';
-  @State user: string = 'mickey';
-  @State password: string = '';
+  @State remotePath: string = 'golden.mp4';
+  @State user: string = 'cyp';
+  @State password: string = 'cyp-pass';
   /* Task 5.3: the protocol one-click regression's editable cases (the 1.2 rule: the tester's
-   * sources, not panel constants; the password above is the tester's to fill). */
+   * sources, not panel constants).  rtmp/rtsp point at a closed port on the bed host — a
+   * connection-refused answer is the connection-class proof that the protocols are compiled in
+   * (an uncompiled one answers "Protocol not found"). */
   @State regHttps: string = 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4';
-  @State regRtmp: string = 'rtmp://192.168.50.20/live/test';
-  @State regRtsp: string = 'rtsp://192.168.50.20/live/test';
+  @State regRtmp: string = 'rtmp://10.0.2.2/live/test';
+  @State regRtsp: string = 'rtsp://10.0.2.2/live/test';
+  @State regFtp: string = 'ftp://cyp:cyp-pass@10.0.2.2:2121/golden.mp4';
+  @State regSftp: string = 'sftp://cyp:cyp-pass@10.0.2.2:2222/golden.mp4';
   @State regOut: string = '(idle)';
 
   /* Task 4.1: the picture is the COMPONENT's now.  The page keeps the probes; PlayerView owns
@@ -189,8 +184,8 @@ struct Index {
   /* Task 5.3: the protocol one-click regression (the spec's 全清单在 demo 一键回归).  The demo
    * IS the harness — the tester fills the fields and taps.  Each case: open, play, 3 s, report
    * the clock, stop; failures report and the run moves on.  The automated mirror is
-   * ProtocolRegression.test.ets (there the smbp case needs the pushed credential file; here the
-   * password field is the tester's). */
+   * ProtocolRegression.test.ets; the ftp / sftp / smbp legs default to the local docker bed
+   * (tests/beds/start-bed.ps1 up), reachable from the emulator as 10.0.2.2. */
   private sleep(ms: number): Promise<void> {
     return new Promise<void>((resolve) => setTimeout(() => resolve(), ms));
   }
@@ -231,6 +226,8 @@ struct Index {
     await this.regLeg('https', this.regHttps);
     await this.regLeg('rtmp', this.regRtmp);
     await this.regLeg('rtsp', this.regRtsp);
+    await this.regLeg('ftp', this.regFtp);
+    await this.regLeg('sftp', this.regSftp);
     const cred = this.user ? this.user + (this.password ? ':' + this.password : '') + '@' : '';
     await this.regLeg('smbp', 'smbp://' + cred + this.server + '/' + this.share + '/' + this.remotePath);
     await this.regLeg('smb-old(expect the smbp hint)', 'smb://' + this.server + '/' + this.share + '/' + this.remotePath);
@@ -441,7 +438,8 @@ struct Index {
 
         /* ── 演示页面入口 ── */
         Column({ space: 8 }) {
-          this.SectionTitle('演示页面', '4 个入口')
+          this.SectionTitle('演示页面', '5 个入口')
+          this.NavRow($r('app.media.ic_cy_sun'), '4K 专项测试', '4K60 HEVC 阶梯 · 真实 4K60 测试台 · 一键巡检', 'pages/Play4K')
           this.NavRow($r('app.media.ic_cy_play'), '列表场景', '滑动自动播放 · 离开自动停止', 'pages/ListDemo')
           this.NavRow($r('app.media.ic_cy_fastforward'), '内核演示 · FFmpeg', 'Kernel B · 引擎自注册，默认解析', 'pages/KernelFFmpeg')
           this.NavRow($r('app.media.ic_cy_rewind'), '内核演示 · 系统', 'Kernel A · AVPlayer，显式钉住', 'pages/KernelSystem')
@@ -667,6 +665,8 @@ struct Index {
           this.Field(this.regHttps, 'https source', (v: string) => { this.regHttps = v; })
           this.Field(this.regRtmp, 'rtmp source (needs a live server)', (v: string) => { this.regRtmp = v; })
           this.Field(this.regRtsp, 'rtsp source (needs a live server)', (v: string) => { this.regRtsp = v; })
+          this.Field(this.regFtp, 'ftp source (local bed: port 2121)', (v: string) => { this.regFtp = v; })
+          this.Field(this.regSftp, 'sftp source (local bed: port 2222)', (v: string) => { this.regSftp = v; })
           Row() {
             this.ActionBtn('protocol regression (one-click)', () => { this.protocolRegression(); })
           }

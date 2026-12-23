@@ -4,6 +4,7 @@
     "pages/ListDemo",
     "pages/KernelFFmpeg",
     "pages/KernelSystem",
-    "pages/IconWall"
+    "pages/IconWall",
+    "pages/Play4K"
   ]
 }

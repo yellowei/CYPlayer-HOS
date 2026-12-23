@@ -64,12 +64,54 @@ PlayerView({ src: url, active: this.vis[i] })
 - 实例上限 8、表面槽 8，超了报 `the surface registry is full`。
 - 兼容 SDK：`compatibleSdkVersion 26.0.0`。
 
+## 换一台电脑：克隆下来就能开工
+
+仓库里自带一切"跨机器能带走的"：锁文件（`oh-package-lock.json5`，`ohpm install` 由构建脚本跑）、
+全部测试夹具（golden / 4K 编解码阶梯 / 4K60 HEVC / 真实 4K60 片源 48.7 MB）、协议测试台的
+docker 脚本与固定主机密钥、`third_party/` 预编译产物。剩下来只缺"这台机器自己的东西"：
+DevEco Studio（SDK 装好一次）与 Docker Desktop（跑协议测试台/真实 4K60 片源用），以及 `hdc` 在 PATH 上
+（DevEco 的 `sdk\default\openharmony\toolchains`，或 command-line-tools 自带）。
+
+```powershell
+pwsh scripts/doctor.ps1                   # 0. 体检：缺什么、装在哪、DEVECO_HOME 怎么覆盖
+./scripts/build.ps1 test                  # 1. ohpm install + HAR + demo HAP + 两个测试 HAP
+pwsh tests/beds/start-bed.ps1 up          # 2. 本地协议测试台（docker：ftp 2121 / sftp 2222 / smb 4445，账号 cyp / cyp-pass）
+hdc -t 127.0.0.1:5555 install -r entry/build/default/outputs/default/entry-default-signed.hap
+```
+
+模拟器访问宿主用 `10.0.2.2`（demo 字段与测试的默认值）；真机把宿主 WLAN IP 填进 demo 同一字段，
+起台时带 `-PasvAddress <ip>`。容器只停不删、`start-bed.ps1 up` 复用已有容器（详见 `tests/beds/README.md`）。
+
+跑测试（模拟器先亮屏解锁）：
+
+```powershell
+hdc -t 127.0.0.1:5555 shell "power-shell wakeup; power-shell setmode 602"
+hdc -t 127.0.0.1:5555 shell "uitest uiInput swipe 640 2200 640 700 300"
+hdc -t 127.0.0.1:5555 install -r cyffmpeg/build/default/outputs/ohosTest/cyffmpeg-ohosTest-signed.hap
+hdc -t 127.0.0.1:5555 shell "aa test -b com.yellowei.player -m cyffmpeg_test -s unittest OpenHarmonyTestRunner -s class ProtocolRegression -s timeout 240000"
+```
+
+`cyplayer` 的测试 HAP 在 `cyplayer/build/default/outputs/ohosTest/cyplayer-ohosTest-signed.hap`
+（`-m cyplayer_test`）。demo 与测试 HAP 是同一个 bundle，安装会互相覆盖，装完 demo 要跑测试时重装一遍即可。
+
+## Demo（entry 模块）
+
+装 `entry-default-signed.hap` 后从首页进：**4K 专项测试**（`pages/Play4K`）、列表场景、内核演示 ·
+FFmpeg、内核演示 · 系统、图标墙。
+
+4K 专项页是 `fix-4k-hevc-playback` 的可播入口：点选即播 4 个本地 4K 阶梯片源（4K60 HEVC 4 s / 240 帧
+59.94 fps，三档 4 s / 24 fps 的 HEVC / VP9 / AV1）或经测试台 FTP 的真实 4K60 片源（BBB 10 s ·
+Main 10 · 24 Mbps）；实时显示 `drawn / dropped / fps / 位置 / 时长`、状态机状态与 `degraded / recovered`
+事件；**一键巡检**顺序播本地 4 项并列出各自出帧率。模拟器实测：4K60 HEVC 51.4 fps（4 vCPU）、
+4K HEVC 24.0、4K AV1 14.5、4K VP9 24.0；真实 4K60 档 drawn 0→105、dropped 170、`降级：是`（`degraded` 事件）。
+
 ## 构建与打包
 
 ```powershell
 ./scripts/build.ps1 release   # HAR（release 字节码）+ demo HAP
 ./scripts/pack.ps1            # dist/cyplayer-arm64.har（19.76 → 9.33 MB）
 ./scripts/build.ps1 test      # 追加 ohosTest 的测试 HAP
+pwsh scripts/doctor.ps1       # 换机体检（构建前先跑）
 ```
 
 消费方样例在 `fixture/har-consumer`：它只依赖 `file:../libs/cyplayer.har`，没有任何源码路径。
