@@ -884,6 +884,7 @@ hdc shell "aa test -b com.yellowei.player -m cyplayer_test -s unittest OpenHarmo
 | `redactUrl(url)` | 把 `scheme://u:secret@host/…` 变成 `scheme://u:***@host/…`；宿主在标题/列表/错误行显示片源前先过它。native 侧的日志已内置同一规则 |
 | `PlayerSettings` / `getGlobalDefaults` / `setGlobalDefault` | 新实例继承的默认设置（音量、倍速、渲染模式、已选轨道） |
 | `AVPlayerCore` / `PlayerKernel` / `KernelCaps` | 系统内核 A 的适配器与内核接口；能力是子集，**不作为"万能播放"的默认档**（DRM 与系统级功耗是它不可替代处） |
+| `PlaybackStatus` 的帧计数（fix-4k-hevc-playback D2） | 可选字段 `frames_drawn?` / `frames_dropped?`：内核 B 两条状态路径（legacy handle 0 / 每实例 handle≠0）都如实填；内核 A 无帧计数，**两个字段都答 -1**（"不支持"契约，与真实 0 帧区分）。三个时间字段不变，旧消费方对象字面量源码兼容。契约测试：`StatusContract`（cyffmpeg_test） |
 
 ### 实例与表面（多实例的骨架）
 
@@ -904,7 +905,7 @@ hdc shell "aa test -b com.yellowei.player -m cyplayer_test -s unittest OpenHarmo
 | `setMode(mode)` + `RENDER_MODE_LETTERBOX/CROPFILL/STRETCH` | 画面适配三档 |
 | `setSpeed(rate)` / `setVolume(vol)` / `seekTo(us)` | 倍速（0.5–2.0）/ 音量 / 定位 |
 | `selectAudioTrack(i)` / `selectSubtitleTrack(i)` | 轨道切换（字幕 `-2` = 关） |
-| `playbackStatus(): PlaybackStatus` | 位置/缓冲/时长（µs） |
+| `playbackStatus(): PlaybackStatus` | 位置/缓冲/时长（µs）+ 帧计数 `frames_drawn` / `frames_dropped`（fix-4k-hevc-playback D2：与 `statusH(0)` 同源；-1 = 无实例/未上报。仅凭 `state=Playing` 不能证明在出帧，读帧计数增量才算数） |
 | `setRenderFlip(handle, on)` | V 翻转开关：**平台事实**，不是特性（真机与模拟器都翻，集成方按需开） |
 | `setRgbFallbackCallback(cb)` | YUV 主路径不可用时的 RGB 回退回调（拿到 buffer/w/h/stride） |
 | `screenshot(handle?): Promise<ScreenshotResult>` | 当前帧回读（两套渲染路径下结果一致） |

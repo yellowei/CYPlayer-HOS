@@ -1,4 +1,5 @@
 import kernelShapeTest from './KernelShape.test';
+import statusContractTest from './StatusContract.test';
 import goldenDemuxTest from './GoldenDemux.test';
 import goldenDecodeTest from './GoldenDecode.test';
 import hwProbeTest from './HwProbe.test';
@@ -18,6 +19,7 @@ import protocolRegressionTest from './ProtocolRegression.test';
 
 export default function testsuite() {
   kernelShapeTest();
+  statusContractTest();
   goldenDemuxTest();
   goldenDecodeTest();
   hwProbeTest();
