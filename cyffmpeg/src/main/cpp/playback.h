@@ -207,6 +207,11 @@ int playback_degraded(int handle);
  * export it. */
 void playback_set_video_thread_limit_for_test(int limit);
 
+/* 2026-12-24 TEST HOOK (not public API): the audio renderer's actual volume, [0,1] — -1 when
+ * the instance has no audio path.  The JS bridge's audioVolumeForTest mirrors it; the HAR
+ * surface does not export it. */
+float playback_audio_volume_for_test(int handle);
+
 /* The V-flip switch (render_gles.h has the measurements): 1 mirrors the quad's V axis, for GL
  * stacks that keep textbook GL semantics — the emulator's passthrough draws the authored quad
  * upside down there.  Remembered per instance, so a call before bind still lands on the

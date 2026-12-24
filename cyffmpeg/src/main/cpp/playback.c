@@ -1140,6 +1140,10 @@ static int prepare_core(struct playback *p, const char *url, int stream_index,
       OH_LOG_Print(LOG_APP, LOG_WARN, LOG_DOMAIN, LOG_TAG,
                    "playback: audio open failed (%{public}s) — video-only this session", err);
       err[0] = '\0';   /* the prepare still succeeds — the log line was the point */
+    } else {
+      /* The instance's volume (the survival list: set before prepare, or kept across unbind)
+       * rides into the new audio path; with no gesture yet this is the 1.0 default. */
+      audio_set_volume(p->audio, p->volume);
     }
     break;
   }
@@ -1691,6 +1695,17 @@ int playback_degraded(int handle) {
  * open-time option, and the test sets it while idle (the setForceFallback precedent). */
 void playback_set_video_thread_limit_for_test(int limit) {
   g_video_threads_test_cap = limit < 0 ? 0 : limit;
+}
+
+/* 2026-12-24 test hook (audio.c's audio_renderer_volume): the volume the audio renderer is
+ * actually playing at, [0,1] — -1 when there is no audio path (video-only source) or no
+ * renderer.  Reads the framework's own value, not playback.c's stored p->volume, so a
+ * "silent by default" regression (renderer at 0.0) is visible to a test. */
+float playback_audio_volume_for_test(int handle) {
+  struct playback *p = resolve(handle);
+  if (!p || !p->audio)
+    return -1.0f;
+  return audio_renderer_volume(p->audio);
 }
 
 /* The V-flip switch (playback.h).  Remembered on the instance — the demo asks before the bind —

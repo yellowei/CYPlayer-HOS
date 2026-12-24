@@ -1082,6 +1082,47 @@ rss_kb= peak_rss_kb=` 与 `perf: frames <label> drawn X -> Y (+Δ) dropped … s
   旧 HAR 证据 `perf-emu-oldlib-*`。播放器侧真机日志 `CYPlayer-HOS/scratch/real4k/`
   （`dev-4k60only-*`、`dev-proto-regress2-*`、`dev-pb4k-out.log`、`dev-deg-out.log`）。
 
+## 首播无声：渲染器默认音量被置 0（2026-12-24，模拟器实测；真机待复验）
+
+现场（真机 DEL-AL20，`5QV0225B26000922`）：播放器「没有声音」。消费端 `CYFileBrowser-HOS`
+全文没有任何 `setVolume` 调用——它全靠库的默认音量。
+
+**根因**：`audio_open()` 里 `calloc` 出来的 `struct audio` 的 `volume` 字段从来没被赋过值（0.0），
+而 `audio_start()` 有 task 3.2 加的一句"手势在 renderer 存在前落下也要生效"：
+`if (a->volume != 1.0f) OH_AudioRenderer_SetVolume(a->renderer, a->volume);`。
+于是每次 `prepare()` 开好 renderer 后，启动瞬间就被这句设成 0.0——真机 hilog（`perf-dev-4k7-hilog.txt`
+20:56:52.105）里 `OH_AudioRenderer_Start` 时还是 `volume: 1.000000, isMute:0`，紧接着
+`OHAudioBufferBase: [SetStreamVolume]streamVolume:0.000000`。只有调用过 `setVolume()` 的路径
+（手势）才有声；`AudioTrack` 测试只测音频时钟有没有走，没测音量，所以一直没暴露。
+
+**修复**：
+
+- `audio_open()`：`a->volume = 1.0f;`（默认满音量；`audio.h` 注释里写的默认值本来就是 1.0）。
+- `playback.c` prepare：`audio_open()` 成功后 `audio_set_volume(p->audio, p->volume)`——把实例音量
+  （跨 `unbind` 存活的 `p->volume`，默认 1.0）带到新的 renderer 上。
+- `audio_start()`：Start/补偿之后 `OH_AudioRenderer_GetVolume()` 回读并打一条
+  `audio: renderer started at volume <v>`，无声（0.0）在 hilog 里一眼可见。
+- 测试钩子：`audio_renderer_volume()`（`OH_AudioRenderer_GetVolume`，无 renderer 返回 -1）→
+  `playback_audio_volume_for_test(handle)` → napi `audioVolumeForTest(handle)`，只读框架自己的
+  渲染器音量，test-only，不进 HAR 公共导出（同 `setVideoThreadLimitForTest` 先例）。
+
+**验证（模拟器 4 vCPU / x86_64）**：`cyffmpeg_test` 的 `AudioTrack` **3/3 Pass**，新增用例
+`renderer_starts_at_full_volume_and_set_volume_lands`：`play()` 后 `audioVolumeForTest(0) > 0.99`，
+`setVolume(0.25)` → ≈0.25，回 `setVolume(1.0)`。hilog（`scratch/audiotrack-emu2-hilog.txt`）：
+`audio: renderer started at volume 1.000000`，框架 `OHAudioBufferBase: streamVolume:1.000000`
+（开播时）→ setVolume 后 `0.250000` → 恢复 `1.000000`。修复前同一条 hilog 线是
+`streamVolume:0.000000`。
+
+**消费端冒烟（模拟器）**：`CYFileBrowser-HOS` 换上新打的 `cyplayer.har` + `cyffmpeg.har` 重建后，
+`PlaybackPerfTest#perf_ftp_movie` 1/1 Pass；hilog 里消费端进程 `OHAudioBufferBase:
+[SetStreamVolume]streamVolume:1.000000` 紧跟 `audio: renderer started at volume 1.000000`
+（`CYFileBrowser-HOS/scratch/consumer-audio-emu-hilog.txt`）——消费端不调 `setVolume` 也有声。
+
+**真机复验（待做）**：当次汇报时手机已从 `hdc list targets` 消失（USB 不在线；模拟器 5555 在线），
+复验清单：装 `cyffmpeg-ohosTest-signed.hap` 跑 `AudioTrack` 应 3/3，hilog 应见
+`audio: renderer started at volume 1.000000` 且不再出现 `SetStreamVolume … 0.000000`；消费端重打
+HAR 后实际听声确认。
+
 ## 消费面：动态符号表与 STL 陪跑（任务 2.1）
 
 一个 HAR 被别人装进工程时，它的 `.so` 会被加载进**对方的全局符号作用域**。默认设置下我们

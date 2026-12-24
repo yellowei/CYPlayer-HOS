@@ -87,6 +87,10 @@ long long audio_buffered_us(struct audio *a);
 void audio_set_volume(struct audio *a, double vol);
 void audio_flush(struct audio *a);
 
+/* The renderer's actual volume (OH_AudioRenderer_GetVolume), [0,1]; -1 without a renderer.
+ * A test hook's read-back — the default is 1.0 (audio_open), and a 0 here is silence. */
+float audio_renderer_volume(struct audio *a);
+
 /* Task 3.3's audio-track switch.  The DECODER is the audio thread's tool, so the switch is
  * REQUESTED and runs on the thread's own wake-up (the flush_req pattern, same ownership rule):
  * the caller — the PLAYBACK thread, which owns the demuxer and may read the stream's params —

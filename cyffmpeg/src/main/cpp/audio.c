@@ -392,6 +392,12 @@ struct audio *audio_open(const struct AVCodecParameters *par, int tb_num, int tb
   a->tb_den = tb_den;
   a->qmax = QUEUE_MAX;
   a->speed = 1.0;
+  /* MEASURED 2026-12-24 (device hilog, every session): the struct is calloc'd, so this field
+   * started at 0.0 — and audio_start's "a->volume != 1.0f -> apply it" safety net then set the
+   * renderer to 0.0 right after Start (`OHAudioBufferBase: [SetStreamVolume]streamVolume:
+   * 0.000000`) => the player was SILENT whenever nobody had called setVolume first (the
+   * consumer app never does; the gesture was the only caller).  The default is full volume. */
+  a->volume = 1.0f;
   pthread_mutex_init(&a->qlock, NULL);
   pthread_cond_init(&a->qcond, NULL);
   pthread_mutex_init(&a->rlock, NULL);
@@ -476,6 +482,14 @@ int audio_start(struct audio *a) {
   a->started = 1;
   if (a->volume != 1.0f)   /* task 3.2: a gesture landed before the renderer existed — honor it */
     OH_AudioRenderer_SetVolume(a->renderer, a->volume);
+  {
+    /* The volume the hardware is actually playing at — read back from the renderer, so the
+     * hilog shows silence (0.0) as plainly as a test hook can read it. */
+    float v = -1.0f;
+    if (OH_AudioRenderer_GetVolume(a->renderer, &v) == AUDIOSTREAM_SUCCESS)
+      OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
+                   "audio: renderer started at volume %{public}f", v);
+  }
   if (!a->tid) {   /* first start creates the thread; a resume from pause does not need a
                     * new one — the old one is parked on qcond, alive (running stays 1
                     * through pause for exactly this reason: close must still join it) */
@@ -564,6 +578,17 @@ void audio_set_volume(struct audio *a, double vol) {
   a->volume = (float)vol;
   if (a->renderer)
     OH_AudioRenderer_SetVolume(a->renderer, a->volume);   /* the NDK call — see audio.h */
+}
+
+/* The renderer's OWN volume as the framework reports it (not the stored float) — the test
+ * hook's read-back: -1 when there is no renderer or the query fails. */
+float audio_renderer_volume(struct audio *a) {
+  float v = -1.0f;
+  if (!a || !a->renderer)
+    return -1.0f;
+  if (OH_AudioRenderer_GetVolume(a->renderer, &v) != AUDIOSTREAM_SUCCESS)
+    return -1.0f;
+  return v;
 }
 
 void audio_flush(struct audio *a) {

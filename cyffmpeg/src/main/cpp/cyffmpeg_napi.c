@@ -337,6 +337,23 @@ static napi_value setVideoThreadLimitForTest(napi_env env, napi_callback_info in
   return NULL;
 }
 
+/* 2026-12-24 test hook (playback.h): the audio renderer's ACTUAL volume, [0,1] (-1 = no audio
+ * path).  Read-only observability so a "renderer starts at 0.0" regression is machine-checkable
+ * (the device hilog showed SetStreamVolume 0.000000 right after Start before this fix). */
+static napi_value audioVolumeForTest(napi_env env, napi_callback_info info) {
+  napi_value argv[1], out;
+  size_t argc = 1;
+  int32_t handle = 0;
+
+  if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) != napi_ok || argc < 1) {
+    napi_throw_error(env, NULL, "audioVolumeForTest(handle)");
+    return NULL;
+  }
+  napi_get_value_int32(env, argv[0], &handle);
+  napi_create_double(env, (double)playback_audio_volume_for_test(handle), &out);
+  return out;
+}
+
 /* fix-4k-hevc-playback D3: the degradation level (0 normal / 1 NONREF) — read-only
  * observability beside the degraded/recovered events, so a test never depends on catching
  * an event it might have missed. */
@@ -1891,6 +1908,7 @@ static napi_value Init(napi_env env, napi_value exports) {
     { "screenshot",   NULL, screenshot,   NULL, NULL, NULL, napi_default, NULL },
     { "setForceFallback", NULL, setForceFallback, NULL, NULL, NULL, napi_default, NULL },
     { "setVideoThreadLimitForTest", NULL, setVideoThreadLimitForTest, NULL, NULL, NULL, napi_default, NULL },
+    { "audioVolumeForTest", NULL, audioVolumeForTest, NULL, NULL, NULL, napi_default, NULL },
     { "isDegraded", NULL, isDegraded, NULL, NULL, NULL, napi_default, NULL },
     { "setRenderFlip", NULL, setRenderFlip, NULL, NULL, NULL, napi_default, NULL },
     { "subtitleEvents", NULL, subtitleEvents, NULL, NULL, NULL, napi_default, NULL },

@@ -27,6 +27,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { describe, beforeAll, it, expect } from '@ohos/hypium';
 import { clocks, selectAudioTrack, FfmpegKernel, ClocksResult } from '../../../../Index';
 import { decodeStream, DecodeResult, FrameInfo } from '../../../../Internal';
+import native from 'libcyffmpeg.so';
 
 /* The shape of tests/golden/expected_audio2.json, mirrored by hand — spelled twice so a
  * change on one side has to be looked at on the other (the golden tests' convention).  The
@@ -144,6 +145,30 @@ export default function audioTrackTest() {
       /* The clock must have kept advancing through the switch — roughly with real time (the
        * settle is 1.5 s; allow slack for the re-open + the first frames of the new track). */
       expect(c2.audio_us - c1.audio_us > 500000).assertTrue();
+      expect(p.stop()).assertTrue();
+    })
+
+    it('renderer_starts_at_full_volume_and_set_volume_lands', 0, async () => {
+      /* 2026-12-24: the renderer's volume must default to 1.0.  The audio struct is calloc'd and
+       * audio_start pushes a->volume whenever != 1.0 — with the field left at 0.0 every session
+       * started at volume 0.0 (device hilog: `[SetStreamVolume]streamVolume:0.000000` right
+       * after Start) and the player was SILENT unless someone called setVolume first.  Read the
+       * framework's own value back (audioVolumeForTest -> OH_AudioRenderer_GetVolume), not a
+       * stored float. */
+      const p = new FfmpegKernel();
+      expect(p.prepare(fixturePath, 0)).assertTrue();
+      expect(p.play()).assertTrue();
+      await settle(800);
+      const v0: number = native.audioVolumeForTest(0);
+      hilog.info(0xC123, 'cyplayer', 'AudioTrack: default renderer volume=%{public}s', v0.toFixed(2));
+      expect(v0 > 0.99 ? '' : `renderer volume is ${v0}, expected 1.0 (silent by default)`).assertEqual('');
+      native.setVolume(0.25);
+      await settle(200);
+      const v1: number = native.audioVolumeForTest(0);
+      hilog.info(0xC123, 'cyplayer', 'AudioTrack: after setVolume(0.25) renderer volume=%{public}s',
+        v1.toFixed(2));
+      expect(Math.abs(v1 - 0.25) < 0.05 ? '' : `renderer volume is ${v1}, expected 0.25`).assertEqual('');
+      native.setVolume(1.0);
       expect(p.stop()).assertTrue();
     })
   })

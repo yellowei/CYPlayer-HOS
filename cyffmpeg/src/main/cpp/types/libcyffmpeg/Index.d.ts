@@ -392,6 +392,11 @@ export function setForceFallback(handle: number, on: boolean): void;
  * reproducible after the D1 thread fix.  Set while idle; thread_count is an open-time option. */
 export function setVideoThreadLimitForTest(limit: number): void;
 
+/* TEST HOOK (not public API, the setVideoThreadLimitForTest precedent): the audio renderer's
+ * actual volume, [0,1] (-1 = no audio path).  Read-only read-back of OH_AudioRenderer_GetVolume,
+ * so a renderer that starts at 0.0 (silent) is machine-checkable. */
+export function audioVolumeForTest(handle: number): number;
+
 /* fix-4k-hevc-playback D3: true while the instance is in sustained-lag degradation (skip_frame
  * shed).  Read-only observability beside the additive 'degraded'/'recovered' events. */
 export function isDegraded(handle: number): boolean;
