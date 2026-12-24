@@ -481,7 +481,10 @@ export struct ControlPanel {
             Text(formatTimeUs(this.playedPos()))
               .fontSize(11).fontColor(this.style.feedbackColor)
               .margin({ right: this.layout.gapVp })
-            Stack({ alignContent: Alignment.Center }) {
+            /* Alignment.Start（左 + 垂直居中）不是 Center：Stack 会把每个子 Row 按宽度居中，
+             * buffered/played 两条百分比宽度的 Row 就各自从中间向两端长（用户实测 2026-12-24：
+             * 进度条不是从左到右加载）。knob 与气泡走 position() 绝对定位，不受对齐影响。 */
+            Stack({ alignContent: Alignment.Start }) {
               Row().width('100%').height(this.style.progressThickness)
                 .backgroundColor(this.style.progressTrackColor)
                 .borderRadius(this.style.progressThickness / 2)   /* rounded, per 2.3 */
