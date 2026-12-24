@@ -1082,7 +1082,7 @@ rss_kb= peak_rss_kb=` 与 `perf: frames <label> drawn X -> Y (+Δ) dropped … s
   旧 HAR 证据 `perf-emu-oldlib-*`。播放器侧真机日志 `CYPlayer-HOS/scratch/real4k/`
   （`dev-4k60only-*`、`dev-proto-regress2-*`、`dev-pb4k-out.log`、`dev-deg-out.log`）。
 
-## 首播无声：渲染器默认音量被置 0（2026-12-24，模拟器实测；真机待复验）
+## 首播无声：渲染器默认音量被置 0（2026-12-24，模拟器 + 真机实测）
 
 现场（真机 DEL-AL20，`5QV0225B26000922`）：播放器「没有声音」。消费端 `CYFileBrowser-HOS`
 全文没有任何 `setVolume` 调用——它全靠库的默认音量。
@@ -1118,10 +1118,19 @@ rss_kb= peak_rss_kb=` 与 `perf: frames <label> drawn X -> Y (+Δ) dropped … s
 [SetStreamVolume]streamVolume:1.000000` 紧跟 `audio: renderer started at volume 1.000000`
 （`CYFileBrowser-HOS/scratch/consumer-audio-emu-hilog.txt`）——消费端不调 `setVolume` 也有声。
 
-**真机复验（待做）**：当次汇报时手机已从 `hdc list targets` 消失（USB 不在线；模拟器 5555 在线），
-复验清单：装 `cyffmpeg-ohosTest-signed.hap` 跑 `AudioTrack` 应 3/3，hilog 应见
-`audio: renderer started at volume 1.000000` 且不再出现 `SetStreamVolume … 0.000000`；消费端重打
-HAR 后实际听声确认。
+**真机实测（DEL-AL20，`5QV0225B26000922`，2026-12-24 21:55，插回 USB 后）**：
+
+- 播放器侧 `cyffmpeg_test` 的 `AudioTrack` **3/3 Pass**（含新用例，之前真机红的
+  `live_track_switch_keeps_the_audio_clock_moving` 这次也过了）。hilog（`scratch/audiotrack-dev2-hilog.txt`）：
+  两次开播均 `OHAudioBufferBase: [SetStreamVolume]streamVolume:1.000000` 紧跟
+  `audio: renderer started at volume 1.000000`；`AudioTrack: default renderer volume=1.00`，
+  `setVolume(0.25)` 后 `streamVolume:0.250000` / `after setVolume(0.25) renderer volume=0.25`，
+  恢复后 `streamVolume:1.000000`。
+- 消费端 `CYFileBrowser-HOS`（`893a215`，带新 HAR）`PlaybackPerfTest#perf_ftp_movie` **1/1 Pass**：
+  `perf: frames ftp_movie drawn 0 -> 200 (+200) dropped 0 -> 0 (+0) samples=24 peak_rss_kb=170428`；
+  hilog（`CYFileBrowser-HOS/scratch/consumer-audio-dev-hilog.txt`）`streamVolume:1.000000`
+  → `audio: renderer started at volume 1.000000`，不再出现 `0.000000`。
+- 真机在首轮验证中途曾从 `hdc list targets` 消失（USB 掉线），插回后补完上述两轮。
 
 ## 消费面：动态符号表与 STL 陪跑（任务 2.1）
 
