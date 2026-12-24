@@ -1921,3 +1921,35 @@ list demo 页的列表滚动吃掉垂直 pan；kernel A 页在 preparing 期间 
 全幅面板吃掉所有触摸；跑完一轮后小艺输入法同意链还会抢前台（三连快照字节相同即是信号）。
 命中测试那一半已自动化（`volume_overlay_does_not_eat_the_next_click`：音量条显示时点它的
 条带，panelActivity 必须 > 0）。
+
+## 硬解独立包 cyhwdecode（2026-12-25）
+
+4K60 HEVC 真机卡顿的根因是 FFmpeg 软解吞吐不足（实测约 54 fps < 60）。硬解按用户要求
+**不放进 FFmpeg 的 HAR**，而是独立成 `@cy/harmonyos-hwdecode`（源码目录 `cyhwdecode/`，
+产物 `libcyhwdecode.so`）：
+
+- `libcyhwdecode.so` 用 OH_AVCodec **同步 buffer 模式**（`OH_MD_KEY_ENABLE_SYNC_MODE=1`，
+  `QueryInputBuffer/GetInputBuffer/PushInputBuffer`、`QueryOutputBuffer/GetOutputBuffer/FreeOutputBuffer`）
+  解码 H.264 / H.265，输入只接受 Annex-B（引擎侧把 MP4 的 avcC/hvcC + 长度前缀包转成 Annex-B，
+  首关键帧带参数集）；输出 NV12 / NV21 / YUV420P。
+- `libcyffmpeg.so` 不含任何 OH_AVCodec 代码、CMake 不链接平台解码库；`hw_bridge.c` 运行时
+  `dlopen("libcyhwdecode.so")` + `dlsym` 取 C API（`cyhwdecode.h`）。包不在时自动退软解。
+  `dist/cyffmpeg.har` 里只有 `libcyffmpeg.so`，`@cy/harmonyos-hwdecode` 是单独依赖，
+  消费方按 `dist/cyhwdecode.har` 或 registry 安装（demo 的 `entry/oh-package.json5` 已带）。
+  `scripts/pack.ps1` 产出 `dist/cyhwdecode.har`，并把 cyffmpeg HAR 的依赖改写为
+  fixture 件 `file:…/libs/cyhwdecode.har` / 发布件 `^1.0.0`。
+- **decodeStream（解码接口）**：`hw_backend.c` 的 producer 线程仍走共享 `decode_queue`；
+  `decodeStream(..., use_hw=true)` 对 4:2:0 H.264/H.265 走硬解，`stats.fell_back=1` 表示走软解
+  （初始化失败、运行中失败、或 4:4:4 等不支持的流）。
+- **播放主路径**：`playback.c` 在 prepare 时对 H.264/H.265 4:2:0/10-bit 且未 forceFallback 的流
+  建立硬解会话，主循环直接 `hw_play_send/recv`（demuxer 仍只归播放线程，无额外线程）；硬解帧
+  经 `renderer_draw_hw` 上传（NV12/NV21 用 RG8 交错 chroma 纹理，着色器按 `u_nv12` 选通道），
+  暂停/缩放重绘用播放线程自己的 Y+UV 拷贝。seek 用 `hw_play_flush`（平台 Flush 后需重新 Start）；
+  运行中硬解失败会发 `decode-fallback` 事件、关闭硬解并从最近关键帧继续软解。
+  `isHwDecodeActive(handle)` 可观测当前是否在硬解。
+- **夹具与测试**：`tests/hw-decode/gen.py` 生成 `hw-h264-420.mp4` / `hw-h265-420.mp4` 与
+  `hw-expected.json`（320x240 25fps 100 帧，key 每 25 帧）；`HwDecode.test.ets`（decodeStream 5 用例）
+  与 `HwPlayback.test.ets`（播放主路径 3 用例：h264/h265 420 硬解+seek、444 golden 保持软解）。
+- **实测**：真机 DEL-AL20 2026-12-25 `HwDecode` 5/5 通过，`hw-h264-420` / `hw-h265-420`
+  均 100 帧、`fell_back 0`（硬件路径，NV12 stride=384 slice=256）；模拟器 `HwPlayback` 3/3 通过
+  （模拟器 H.264 420 在同步 buffer 模式下也可硬解，seek 后仍为硬解；HEVC create 返回 null 走软解）。

@@ -33,6 +33,14 @@
 #ifndef GL_RED
 #define GL_RED 0x1903
 #endif
+/* GLES3 sized two-channel format — the NV12/NV21 interleaved chroma plane (U,V or V,U as the
+ * R,G texels of one w/2 x h/2 texture).  Same fallback rule as the enums above. */
+#ifndef GL_RG
+#define GL_RG 0x8227
+#endif
+#ifndef GL_RG8
+#define GL_RG8 0x822B
+#endif
 #ifndef GL_UNPACK_ROW_LENGTH
 /* Task 6.2 (the DEL-AL20): this was 0x00CF — not a valid glPixelStorei pname on the real
  * driver (GL_INVALID_ENUM every upload; the emulator's passthrough accepted the bogus
@@ -167,13 +175,22 @@ static const char *FS =
   "uniform sampler2D u_y;\n"
   "uniform sampler2D u_u;\n"
   "uniform sampler2D u_v;\n"
+  "uniform sampler2D u_uv;\n"   /* NV12/NV21: interleaved chroma plane (R=U/V, G=V/U) */
+  "uniform float u_nv12;\n"     /* 0 = planar YUV420P, 1 = NV12, 2 = NV21 */
   "uniform vec4 u_r;\n"
   "uniform vec4 u_g;\n"
   "uniform vec4 u_b;\n"
   "void main() {\n"
   "  float y = texture2D(u_y, v_tex).r * 255.0;\n"
-  "  float cb = texture2D(u_u, v_tex).r * 255.0;\n"
-  "  float cr = texture2D(u_v, v_tex).r * 255.0;\n"
+  "  vec2 pl = vec2(texture2D(u_u, v_tex).r, texture2D(u_v, v_tex).r) * 255.0;\n"
+  "  vec2 nv = texture2D(u_uv, v_tex).rg * 255.0;\n"
+  "  float cb = mix(pl.x, nv.x, step(0.5, u_nv12));\n"
+  "  float cr = mix(pl.y, nv.y, step(0.5, u_nv12));\n"
+  "  float sw = step(1.5, u_nv12);\n"   /* NV21: the bytes are V,U — swap the two channels */
+  "  float cb2 = mix(cb, cr, sw);\n"
+  "  float cr2 = mix(cr, cb, sw);\n"
+  "  cb = cb2;\n"
+  "  cr = cr2;\n"
   "  float r = u_r.x * y + u_r.y * cb + u_r.z * cr + u_r.w;\n"
   "  float g = u_g.x * y + u_g.y * cb + u_g.z * cr + u_g.w;\n"
   "  float b = u_b.x * y + u_b.y * cb + u_b.z * cr + u_b.w;\n"
@@ -207,7 +224,7 @@ struct renderer {
   int flip_y;                      /* 1 = mirror V (render_gles.h: renderer_set_flip) */
   GLuint prog;
   GLuint vbo;                      /* task 6.2: the quad as a buffer object (ES3 has no client arrays) */
-  GLint a_pos, a_tex, u_scale, u_y, u_u, u_v, u_vflip;
+  GLint a_pos, a_tex, u_scale, u_y, u_u, u_v, u_uv, u_nv12, u_vflip;
   GLint u_r, u_g, u_b;             /* task 6.2: the YUV→RGB matrix rows (kY, kCb, kCr, bias) */
   GLuint tex[3];
   pthread_t gl_thread;             /* the thread the context is current on (the playback thread) */
@@ -436,6 +453,8 @@ static int gl_init(struct renderer *r, char *err, size_t errlen) {
   r->u_y = p_glGetUniformLocation(r->prog, "u_y");
   r->u_u = p_glGetUniformLocation(r->prog, "u_u");
   r->u_v = p_glGetUniformLocation(r->prog, "u_v");
+  r->u_uv = p_glGetUniformLocation(r->prog, "u_uv");
+  r->u_nv12 = p_glGetUniformLocation(r->prog, "u_nv12");
   r->u_r = p_glGetUniformLocation(r->prog, "u_r");   /* task 6.2: the matrix rows */
   r->u_g = p_glGetUniformLocation(r->prog, "u_g");
   r->u_b = p_glGetUniformLocation(r->prog, "u_b");
@@ -452,6 +471,7 @@ static int gl_init(struct renderer *r, char *err, size_t errlen) {
   p_glUniform1i(r->u_y, 0);
   p_glUniform1i(r->u_u, 1);
   p_glUniform1i(r->u_v, 2);
+  p_glUniform1i(r->u_uv, 1);   /* the NV12 chroma plane rides on texture unit 1 (tex[1]) */
 
   /* Task 6.2 (the DEL-AL20): the quad lives in a buffer object, uploaded here on the gl
    * thread (the context is current).  ES3 removed client-side vertex arrays — the real
@@ -467,9 +487,11 @@ static int gl_init(struct renderer *r, char *err, size_t errlen) {
   return 0;
 }
 
-int renderer_draw(struct renderer *r, const unsigned char *y, int ystride,
-                  const unsigned char *u, int ustride, const unsigned char *v, int vstride,
-                  int w, int h, int colorspace, int range) {
+/* The shared draw.  chroma_fmt: 0 = planar YUV420P (u=U, v=V), 1 = NV12 (u=interleaved UV,
+ * ustride is the chroma row stride in bytes), 2 = NV21 (u=interleaved VU). */
+static int draw_impl(struct renderer *r, const unsigned char *y, int ystride,
+                     const unsigned char *u, int ustride, const unsigned char *v, int vstride,
+                     int chroma_fmt, int w, int h, int colorspace, int range) {
   char err[128];
   double win_aspect, frame_aspect;
   double sx, sy;                   /* the mode's per-axis scale — hoisted for the draw log */
@@ -528,16 +550,25 @@ int renderer_draw(struct renderer *r, const unsigned char *y, int ystride,
   p_glBindTexture(GL_TEXTURE_2D, r->tex[0]);
   p_glPixelStorei(GL_UNPACK_ROW_LENGTH, ystride);
   p_glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, w, h, 0, GL_RED, GL_UNSIGNED_BYTE, y);
-  p_glActiveTexture(GL_TEXTURE1);
-  p_glBindTexture(GL_TEXTURE_2D, r->tex[1]);
-  p_glPixelStorei(GL_UNPACK_ROW_LENGTH, ustride);
-  p_glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, w / 2, h / 2, 0, GL_RED, GL_UNSIGNED_BYTE, u);
-  p_glActiveTexture(GL_TEXTURE2);
-  p_glBindTexture(GL_TEXTURE_2D, r->tex[2]);
-  p_glPixelStorei(GL_UNPACK_ROW_LENGTH, vstride);
-  p_glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, w / 2, h / 2, 0, GL_RED, GL_UNSIGNED_BYTE, v);
+  if (chroma_fmt) {
+    /* NV12/NV21: one w/2 x h/2 RG8 texture; UNPACK_ROW_LENGTH counts texels = stride / 2. */
+    p_glActiveTexture(GL_TEXTURE1);
+    p_glBindTexture(GL_TEXTURE_2D, r->tex[1]);
+    p_glPixelStorei(GL_UNPACK_ROW_LENGTH, ustride / 2);
+    p_glTexImage2D(GL_TEXTURE_2D, 0, GL_RG8, w / 2, h / 2, 0, GL_RG, GL_UNSIGNED_BYTE, u);
+  } else {
+    p_glActiveTexture(GL_TEXTURE1);
+    p_glBindTexture(GL_TEXTURE_2D, r->tex[1]);
+    p_glPixelStorei(GL_UNPACK_ROW_LENGTH, ustride);
+    p_glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, w / 2, h / 2, 0, GL_RED, GL_UNSIGNED_BYTE, u);
+    p_glActiveTexture(GL_TEXTURE2);
+    p_glBindTexture(GL_TEXTURE_2D, r->tex[2]);
+    p_glPixelStorei(GL_UNPACK_ROW_LENGTH, vstride);
+    p_glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, w / 2, h / 2, 0, GL_RED, GL_UNSIGNED_BYTE, v);
+  }
   p_glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
   p_glActiveTexture(GL_TEXTURE0);
+  p_glUniform1f(r->u_nv12, chroma_fmt == 2 ? 2.0f : (chroma_fmt ? 1.0f : 0.0f));
   {   /* task 6.2 diag: attribute the real driver's INVALID_ENUM — upload side or draw side */
     GLenum stale = p_glGetError();
     if (stale)
@@ -636,6 +667,21 @@ int renderer_draw(struct renderer *r, const unsigned char *y, int ystride,
     }
   }
   return 0;
+}
+
+int renderer_draw(struct renderer *r, const unsigned char *y, int ystride,
+                  const unsigned char *u, int ustride, const unsigned char *v, int vstride,
+                  int w, int h, int colorspace, int range) {
+  return draw_impl(r, y, ystride, u, ustride, v, vstride, 0, w, h, colorspace, range);
+}
+
+int renderer_draw_hw(struct renderer *r, const unsigned char *y, int ystride,
+                     const unsigned char *u, const unsigned char *v, int uv_stride,
+                     int chroma_fmt, int w, int h, int colorspace, int range) {
+  if (chroma_fmt == RENDER_CHROMA_PLANAR)
+    return draw_impl(r, y, ystride, u, uv_stride, v, uv_stride, 0, w, h, colorspace, range);
+  return draw_impl(r, y, ystride, u, uv_stride, NULL, 0, chroma_fmt == RENDER_CHROMA_NV21 ? 2 : 1,
+                   w, h, colorspace, range);
 }
 
 /* Task 5.5 (spec render-pipeline 截图).  Call on the gl thread with the context current —

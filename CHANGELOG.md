@@ -3,6 +3,21 @@
 版本号是给消费方锁依赖用的；每条都写"能不能用"的变化，不写内部重构清单。
 公共 API 面见 `docs/integration.md`，那边的表与本文件同一个口径。
 
+## 未发布 — 硬解独立包 cyhwdecode（2026-12-25）
+
+4K60 HEVC 真机卡顿的根因是 FFmpeg 软解吞吐不足（~54 fps < 60）。硬解不放进 FFmpeg 的 HAR：
+
+- 新增独立包 `@cy/harmonyos-hwdecode`（`cyhwdecode/`，`libcyhwdecode.so`，OH_AVCodec 同步 buffer 模式，
+  H.264/H.265 输入 Annex-B、输出 NV12/NV21/YUV420P）。`scripts/pack.ps1` 产出 `dist/cyhwdecode.har`。
+- `@cy/harmonyos-ffmpeg` 通过 `dlopen("libcyhwdecode.so")` 桥接（`hw_bridge.c`），CMake/HAR 都不含
+  OH_AVCodec 平台解码库；`cyffmpeg.har` 只带 `libcyffmpeg.so`，依赖 `@cy/harmonyos-hwdecode` 单独安装。
+- `decodeStream(..., use_hw)` 与播放主路径都接硬解；播放端新增 NV12/NV21 渲染（`renderer_draw_hw`）、
+  硬解 seek（flush+restart）、运行中失败发 `decode-fallback` 事件并回退软解；新增观测
+  `isHwDecodeActive(handle)`。`setForceFallback` / 4:4:4 流保持软解。
+- 新夹具 `hw-h264-420.mp4` / `hw-h265-420.mp4` + `hw-expected.json`（`tests/hw-decode/gen.py`）；
+  新测试 `HwDecode`（5 用例）与 `HwPlayback`（3 用例）。真机 `HwDecode` 5/5（420 硬解 100 帧、
+  `fell_back 0`），模拟器 `HwPlayback` 3/3。详见 `docs/integration.md`「硬解独立包 cyhwdecode」。
+
 ## 1.1.0 — 2026-12-13（未发布，协议面补齐）
 
 `ftp://`、`sftp://`、DASH(`.mpd`) 都能用，并且都有真实数据流过的证据。

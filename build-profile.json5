@@ -87,6 +87,18 @@
           ]
         }
       ]
+    },
+    {
+      "name": "cyhwdecode",
+      "srcPath": "./cyhwdecode",
+      "targets": [
+        {
+          "name": "default",
+          "applyToProducts": [
+            "default"
+          ]
+        }
+      ]
     }
   ]
 }

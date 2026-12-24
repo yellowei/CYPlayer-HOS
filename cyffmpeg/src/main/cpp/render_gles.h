@@ -69,6 +69,15 @@ void renderer_set_default_flip(int on);
 int  renderer_draw(struct renderer *r, const unsigned char *y, int ystride,
                    const unsigned char *u, int ustride, const unsigned char *v, int vstride,
                    int w, int h, int colorspace, int range);
+/* Hardware-decoded frames: the platform decoder hands back NV12 (or NV21) — a Y plane plus one
+ * interleaved chroma plane — or planar YUV420P.  chroma_fmt: 0 = planar (u=U, v=V),
+ * 1 = NV12 (u = interleaved UV, uv_stride bytes per chroma row), 2 = NV21 (u = VU). */
+#define RENDER_CHROMA_PLANAR 0
+#define RENDER_CHROMA_NV12   1
+#define RENDER_CHROMA_NV21   2
+int  renderer_draw_hw(struct renderer *r, const unsigned char *y, int ystride,
+                      const unsigned char *u, const unsigned char *v, int uv_stride,
+                      int chroma_fmt, int w, int h, int colorspace, int range);
 /* Task 5.5 (spec render-pipeline 截图): read back the CURRENT frame — the back buffer right
  * after the draw, before the swap, which is the frame about to be displayed.  Call on the gl
  * thread with the context current (the loop thread — the one rule the spike paid for): the

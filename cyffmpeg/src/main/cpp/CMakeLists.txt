@@ -20,6 +20,10 @@ if(NOT IS_DIRECTORY "${PREBUILT}/lib")
 endif()
 
 include_directories("${PREBUILT}/include")
+# The hardware decode package's C API header (cyhwdecode.h) — header only: the library is
+# loaded at runtime with dlopen (hw_bridge.c), never linked.  The OH_AVCodec code itself
+# lives in the separate @cy/harmonyos-hwdecode package.
+include_directories("${REPO}/cyhwdecode/src/main/cpp/include")
 
 # The three archives that own a generated registration table — verified against the
 # archive itself, not from memory: libavformat.a carries allformats.o + protocols.o,
@@ -75,8 +79,8 @@ add_library(cyffmpeg SHARED
   demux.c
   decode.c
   decode_internal.c
-  decode_hw.c
-  hwprobe.c
+  hw_bridge.c
+  hw_backend.c
   renderprobe.c
   audiospike.c
   audio.c
@@ -102,12 +106,9 @@ target_link_libraries(cyffmpeg
     libace_napi.z.so
     libz.so                 # the sysroot ships zlib but has no pkgconfig dir — see D2
     libhilog_ndk.z.so
-    # The OH_AVCodec NDK (task 2.3's spike, hwprobe.c) — found in the sysroot the same way
-    # libace_napi.z.so is.  vdec is the decoder API, core is OH_AVFormat, codecbase is the
-    # shared types (buffer attrs, error codes); all three ship for every abi the SDK has.
-    libnative_media_vdec.so
-    libnative_media_core.so
-    libnative_media_codecbase.so
+    # No OH_AVCodec libraries here on purpose: hardware decoding lives in the separate
+    # @cy/harmonyos-hwdecode package and is reached only through dlopen at runtime
+    # (hw_bridge.c).  libcyffmpeg.so itself contains no platform decoder code.
     # Task 2.4's render layer.  EGL links normally — its runtime lib is real (the probe walked
     # it end-to-end to a green pixel); libnative_window.so carries the OHNativeWindow type the
     # XComponent callback hands over, libace_ndk.z.so the native XComponent callbacks.

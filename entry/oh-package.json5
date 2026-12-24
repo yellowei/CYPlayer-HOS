@@ -7,6 +7,7 @@
   "license": "",
   "dependencies": {
     "@cy/harmonyos-player": "file:../cyplayer",
-    "@cy/harmonyos-ffmpeg": "file:../cyffmpeg"
+    "@cy/harmonyos-ffmpeg": "file:../cyffmpeg",
+    "@cy/harmonyos-hwdecode": "file:../cyhwdecode"
   }
 }

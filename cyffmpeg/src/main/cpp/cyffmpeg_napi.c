@@ -45,7 +45,7 @@
 #include "avio_smbp.h"
 #include "demux.h"
 #include "decode.h"
-#include "hwprobe.h"
+#include "hw_bridge.h"
 #include "renderprobe.h"
 #include "audiospike.h"
 #include "xcomp.h"
@@ -368,6 +368,22 @@ static napi_value isDegraded(napi_env env, napi_callback_info info) {
   }
   napi_get_value_int32(env, argv[0], &handle);
   napi_get_boolean(env, playback_degraded(handle) > 0, &out);
+  return out;
+}
+
+/* fix-4k-hevc-playback: 1 while the instance decodes video on the hardware path
+ * (libcyhwdecode), 0 on software — observability beside the additive decode-fallback event. */
+static napi_value isHwDecodeActive(napi_env env, napi_callback_info info) {
+  napi_value argv[1], out;
+  size_t argc = 1;
+  int32_t handle = 0;
+
+  if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) != napi_ok || argc < 1) {
+    napi_throw_error(env, NULL, "isHwDecodeActive(handle)");
+    return NULL;
+  }
+  napi_get_value_int32(env, argv[0], &handle);
+  napi_get_boolean(env, playback_hw_active(handle) > 0, &out);
   return out;
 }
 
@@ -758,46 +774,54 @@ static napi_value decodeStream(napi_env env, napi_callback_info info) {
   #undef NARG
 }
 
-/* hwProbe() — task 2.3's spike, grown by 7.1.  Runs hwprobe.h's ladder for AVC, HEVC, AV1 and
- * VP9 on this device and reports each step's result; the hilog line is the answer the test is
- * really after.  No arguments — the question is about the device, not about a caller's choice. */
+/* hwProbe() — the capability ladder (moved to the @cy/harmonyos-hwdecode package; this
+ * marshals its answer).  Runs create/setcallback/configure/prepare/start for AVC, HEVC, AV1
+ * and VP9 on this device and reports each step's result.  No arguments — the question is
+ * about the device, not about a caller's choice.  If the hardware decode package is not
+ * installed every ladder answers failed at create with -1 steps (the package is absent). */
 static napi_value hwProbe(napi_env env, napi_callback_info info) {
+  enum { HWPROBE_STEPS = 5, HWPROBE_CODECS = 4 };
   static const char *const STEPS[HWPROBE_STEPS] = {
     "create", "setcallback", "configure", "prepare", "start"
   };
-  /* The object keys, in codec order (hwprobe.h).  7.1 added av1/vp9: the same question, asked
-   * of the two encodings whose hardware path the SDK only exposes from API 23. */
   static const char *const KEYS[HWPROBE_CODECS] = { "avc", "hevc", "av1", "vp9" };
-  struct hwprobe_result r;
+  static const char *const MIMES[HWPROBE_CODECS] = {
+    "video/avc", "video/hevc", "video/av1", "video/vp9"
+  };
+  const struct cyhw_api *api = hw_api();
   napi_value out, codec_obj, arr, item;
   int c, i;
 
   (void)info;
   napi_create_object(env, &out);
   for (c = 0; c < HWPROBE_CODECS; c++) {
-    hwprobe_run(&r, c);
-    if (r.failed_at < 0)
+    int step[HWPROBE_STEPS] = { -1, -1, -1, -1, -1 };
+    int failed_at = 0;
+    if (api && api->probe)
+      api->probe(c, step, &failed_at);
+    if (failed_at < 0)
       OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
-                   "hwprobe %{public}s: LADDER PASSED", r.mime);
+                   "hwprobe %{public}s: LADDER PASSED", MIMES[c]);
     else
       OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
-                   "hwprobe %{public}s: failed at %{public}s (step %{public}d)", r.mime,
-                   STEPS[r.failed_at], r.failed_at);
+                   "hwprobe %{public}s: failed at %{public}s (step %{public}d)%{public}s",
+                   MIMES[c], STEPS[failed_at >= 0 && failed_at < HWPROBE_STEPS ? failed_at : 0],
+                   failed_at, api ? "" : " — hwdecode package not loaded");
     for (i = 0; i < HWPROBE_STEPS; i++)
       OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "hwprobe   %{public}s = %{public}d",
-                   STEPS[i], r.step[i]);
+                   STEPS[i], step[i]);
 
     napi_create_object(env, &codec_obj);
-    set_str(env, codec_obj, "mime", r.mime);
+    set_str(env, codec_obj, "mime", (char *)MIMES[c]);
     napi_create_array_with_length(env, HWPROBE_STEPS, &arr);
     for (i = 0; i < HWPROBE_STEPS; i++) {
       napi_create_object(env, &item);
-      set_str(env, item, "step", STEPS[i]);
-      set_i32(env, item, "result", r.step[i]);
+      set_str(env, item, "step", (char *)STEPS[i]);
+      set_i32(env, item, "result", step[i]);
       napi_set_element(env, arr, i, item);
     }
     napi_set_named_property(env, codec_obj, "steps", arr);
-    set_i32(env, codec_obj, "failed_at", r.failed_at);
+    set_i32(env, codec_obj, "failed_at", failed_at);
     napi_set_named_property(env, out, KEYS[c], codec_obj);
   }
   return out;
@@ -1910,6 +1934,7 @@ static napi_value Init(napi_env env, napi_value exports) {
     { "setVideoThreadLimitForTest", NULL, setVideoThreadLimitForTest, NULL, NULL, NULL, napi_default, NULL },
     { "audioVolumeForTest", NULL, audioVolumeForTest, NULL, NULL, NULL, napi_default, NULL },
     { "isDegraded", NULL, isDegraded, NULL, NULL, NULL, napi_default, NULL },
+    { "isHwDecodeActive", NULL, isHwDecodeActive, NULL, NULL, NULL, napi_default, NULL },
     { "setRenderFlip", NULL, setRenderFlip, NULL, NULL, NULL, napi_default, NULL },
     { "subtitleEvents", NULL, subtitleEvents, NULL, NULL, NULL, napi_default, NULL },
   };

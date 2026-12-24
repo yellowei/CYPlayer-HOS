@@ -201,6 +201,9 @@ void playback_set_force_fallback(int handle, int on);
  * instead of freezing.  playback_degraded answers the level (0/1);
  * the counters remain the machine-readable evidence.  No public tuning knob. */
 int playback_degraded(int handle);
+/* 1 = the instance's video frames come from the hardware decoder (libcyhwdecode via dlopen),
+ * 0 = software.  Read-only; the device tests poll it to prove the main path took hardware. */
+int playback_hw_active(int handle);
 /* 3.2 TEST HOOK (not public API — the setForceFallback precedent): cap the NEXT video open's
  * frame threads so the degraded path is reproducible after the thread fix.  0 = policy
  * default.  The JS bridge's setVideoThreadLimitForTest mirrors it; the HAR surface does not

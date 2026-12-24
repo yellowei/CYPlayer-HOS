@@ -1,0 +1,6 @@
+{
+  "name": "libcyhwdecode.so",
+  "types": "./Index.d.ts",
+  "version": "1.0.0",
+  "description": "NAPI surface of the cyhwdecode hardware decode package"
+}

@@ -15,6 +15,8 @@
 #include "subtitles.h"   /* task 3.6: the live subtitle path — the strip + the timing rule */
 #include "xcomp.h"       /* task 4.1: the surface registry (D10's bind side) */
 #include "video_threads.h"   /* fix-4k-hevc-playback D1: the shared video thread policy */
+#include "hw_backend.h"      /* hardware decode main path (dlopen client; decoder in @cy/harmonyos-hwdecode) */
+#include "hw_bridge.h"       /* CYHW_PIXEL_* codes the hw_play_frame reports */
 
 #include <errno.h>
 #include <stdio.h>
@@ -113,6 +115,18 @@ struct playback {
                                      * first engagement log is the same edge) — the screenshot
                                      * verb asks this to answer from the live path */
   int force_fallback;            /* task 6.2 test hook: even yuv420p takes the RGB path (playback.h) */
+  /* Hardware decode main path (hw_backend.h): use_hw 1 = video frames come from
+   * libcyhwdecode (via dlopen) instead of the software avctx.  hw_last is the last hardware
+   * frame drawn — its output buffer stays held by the decoder until the next frame arrives, so
+   * the pause / resize redraw paths can replay it. */
+  struct hw_play *hw;
+  int use_hw;
+  struct hw_play_frame hw_last;   /* last drawn hw frame — planes point into hw_copy */
+  unsigned char *hw_copy;         /* playback-owned packed Y+chroma copy for redraws */
+  size_t hw_copy_cap;
+  int hw_have_last;
+  int hw_logged_frames;
+  int hw_bad_pix_logged;
   int render_flip;               /* 1 = mirror V in the renderer (playback_set_render_flip) */
   int mode;                      /* task 4.4 (D-ux7): this instance's render mode — the field is
                                   * the instance's (survives unbind like speed/volume); the
@@ -314,6 +328,15 @@ void playback_unbind(int handle) {
     audio_close(p->audio);
     p->audio = NULL;
   }
+  if (p->hw) {
+    hw_play_close(p->hw);
+    p->hw = NULL;
+  }
+  p->use_hw = 0;
+  p->hw_have_last = 0;
+  free(p->hw_copy);
+  p->hw_copy = NULL;
+  p->hw_copy_cap = 0;
   if (p->frame)
     av_frame_free(&p->frame);
   if (p->last_frame)
@@ -420,6 +443,7 @@ static long long mono_us(void);
 /* Resize redraw (2026-12-22) — defined after shot_answer; forward-declared for pace()'s pause
  * hold, which parks the playback thread mid-stream when paused. */
 static void redraw_last(struct playback *p, struct renderer *r);
+static int seek_container(struct playback *p, long long target_us);
 
 static int pace(struct playback *p, long long pts_us, int *have_t0, struct timespec *t0) {
   struct timespec now, ts;
@@ -649,6 +673,24 @@ static void redraw_last(struct playback *p, struct renderer *r) {
   AVFrame *f = p->last_frame;
   if (p->redraw_left <= 0)
     return;
+  if (p->use_hw) {
+    int cf;
+    if (!p->hw_have_last)
+      return;
+    p->redraw_left--;
+    if (!r)
+      r = p->r ? p->r : xcomp_renderer();
+    if (!r)
+      return;
+    if (p->hw_last.pix == CYHW_PIXEL_NV12) cf = RENDER_CHROMA_NV12;
+    else if (p->hw_last.pix == CYHW_PIXEL_NV21) cf = RENDER_CHROMA_NV21;
+    else if (p->hw_last.pix == CYHW_PIXEL_YUV420P) cf = RENDER_CHROMA_PLANAR;
+    else return;
+    renderer_draw_hw(r, p->hw_last.y, p->hw_last.stride, p->hw_last.u, p->hw_last.v,
+                     p->hw_last.chroma_stride, cf, p->hw_last.width, p->hw_last.height,
+                     AVCOL_SPC_UNSPECIFIED, AVCOL_RANGE_UNSPECIFIED);
+    return;
+  }
   p->redraw_left--;
   if (!r)
     r = p->r ? p->r : xcomp_renderer();   /* pace()'s pause hold has no renderer at hand */
@@ -726,6 +768,164 @@ static void drain_draw(struct playback *p, struct renderer *r, int *have_t0,
   }
 }
 
+/* ---- hardware decode main path (hw_backend.h) ----------------------------------------- */
+
+/* Keep a playback-owned copy of the drawn frame so pause / resize redraws stay valid after the
+ * decoder takes its output buffer back (hw_play_recv releases the previous buffer on entry).
+ * The copy packs Y then U/V (or the interleaved UV plane for NV12/NV21) at the decoder's own
+ * row strides, so the renderer sees the same geometry as the live frame. */
+static int keep_hw_frame(struct playback *p, const struct hw_play_frame *hf) {
+  size_t y_sz, c_sz, need;
+  unsigned char *buf;
+
+  if (hf->pix != CYHW_PIXEL_NV12 && hf->pix != CYHW_PIXEL_NV21 && hf->pix != CYHW_PIXEL_YUV420P)
+    return 0;
+  if (!hf->y || !hf->u || hf->stride <= 0 || hf->height <= 0 || hf->chroma_stride <= 0)
+    return 0;
+  if (hf->pix == CYHW_PIXEL_YUV420P && !hf->v)
+    return 0;
+  y_sz = (size_t)hf->stride * (size_t)hf->height;
+  c_sz = (size_t)hf->chroma_stride * (size_t)(hf->height / 2);
+  need = y_sz + (hf->pix == CYHW_PIXEL_YUV420P ? 2 * c_sz : c_sz);
+  if (need > p->hw_copy_cap) {
+    buf = (unsigned char *)realloc(p->hw_copy, need);
+    if (!buf)
+      return 0;
+    p->hw_copy = buf;
+    p->hw_copy_cap = need;
+  }
+  memcpy(p->hw_copy, hf->y, y_sz);
+  p->hw_last = *hf;
+  p->hw_last.y = p->hw_copy;
+  p->hw_last.u = p->hw_copy + y_sz;
+  if (hf->pix == CYHW_PIXEL_YUV420P) {
+    memcpy(p->hw_copy + y_sz, hf->u, c_sz);
+    memcpy(p->hw_copy + y_sz + c_sz, hf->v, c_sz);
+    p->hw_last.v = p->hw_copy + y_sz + c_sz;
+  } else {
+    memcpy(p->hw_copy + y_sz, hf->u, c_sz);
+    p->hw_last.v = NULL;
+  }
+  p->hw_have_last = 1;
+  return 1;
+}
+
+/* Draw one hardware-decoded frame with the same pacing / counters as draw_frame.  pace() may
+ * park on the audio clock / pause wait and redraw_last() answers from the previous drawn
+ * frame's copy; the new frame is copied only once it passed the pace budget. */
+static void draw_frame_hw(struct playback *p, struct renderer *r, const struct hw_play_frame *hf,
+                          int *have_t0, struct timespec *t0) {
+  long long pts_us = hf->pts_us;
+  int cf;
+
+  if (p->hw_logged_frames < 5) {
+    p->hw_logged_frames++;
+    OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
+                 "playback hw: frame[%{public}d] pts=%{public}lld %{public}dx%{public}d pix=%{public}d stride=%{public}d chroma=%{public}d key=%{public}d",
+                 p->hw_logged_frames - 1, pts_us, hf->width, hf->height, hf->pix, hf->stride,
+                 hf->chroma_stride, hf->key);
+  }
+  if (!pace(p, pts_us, have_t0, t0)) {
+    if (!p->stop) {
+      p->frames_dropped++;
+      degrade_note_late(p, pts_us >= 0 && p->last_late_us > 0 ? pts_us + p->last_late_us : -1);
+    }
+    return;
+  }
+  if (p->stop)
+    return;
+  p->frames_drawn++;
+  degrade_note_ontime(p);
+  p->last_drawn_pts = pts_us;
+  if (!r)
+    return;
+  if (hf->pix == CYHW_PIXEL_NV12) cf = RENDER_CHROMA_NV12;
+  else if (hf->pix == CYHW_PIXEL_NV21) cf = RENDER_CHROMA_NV21;
+  else if (hf->pix == CYHW_PIXEL_YUV420P) cf = RENDER_CHROMA_PLANAR;
+  else {
+    if (!p->hw_bad_pix_logged) {
+      p->hw_bad_pix_logged = 1;
+      OH_LOG_Print(LOG_APP, LOG_WARN, LOG_DOMAIN, LOG_TAG,
+                   "playback hw: unexpected output pixel format %{public}d — frame not drawn", hf->pix);
+    }
+    return;
+  }
+  if (!keep_hw_frame(p, hf))
+    return;
+  /* The platform decoder does not tag colour metadata: UNSPECIFIED falls back to the
+   * renderer's swscale rule (BT.601 for SD, BT.709 above) and limited range. */
+  renderer_draw_hw(r, p->hw_last.y, p->hw_last.stride, p->hw_last.u, p->hw_last.v,
+                   p->hw_last.chroma_stride, cf, p->hw_last.width, p->hw_last.height,
+                   AVCOL_SPC_UNSPECIFIED, AVCOL_RANGE_UNSPECIFIED);
+}
+
+/* Pull ready frames and draw them.  0 = drained, 2 = hardware EOS, -1 = hardware failure.
+ * Software decodes exactly as before (drain_draw) and always answers 0.  wait_ms > 0 is the
+ * EOS drain (the hardware decoder needs time to emit its last buffered frames). */
+static int drain_video(struct playback *p, struct renderer *r, int *have_t0,
+                       struct timespec *t0, int wait_ms) {
+  if (!p->use_hw) {
+    drain_draw(p, r, have_t0, t0);
+    return 0;
+  }
+  for (;;) {
+    struct hw_play_frame hf;
+    int rr = hw_play_recv(p->hw, &hf, wait_ms);
+    if (rr == 1) {
+      draw_frame_hw(p, r, &hf, have_t0, t0);
+      wait_ms = 0;
+      continue;
+    }
+    if (rr == 0)
+      return 0;
+    if (rr == 2)
+      return 2;
+    return -1;
+  }
+}
+
+/* Mid-play hardware failure: tear the hardware decoder down and continue on software, which
+ * was opened at prepare and has been idle.  The container and the audio clock restart at the
+ * nearest keyframe before `target_us` — a short replay of that GOP, never a frozen picture. */
+static void hw_fallback_to_soft(struct playback *p, long long target_us, int *have_t0) {
+  OH_LOG_Print(LOG_APP, LOG_WARN, LOG_DOMAIN, LOG_TAG,
+               "playback: hardware decode failed — falling back to software at %{public}lld us",
+               target_us);
+  if (p->hw) {
+    hw_play_close(p->hw);
+    p->hw = NULL;
+  }
+  p->use_hw = 0;
+  p->hw_have_last = 0;
+  if (seek_container(p, target_us) >= 0) {
+    avcodec_flush_buffers(p->avctx);
+    if (p->audio)
+      audio_flush(p->audio);
+    *have_t0 = 0;
+    p->resync_grace_until_us = mono_us() + RESYNC_GRACE_US;
+  }
+  playback_emit_event("decode-fallback", 0, "", 0, 0, p->handle);
+}
+
+/* Flush the video decoder (hardware or software) for a seek / restart.  A hardware flush that
+ * fails drops the session to software right here; the caller then flushes the software path. */
+static void video_flush(struct playback *p, int *have_t0) {
+  if (p->use_hw) {
+    p->hw_have_last = 0;
+    if (hw_play_flush(p->hw) != 0) {
+      OH_LOG_Print(LOG_APP, LOG_WARN, LOG_DOMAIN, LOG_TAG,
+                   "playback: hardware flush failed — switching to software");
+      hw_play_close(p->hw);
+      p->hw = NULL;
+      p->use_hw = 0;
+      playback_emit_event("decode-fallback", 0, "", 0, 0, p->handle);
+    }
+  }
+  if (!p->use_hw)
+    avcodec_flush_buffers(p->avctx);
+  *have_t0 = 0;
+}
+
 /* The container seek both restart paths share.  hls_read_seek indexes
  * s->streams[stream_index] — the container-level -1 is OUT OF RANGE for the HLS master (mov
  * handles -1; HLS does not — measured 2026-11-01: the seek executed, reported success, and
@@ -758,7 +958,10 @@ static int seek_clean_keyframe(struct playback *p, struct renderer *r, AVPacket 
                                long long *key_us_out) {
   if (seek_container(p, target_us) < 0)
     return -1;
-  avcodec_flush_buffers(p->avctx);
+  if (p->use_hw)
+    video_flush(p, have_t0);
+  else
+    avcodec_flush_buffers(p->avctx);
   if (p->sub_avctx)
     avcodec_flush_buffers(p->sub_avctx);
   for (int n = 0; n < RESYNC_SCAN_MAX_PKTS; n++) {
@@ -778,8 +981,16 @@ static int seek_clean_keyframe(struct playback *p, struct renderer *r, AVPacket 
         p->resync_grace_until_us = mono_us() + RESYNC_GRACE_US;   /* decoder priming */
         if (key_us_out)
           *key_us_out = pts_us;
-        if (avcodec_send_packet(p->avctx, pkt) == 0)
+        if (p->use_hw) {
+          if (hw_play_send(p->hw, pkt) == 0) {
+            if (drain_video(p, r, have_t0, t0, 0) < 0)
+              hw_fallback_to_soft(p, pts_us, have_t0);
+          } else {
+            hw_fallback_to_soft(p, pts_us, have_t0);
+          }
+        } else if (avcodec_send_packet(p->avctx, pkt) == 0) {
           drain_draw(p, r, have_t0, t0);
+        }
         av_packet_unref(pkt);
         return 1;
       }
@@ -885,7 +1096,7 @@ static void *playback_thread(void *opaque) {
            * the end of the file): the old plain restart at the target — the decoder drops
            * forward to the target itself. */
           if (seek_container(p, target) >= 0) {
-            avcodec_flush_buffers(p->avctx);
+            video_flush(p, &have_t0);
             if (p->audio)
               audio_flush(p->audio);            /* the audio half runs its own flush contract */
             if (p->sub_avctx) {
@@ -934,7 +1145,7 @@ static void *playback_thread(void *opaque) {
          * and the decoders back at the request and continue as an ordinary restart — a
          * failed jump must never lose the loop's place. */
         if (seek_container(p, target) >= 0) {
-          avcodec_flush_buffers(p->avctx);
+          video_flush(p, &have_t0);
           if (p->audio)
             audio_flush(p->audio);
           have_t0 = 0;
@@ -1028,16 +1239,30 @@ static void *playback_thread(void *opaque) {
       }
     }
     if (pkt->stream_index == p->stream_index) {
-      if (avcodec_send_packet(p->avctx, pkt) == 0)
+      if (p->use_hw) {
+        long long fb_target = p->last_drawn_pts > 0 ? p->last_drawn_pts : 0;
+        if (hw_play_send(p->hw, pkt) != 0 ||
+            drain_video(p, r, &have_t0, &t0, 0) < 0)
+          hw_fallback_to_soft(p, fb_target, &have_t0);
+      } else if (avcodec_send_packet(p->avctx, pkt) == 0) {
         drain_draw(p, r, &have_t0, &t0);
+      }
     }
     av_packet_unref(pkt);
   }
 
   /* Flush, then hold: the last frame stays on screen until Stop — the demo's screenshot is of a
    * held picture, and the state machine (2.7) is what formalizes "completed". */
-  if (!p->stop && avcodec_send_packet(p->avctx, NULL) >= 0)
-    drain_draw(p, r, &have_t0, &t0);
+  if (!p->stop) {
+    if (p->use_hw) {
+      if (hw_play_eos(p->hw) == 0) {
+        while (!p->stop && drain_video(p, r, &have_t0, &t0, 50) == 0)
+          ;   /* drain to EOS (2) or a decoder error (treated as end of stream) */
+      }
+    } else if (avcodec_send_packet(p->avctx, NULL) >= 0) {
+      drain_draw(p, r, &have_t0, &t0);
+    }
+  }
   if (!p->stop && p->audio)
     audio_drain(p->audio);   /* flush Sonic, run the ring dry (bounded: the ring is 2 s) */
   /* Task 2.7: the completed edge — the state machine's ArkTS side owns the transition, native
@@ -1125,6 +1350,23 @@ static int prepare_core(struct playback *p, const char *url, int stream_index,
     goto fail_src;
   }
 
+  /* Hardware decode main path (hw_backend.h): the software decoder above stays open as the
+   * fallback; the hardware session is created only for streams it can actually take (H.264 /
+   * H.265 4:2:0, and never when the RGB fallback hook was asked for).  Any failure here —
+   * package absent, create/start refused — leaves use_hw 0 and the software path untouched. */
+  p->hw = NULL;
+  p->use_hw = 0;
+  p->hw_have_last = 0;
+  if (!p->force_fallback && hw_play_eligible(st) && hw_play_open(&p->hw, st) == 0) {
+    p->use_hw = 1;
+    OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
+                 "playback: video decode -> hardware (%{public}s, inst %{public}d)",
+                 p->src.fmt->iformat ? p->src.fmt->iformat->name : "?", p->handle);
+  } else {
+    OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
+                 "playback: video decode -> software (inst %{public}d)", p->handle);
+  }
+
   /* Task 2.6: the audio stream — first audio stream wins (track selection is 3.3's; the
    * enumeration the spec wants already lives in the demux layer).  Best-effort: a decoder
    * that will not open costs us sound, not the picture.  Created, not started — the start
@@ -1186,6 +1428,15 @@ static int prepare_core(struct playback *p, const char *url, int stream_index,
   return 0;
 
 fail_src:
+  if (p->hw) {
+    hw_play_close(p->hw);
+    p->hw = NULL;
+  }
+  p->use_hw = 0;
+  p->hw_have_last = 0;
+  free(p->hw_copy);
+  p->hw_copy = NULL;
+  p->hw_copy_cap = 0;
   if (p->frame)
     av_frame_free(&p->frame);
   if (p->last_frame)
@@ -1242,6 +1493,15 @@ static void release_source(struct playback *p) {
     audio_close(p->audio);
     p->audio = NULL;
   }
+  if (p->hw) {
+    hw_play_close(p->hw);
+    p->hw = NULL;
+  }
+  p->use_hw = 0;
+  p->hw_have_last = 0;
+  free(p->hw_copy);
+  p->hw_copy = NULL;
+  p->hw_copy_cap = 0;
   if (p->sub_avctx)
     avcodec_free_context(&p->sub_avctx);
   if (p->frame)
@@ -1688,6 +1948,15 @@ void playback_set_force_fallback(int handle, int on) {
 int playback_degraded(int handle) {
   struct playback *p = resolve(handle);
   return p ? p->degrade_level : 0;
+}
+
+/* fix-4k-hevc-playback: is this instance's video decode on the hardware path (libcyhwdecode,
+ * dlopen'd from @cy/harmonyos-hwdecode)?  Read-only observability for the device tests: 1 =
+ * the playback loop is drawing hardware frames, 0 = software (absent package, ineligible
+ * stream, or a runtime fallback already happened). */
+int playback_hw_active(int handle) {
+  struct playback *p = resolve(handle);
+  return p && p->use_hw && p->hw ? 1 : 0;
 }
 
 /* fix-4k-hevc-playback 3.2 test hook (video_threads.h): cap the NEXT video open's frame

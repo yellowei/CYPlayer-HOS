@@ -4,6 +4,7 @@ import goldenDemuxTest from './GoldenDemux.test';
 import goldenDecodeTest from './GoldenDecode.test';
 import hwProbeTest from './HwProbe.test';
 import hwDecodeTest from './HwDecode.test';
+import hwPlaybackTest from './HwPlayback.test';
 import codecLadderTest from './CodecLadder.test';
 import degradationTest from './Degradation.test';
 import playback4k60Test from './Playback4K60.test';
@@ -26,6 +27,7 @@ export default function testsuite() {
   goldenDecodeTest();
   hwProbeTest();
   hwDecodeTest();
+  hwPlaybackTest();
   codecLadderTest();
   degradationTest();
   playback4k60Test();

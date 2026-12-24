@@ -51,9 +51,13 @@ PlayerView({ src: url, active: this.vis[i] })
 - `ftp://`、`sftp://`、DASH(`.mpd`) 已编译进库（2026-12-13）：`sftp` 走 libssh 0.11.5 + mbedTLS 后端，
   DASH 走 libxml2 2.12.10。ftp/sftp/smbp 的全流程回归已对本地 docker 测试台跑通
   （2026-12-23 起谁测谁本地起台：`tests/beds/start-bed.ps1`，见 `docs/integration.md` 协议测试台节）。
-- **硬解未接**：当前全部走软解。真机上 AVC/HEVC/AV1/VP9 四个解码器都能起来（`hwProbe` 2026-12-06 全
-  PASS），但框架不交应用可寻址缓冲，取不到帧——这是平台约束，不是开关没打开；4K 高码率请按软解预算，
-  4K AV1 在节拍路径上尤其紧（数字见 `docs/integration.md` 的 dav1d 节）。
+- **硬解（2026-12-25）**：硬解在独立包 `@cy/harmonyos-hwdecode`（`libcyhwdecode.so`，
+  OH_AVCodec 同步 buffer 模式），**不在** `@cy/harmonyos-ffmpeg` 的 HAR 内；引擎运行时
+  `dlopen` 桥接，包里没有它时自动走软解。H.264/H.265 4:2:0（含 10-bit）的 `decodeStream`
+  和播放主路径都接硬解（NV12/NV21 渲染），初始化或运行中失败回退软解并发 `decode-fallback`
+  事件；4:4:4/RGB 流与 `setForceFallback` 保持软解。`isHwDecodeActive(handle)` 可观测。
+  打包见 `scripts/pack.ps1`（`dist/cyhwdecode.har`），细节与实测数字见 `docs/integration.md`
+  的「硬解独立包 cyhwdecode」节；4K AV1（dav1d）仍是软解预算。
 - **4K 软解预算（fix-4k-hevc-playback，2026-12-23）**：视频软解启用受限帧线程
   （`clamp(核数, 1, 4)`，FFmpeg 默认是单线程）；4K60 HEVC Main 已有回归夹具与播放级测试
   （修复前单线程冻结在个位数帧，修复后模拟器连续出帧 ×0.858；真机 DEL-AL20 实测 240/240 满帧、0 丢、

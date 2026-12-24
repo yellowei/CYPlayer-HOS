@@ -1,5 +1,18 @@
 # Changelog — @cy/harmonyos-ffmpeg
 
+## 未发布 — 硬解桥接 + 播放主路径硬解（2026-12-25）
+
+- 硬解实现移出本包：新增独立包 `@cy/harmonyos-hwdecode`（`libcyhwdecode.so`），本包只保留
+  `hw_bridge.c`（`dlopen/dlsym`）与 `hw_backend.c`（解码接口的硬解 producer + 播放用同步
+  `hw_play_*` 客户端）；CMake 不再链接任何 OH_AVCodec 库，`.so`/HAR 内不含平台解码代码。
+- `decodeStream(..., use_hw=true)` 对 4:2:0 H.264/H.265 走硬解，失败（含 4:4:4/RGB 流）从运行时
+  回退软解并置 `stats.fell_back=1`。
+- 播放主路径接入硬解（H.264/H.265 4:2:0/10-bit；`setForceFallback` 或 4:4:4 流保持软解）：
+  新增 `renderer_draw_hw`（NV12/NV21/YUV420P）、硬解 seek flush、`decode-fallback` 事件与
+  观测导出 `isHwDecodeActive(handle)`。
+- 新夹具 `hw-h264-420.mp4` / `hw-h265-420.mp4` / `hw-expected.json`；`HwDecode` 5 用例、
+  `HwPlayback` 3 用例。
+
 ## 1.0.2 — 2026-12-22（双 ABI 发布件 + 每实例画面比例）
 
 - **双 ABI 发布件**：发布件从 arm64 单 ABI 改为双 ABI（arm64-v8a + x86_64），消费方从 registry 直装即可在模拟器跑，不必再拿本地 fixture 件。代价是包体多带一份 x86_64 的 `.so`（约 10 MB）。`scripts/pack.ps1` 的发布件改名 `cyffmpeg-dual.har`；fixture 件 `cyffmpeg.har` 不变（仍双 ABI + `file:` 依赖）。

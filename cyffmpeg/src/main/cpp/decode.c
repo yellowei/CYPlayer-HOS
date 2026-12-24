@@ -26,7 +26,7 @@
  */
 #include "decode.h"
 #include "decode_internal.h"
-#include "decode_hw.h"
+#include "hw_backend.h"
 #include "demux.h"
 #include "video_threads.h"   /* fix-4k-hevc-playback D1: the shared video thread policy */
 
@@ -461,8 +461,25 @@ int decode_stream(const char *url, int stream_index, double window_min_s, double
   pthread_mutex_unlock(&d->q.m);
 
   if (hw_run) {
+    int hw_failed;
     hw_backend_stop(hw);          /* wake the feeder's waits, then it tears the codec down */
+    hw_failed = hw_backend_failed(hw);
     hw_backend_join(hw);
+    if (hw_failed) {
+      /* The decoder opened (ladder + first buffer probe passed) but failed on the stream
+       * itself — e.g. a profile the hardware cannot decode, like the 4:4:4 / RGB goldens —
+       * or hit a decoder error mid-run.  不中断播放: rerun the whole stream on software from a
+       * fresh demuxer and report the fallback event once. */
+      dq_destroy(&d->q);
+      demux_close(&d->src);
+      free(d);
+      memset(out, 0, sizeof *out);
+      if (decode_stream(url, stream_index, window_min_s, window_max_s, cap, 0, out, err,
+                        errlen) != 0)
+        return -1;
+      out->stats.fell_back = 1;
+      return 0;
+    }
   } else {
     pthread_join(d->th, NULL);
   }

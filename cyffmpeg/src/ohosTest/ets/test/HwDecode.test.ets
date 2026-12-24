@@ -55,6 +55,12 @@ interface ExpectedFrames {
   files: ExpStream[];
 }
 
+/* hw-expected.json (tests/hw-decode/gen.py): the pts/key/size a hardware-decodable 4:2:0
+ * stream must produce.  golden-h264/h265 are 4:4:4 / RGB, so the platform decoders reject
+ * them and those two tests exercise the runtime fallback; the 4:2:0 runs below are the ones
+ * that walk the hardware path. */
+let hwExpected: ExpectedFrames;
+
 let ctx: common.Context;
 let sandbox: string;
 let baseline: ExpectedFrames;
@@ -108,6 +114,16 @@ function baselineFor(file: string, idx: number): ExpStream {
   }
   throw new Error('the baseline has no entry for ' + file + ' stream ' + idx +
     ' — regenerate expected_frames.json');
+}
+
+function hwBaselineFor(file: string, idx: number): ExpStream {
+  for (const s of hwExpected.files) {
+    if (s.file === file && s.stream_index === idx) {
+      return s;
+    }
+  }
+  throw new Error('hw-expected.json has no entry for ' + file + ' stream ' + idx +
+    ' — regenerate with tests/hw-decode/gen.py');
 }
 
 function haveOf(got: DecodeResult): Record<string, string>[] {
@@ -176,8 +192,11 @@ export default function hwDecodeTest() {
       }
 
       baseline = JSON.parse(readJson('expected_frames.json')) as ExpectedFrames;
+      hwExpected = JSON.parse(readJson('hw-expected.json')) as ExpectedFrames;
       stage('golden-h264.mp4');
       stage('golden-h265.mp4');
+      stage('hw-h264-420.mp4');
+      stage('hw-h265-420.mp4');
     })
 
     it('h264_falls_back_on_the_emulator_and_the_run_continues', 0, () => {
@@ -250,6 +269,38 @@ export default function hwDecodeTest() {
       }
       walkFull('golden-h264.mp4[0] software control', want.frames, haveOf(got), diffs);
       hilog.info(0xC123, 'cyplayer', 'h264 software control: %{public}d frames, fell_back %{public}d',
+        got.frames.length, got.stats.fell_back);
+      expect(diffs.join('\n')).assertEqual('');
+    })
+
+    /* The hardware path itself: 4:2:0 streams the platform decoder can actually decode
+     * (hw-h264-420.mp4 / hw-h265-420.mp4 — 320x240, 100 frames, key every 25, no B-frames).
+     * On a device the ask must run on hardware (fell_back == 0); on the emulator either path
+     * is accepted because the compared fields are the same on both.  The walk is walkHw on
+     * both paths: pts_us / key / width / height are what the hardware reports, and software
+     * produces the same values. */
+    it('h264_420_runs_on_hardware_and_reports_pts_key_size', 0, () => {
+      const want: ExpStream = hwBaselineFor('hw-h264-420.mp4', 0);
+      const got: DecodeResult = decodeStream(sandbox + '/hw-h264-420.mp4', 0, 0, 0, CAP, true);
+      const diffs: string[] = [];
+      if (onDevice() && got.stats.fell_back !== 0) {
+        diffs.push('fell_back: got ' + got.stats.fell_back + ', want 0 — a 4:2:0 H.264 stream must stay on the hardware decoder');
+      }
+      walkHw('hw-h264-420.mp4[0] hardware', want.frames, haveOf(got), diffs);
+      hilog.info(0xC123, 'cyplayer', 'h264 420 run: %{public}d frames, fell_back %{public}d',
+        got.frames.length, got.stats.fell_back);
+      expect(diffs.join('\n')).assertEqual('');
+    })
+
+    it('h265_420_runs_on_hardware_and_reports_pts_key_size', 0, () => {
+      const want: ExpStream = hwBaselineFor('hw-h265-420.mp4', 0);
+      const got: DecodeResult = decodeStream(sandbox + '/hw-h265-420.mp4', 0, 0, 0, CAP, true);
+      const diffs: string[] = [];
+      if (onDevice() && got.stats.fell_back !== 0) {
+        diffs.push('fell_back: got ' + got.stats.fell_back + ', want 0 — a 4:2:0 HEVC stream must stay on the hardware decoder');
+      }
+      walkHw('hw-h265-420.mp4[0] hardware', want.frames, haveOf(got), diffs);
+      hilog.info(0xC123, 'cyplayer', 'h265 420 run: %{public}d frames, fell_back %{public}d',
         got.frames.length, got.stats.fell_back);
       expect(diffs.join('\n')).assertEqual('');
     })

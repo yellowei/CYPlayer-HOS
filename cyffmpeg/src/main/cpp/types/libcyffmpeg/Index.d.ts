@@ -401,6 +401,11 @@ export function audioVolumeForTest(handle: number): number;
  * shed).  Read-only observability beside the additive 'degraded'/'recovered' events. */
 export function isDegraded(handle: number): boolean;
 
+/* fix-4k-hevc-playback: true while the instance decodes video through the hardware decoder
+ * (libcyhwdecode, dlopen'd from @cy/harmonyos-hwdecode); false on software (package absent,
+ * ineligible stream, or after a runtime decode-fallback).  Read-only observability. */
+export function isHwDecodeActive(handle: number): boolean;
+
 /* The V-flip switch (not public API — a platform fact, not a feature): 1 mirrors the quad's V
  * axis for GL stacks that keep textbook GL semantics, where the authored quad shows the picture
  * upside down.  Measured 2026-12-02 on the emulator; the DEL-AL20 keeps the authored shape.
