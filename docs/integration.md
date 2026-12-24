@@ -1031,8 +1031,56 @@ test-videos.co.uk 的 H.265 档现最高 1080p（2160 直链已 404）；bbb3d �
 
 测试：`Degradation`（cyffmpeg_test）；消费端 `PlaybackPerfTest#perf_ftp_4k_hevc`（entry_test）。
 
+实测（真机 DEL-AL20，`5QV0225B26000922`，API 26 / arm64-v8a / `av_cpu_count()=9`，Wi-Fi 到宿主
+FTP 台 `192.168.50.220`，2026-12-24，提交 1e2d075）：
+- `Degradation` 2/2、`Playback4K60` 1/1 同机绿（`Playback4K60` 的 seek 走 `no clean keyframe …
+  plain restart` 分支——阶梯夹具只有 pts=0 关键帧——after seek drawn 330→390）。全类
+  `ProtocolRegression` **20 / 19 过**（唯一红仍是既有 `hls_full_pipeline_like_local`）。
+- `ftp_plays_the_real_4k60_source`（10 s / 24 Mbps Main10 MP4，FTP；关键帧在 0.03 / 2.03 / 4.00 /
+  6.03 / 8.03 s）：全类连跑 pre-seek 2 s 窗 `drawn 85→206（≈60 fps）、dropped 0、degraded=0、
+  pos 3.44 s`，`seek: 4991666 us landed on clean keyframe 6033333 us`，after seek `drawn
+  206→214、pos 6.36 s、degraded=0`。同用例单跑：落点 103 ms（连跑那次 1.61 s，FTP range 重读
+  抖动）；落点后 1 s 内 41 丢 → `decode degraded: level=1 (NONREF + skip_loop_filter) after 41
+  drops in 1045104 us` → `decode resync: 7615918 -> keyframe 8033333 us` → after seek `drawn
+  207→221、pos 8.23 s、degraded=1`。（另有一次全类连跑在 60 fps 的 `frame format … skipped`
+  刷屏下 hilog 丢了落点/降级行，用例仍 PASS；以单跑与第二次全类为准。）
+
+测试：`Degradation`（cyffmpeg_test）；消费端 `PlaybackPerfTest#perf_ftp_4k_hevc`（entry_test）。
+
 取舍：不加公共的"降级开关/帧率上限"设置项——契约是状态与事件的可观察性，消费方可以
 在其上自建 UI；阈值由实测定（design D3 的 open question），改阈值改常量并复跑本测试。
+
+## 消费端端到端：`CYFileBrowser-HOS` 的 4K60 性能用例（任务 2.3 / 4.3 / 5.2，2026-12-24）
+
+`entry/src/ohosTest/ets/test/PlaybackPerf.test.ets`（模块 `entry_test`，bundle
+`com.yellowei.player`，UiDriver 驱动 UI；HAR：cyplayer@91b657a + cyffmpeg@1e2d075）四个用例。
+`samplePlayback` 每 500 ms 打一行 `perf: <label> t=… drawn= dropped=`，结束打 `perf: mem …
+rss_kb= peak_rss_kb=` 与 `perf: frames <label> drawn X -> Y (+Δ) dropped … samples=…`；
+`assertFramesGrew` 断言窗口内 `frames_drawn` 严格增长（`drawnOf/droppedOf` 宽松读字段，旧 HAR
+字段缺席时为 -1）。`perf_ftp_4k_hevc` = pre-seek 20 s 窗 + seek 到 106.156 s + post-seek 3 s 窗。
+
+| 用例 | 模拟器（4 vCPU，x86_64） | 真机 DEL-AL20（WLAN 192.168.50.220） |
+| --- | --- | --- |
+| `perf_ftp_throughput`（一次读 20 MB） | 重跑 20971520 B / 34.6 Mbps 过；首跑短读 8 KB（20963328）失败——消费端 `FtpProvider` 偶发 | 20971520 B / 2.03 s / 9.86 Mbps |
+| `perf_ftp_movie`（`cyfb-ftp` 的 golden.mp4） | playing_ms=363；drawn 1→188 (+187)、dropped 12、samples 24、peak RSS 219 308 KB | playing_ms=393；drawn 0→200 (+200)、dropped 0、samples 22、peak RSS 169 780 KB |
+| `perf_local_movie`（下载目录本地 mp4） | drawn 1→182 过 | 复跑过（首跑找不到 `downloads` UI 节点，flake）：playing_ms=68；drawn 0→200、dropped 0、samples 23、peak RSS 170 252 KB；state=4 Completed、dur 8.0 s |
+| `perf_ftp_4k_hevc`（690 MB LG 4K60 mpegts / 26 Mbps / 59.94 fps） | 连过两轮：drawn 0→56 (+56) / 0→52 (+52)、dropped +474 / +410、samples 40、peak RSS ≈475 MB；seek 226 / 224 ms 落 kf 106.669 s；post-seek drawn +7（56→63 / 54→61） | playing_ms=536；20 s 窗 drawn 0→179 (+179)、dropped 0→427 (+427)、samples 37、peak RSS 453 632 KB（≈443 MB）；seek 729 ms 落 kf 106.669 s；post-seek 3 s 窗 drawn 184→211 (+27)、dropped 427→483 (+56)、peak RSS 454 312 KB |
+
+- 2.3「旧库应失败」（模拟器）：`git checkout -- libs/*.har` 换回旧 HAR（无帧计数字段）→ 仍能
+  编译（宽松读字段）→ `perf_ftp_movie` 打 `perf: frames ftp_movie drawn -1 -> -1 (+0) dropped
+  -1 -> -1 (+0)` 并失败：`frames_drawn did not grow in ftp_movie: -1 -> -1 (old HAR reports no
+  frame counters; a frozen picture reports 0 delta)`。新 HAR 模拟器与真机都过（真机 4 例拆单跑
+  分别 Pass；全量一次连跑时手机在前台开会，`perf_ftp_throughput` 卡 5 min：`received=1387532
+  want=20971520`、`recv: 421 Timeout`——环境干扰，非回归）。
+- 真机 4K60 观感：前 2 s ≈47 fps，随后多次 1~2.4 s 停顿（pos 冻结、buf==pos，FTP 读跟不上
+  26 Mbps——同机 throughput 实测 9.86 Mbps）再成串补帧，日志多次 `decode resync: … keyframe
+  …`；这是 Wi-Fi 读速 + 26 Mbps 片源的真实边界，不是解码器跟不上（同机 24 Mbps 的 10 s MP4
+  满 60 fps、0 丢）。
+- 日志（gitignore，`CYFileBrowser-HOS/scratch/`）：真机 `perf-dev-4k5-hilog.txt`/`-out.log`、
+  `perf-dev-tp-out.log`、`perf-dev-movie-out.log`、`perf-dev-local2-hilog.txt`/`-out.log`、
+  `perf-dev-all-*`；模拟器 `perf-emu-4k{3,4,5,6}-*`、`perf-emu-movie-*`、`perf-emu-all2-out.log`；
+  旧 HAR 证据 `perf-emu-oldlib-*`。播放器侧真机日志 `CYPlayer-HOS/scratch/real4k/`
+  （`dev-4k60only-*`、`dev-proto-regress2-*`、`dev-pb4k-out.log`、`dev-deg-out.log`）。
 
 ## 消费面：动态符号表与 STL 陪跑（任务 2.1）
 
