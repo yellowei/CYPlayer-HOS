@@ -536,7 +536,7 @@ struct Play4K {
             Column({ space: 8 }) {
               this.SectionTitle('说明', 'fix-4k-hevc-playback')
               Text('· 降级：软解按丢帧率切 NONREF（跳非参考帧）并自动恢复；degraded / recovered 事件驱动上面的状态，' +
-                '二级（BIDIR）无事件但仍在降级中。')
+                'seek 成功也会清掉降级并补一次 recovered。')
                 .fontSize(12).fontColor(D_SUB).width('100%')
               Text('· 真实 4K60 片源走本地协议测试台：tests/beds/start-bed.ps1 up（ftp 2121 / sftp 2222 / smb 4445，' +
                 '账号 cyp / cyp-pass）；模拟器填 10.0.2.2，真机填宿主 WLAN IP 并用 -PasvAddress 起台。')

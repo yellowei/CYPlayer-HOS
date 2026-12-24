@@ -189,9 +189,16 @@ void playback_set_force_fallback(int handle, int on);
 
 /* fix-4k-hevc-playback D3: sustained-lag degradation as observability.  The playback loop
  * enters when frames stay late past DEGRADE_AFTER_US (1 s) with >= DEGRADE_MIN_DROPS (12)
- * drops: skip_frame = AVDISCARD_NONREF (escalates to BIDIR if still late), event "degraded";
- * a quiet on-time run (RECOVER_AFTER_US 1 s, >= RECOVER_MIN_DRAWN 8 draws) restores
- * AVDISCARD_DEFAULT and emits "recovered".  playback_degraded answers the level (0/1/2);
+ * drops: skip_frame = AVDISCARD_NONREF + skip_loop_filter = AVDISCARD_ALL (the ONE level —
+ * the former BIDIR escalation broke HEVC hierarchical-B reference chains and was removed
+ * 2026-12-23), event "degraded"; a quiet on-time run (RECOVER_AFTER_US 1 s, >=
+ * RECOVER_MIN_DRAWN 8 draws) restores both defaults and emits "recovered"; a successful seek
+ * clears them too and emits "recovered".  D3 supplement (2026-12-24): when sustained lag
+ * outlives the skip (still late 1 s / 12 drops while degraded, or the stream has no
+ * reference-independent pictures at all — the LG 4K60 demo is 100 % reference slices), the
+ * loop jumps forward to the next clean keyframe at/after the clock and restarts video AND
+ * audio there (lag resync; log "decode resync: ..."), so frames_drawn keeps advancing
+ * instead of freezing.  playback_degraded answers the level (0/1);
  * the counters remain the machine-readable evidence.  No public tuning knob. */
 int playback_degraded(int handle);
 /* 3.2 TEST HOOK (not public API — the setForceFallback precedent): cap the NEXT video open's

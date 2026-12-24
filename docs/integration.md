@@ -968,23 +968,68 @@ test-videos.co.uk 的 H.265 档现最高 1080p（2160 直链已 404）；bbb3d �
 | `DEGRADE_MIN_DROPS` | 12 | 且至少丢这么多帧（防单帧抖动误触发） |
 | `RECOVER_AFTER_US` | 1 000 000（1 s） | 恢复需要连续按时出帧的墙钟时长 |
 | `RECOVER_MIN_DRAWN` | 8 | 且期间至少真实画出这么多帧 |
+| `RESYNC_AFTER_US` | 1 000 000（1 s） | 已降级且再持续迟到这么久的墙钟时长 → 跳转重同步 |
+| `RESYNC_MIN_DROPS` | 12 | 且这轮至少又丢这么多帧 → 请求重同步 |
+| `RESYNC_COOLDOWN_US` | 1 000 000（1 s） | 两次重同步至少间隔 1 s 墙钟 |
+| `RESYNC_SCAN_MAX_PKTS` | 900 | 扫下一个干净关键帧最多读这么多包，找不到就回退普通重启 |
+| `RESYNC_GRACE_US` | 500 000（500 ms） | 重启后的解码器预热门窗（帧线程要攒满才出首帧） |
+| `RESYNC_GRACE_BUDGET_US` | 400 000（400 ms） | 预热窗内放宽到 400 ms 的迟到预算（平时是 100 ms） |
 
 - **进入**：满足门槛后置 `avctx->skip_frame = AVDISCARD_NONREF`（不再解码非参考帧，
-  它们的参考帧仍解），落日志 `decode degraded: level=1`，在既有事件桥上发一次
-  **`degraded`** 事件（additive，旧消费方忽略未知事件即可，不会破坏）。
-- **升级**：NONREF 仍不够（再持续 1 s + 12 丢帧）则升到 `AVDISCARD_BIDIR`（level 2，
-  丢弃双向预测帧）。**到此为止**——不再往 NONKEY/ALL 走，那会丢掉被参考的帧、破坏解码。
+  它们的参考帧仍解）+ `avctx->skip_loop_filter = AVDISCARD_ALL`（去块/SAO 只影响输出画质、
+  不碰参考链，是"用画质换算力"的降级另一半），落日志 `decode degraded: level=1 (NONREF +
+  skip_loop_filter)`，在既有事件桥上发一次 **`degraded`** 事件（additive，旧消费方忽略未知
+  事件即可，不会破坏）。恢复时两者一起还原 `AVDISCARD_DEFAULT`。
+- **只有一级**：`AVDISCARD_NONREF` 跳的是**非参考帧**，参考链天然完整，这是 D3 写死的边界
+  （"not beyond discarding reference-independent pictures"）。原先还有一档"再滞后 1 s 升
+  `AVDISCARD_BIDIR`"，2026-12-23 在 `CYFileBrowser-HOS` 的 LG 4K60 演示片（690 MB / 26 Mbps /
+  59.94 fps HEVC Main）上被证明是有害的：FFmpeg 的 HEVC 解码器对 `AVDISCARD_BIDIR` 丢弃**所有**
+  B 切片，而 HEVC 的层级 B 帧本身就是参考帧——真机升到二级后日志连刷 92 条
+  `Could not find ref with POC`，画面从 ~60 fps 掉到 ~4 fps 且读不出干净参考链，模拟器更是直接
+  停在 20 帧不再增长。**升级档已删除**，`degrade_level` 只有 0/1。
 - **恢复**：连续 1 s 按时且 ≥8 帧真实画出 → 还原 `AVDISCARD_DEFAULT`，落日志
   `decode recovered`，发 **`recovered`** 事件。迟到回来就再次进入，同一机制。
+- **迟滞后重同步（D3 补遗，lag resync）**：降级了还持续迟到 1 s（且 ≥12 丢）就说明 skip
+  已经买不回时间——设备就是远低于片源速率，或者像 LG 4K60 演示片那样 100% 都是参考帧、
+  根本没得跳。一直把迟到帧丢下去就是"Playing 但零帧"的冻结换了个马甲，所以播放线程
+  **向前跳过迟到量、跳回下一个干净关键帧**：`av_seek_frame(BACKWARD, 时钟位置)` 后最多扫
+  900 包，取第一个 `AV_PKT_FLAG_KEY` 且 pts ≥ 目标的关键帧，**在拿到关键帧的这一刻 flush 音频**
+  并让下一包音频重新锚定时钟，音视频两半从同一媒体时间重启（预热窗内放宽迟到预算到 400 ms
+  盖住 frame-threading 预热门窗）。日志 `decode resync: <from> -> keyframe <us> (late … drops)`
+  和请求行的 `decode resync: requested at …`；找不到关键帧（单片头关键帧的短夹具）回退
+  `av_seek_frame` 普通重启并记 `decode resync: no keyframe at/after … — fell back to a plain
+  restart`。降级状态不清除（重同步不是恢复），持续按时 ≥1 s 才走 `recovered`。
+- **seek 清降级 + 落干净关键帧**：一次成功的 seek 先把 `skip_frame` / `skip_loop_filter` 还原
+  `AVDISCARD_DEFAULT`、清掉迟到计数，若当时处于降级还补发一次 `recovered`（日志
+  `decode degraded: cleared by seek`）。并且 seek 本身也走和重同步同一个
+  `seek_clean_keyframe` 助手：`av_seek_frame(BACKWARD, target)` 只保证落在 target 前一个
+  关键帧，mpegts 上还常落在一串非关键包里——解码器只能回一串 `Could not find ref with POC`，
+  同时音频时钟在 target 后的第一包就起步，慢解码器永远追不上（2026-12-24 模拟器实测：普通
+  BACKWARD seek 后 3 s 窗口 drawn +0）。现在 seek 落在 target 之后的**第一个干净关键帧**、
+  音频在那里对齐 flush、同样带预热窗（日志 `seek: <target> us landed on clean keyframe <us>`）；
+  找不到关键帧时回退老的普通重启。
 - **观察**：`frames_drawn` / `frames_dropped` 仍是机器可读证据；native `isDegraded(handle)`
   答当前是否降级（只读，测试用它兜底事件丢失）；事件是通知。UI 可以完全忽略。
 - **测试钩子**：`setVideoThreadLimitForTest(limit)` 把下一次视频打开的帧线程限到 limit
   （0 = 恢复策略默认），沿 `setForceFallback` 的 test-only 先例，**不进公共 HAR 导出**。
 
-实测（2026-12-23，模拟器，4K60 夹具 + 线程限 1）：~1.03 s 进入 level 1（41 丢帧），
-NONREF 不够 ~2.1 s 升 level 2；降级中 2 s 窗口 drawn 7→21（**不再零帧**）；
-15 帧按时 / 1.08 s 后恢复，事件序列 `degraded,recovered`。正常 4 线程播放同夹具
-3.5 s drawn 216 / dropped 0，全程不降级。测试：`Degradation`（cyffmpeg_test）。
+实测（模拟器 4 vCPU）：
+- 2026-12-23，4K60 夹具 + 线程限 1：~1.03 s 进入 level 1（41 丢帧），降级中 drawn 仍增长，
+  1 s 后恢复（事件 `degraded,recovered`）；正常 4 线程播放同夹具 3.5 s drawn 216 / dropped 0，
+  全程不降级。
+- 2026-12-24，`Degradation` 加 resync 后 2/2：限 1 线程路径 `decode degraded: level=1 … after
+  41 drops in 1012851 us` → `decode resync: requested at 1174789 us` → 夹具只有 pts=0 一个
+  关键帧，`no keyframe at/after … fell back to a plain restart` → `decode recovered: 30 on-time
+  frames over 1018372 us`（skip_loop_filter 让 1 帧线程也跑满实时）；正常路径 drawn 216、
+  dropped 0、不降级。
+- 2026-12-24，消费端 `perf_ftp_4k_hevc`（LG 4K60 演示片 690 MB / 26 Mbps / mpegts，20 s 窗口 +
+  seek 106.156 s）：修复前 drawn 冻结（20 s 窗口 0 增量、seek 后 0）；加 resync + clean seek 后
+  **drawn 0→56→…、seek `landed on clean keyframe 106669533 us`、post-seek 3 s 窗口 drawn +7**，
+  连续两轮复跑都过（第二轮 0→52→…、seek 224 ms、post-seek +7）。代价是每 ~1.9 s 一次
+  resync 跳一个 GOP（`late ~0.7 s, ~42 drops`），这是 4 vCPU 上 26 Mbps 4K60 的硬边界，
+  不是零丢的替代品。
+
+测试：`Degradation`（cyffmpeg_test）；消费端 `PlaybackPerfTest#perf_ftp_4k_hevc`（entry_test）。
 
 取舍：不加公共的"降级开关/帧率上限"设置项——契约是状态与事件的可观察性，消费方可以
 在其上自建 UI；阈值由实测定（design D3 的 open question），改阈值改常量并复跑本测试。

@@ -126,12 +126,21 @@ struct playback {
   AVCodecContext *sub_avctx;      /* the subtitle decoder, opened on this thread */
   /* fix-4k-hevc-playback D3: recoverable sustained-lag degradation — ALL of these are
    * playback-thread-only (the loop owns the decoder; skip_frame is toggled between
-   * receives, never from another thread).  level: 0 = normal, 1 = NONREF, 2 = BIDIR. */
+   * receives, never from another thread).  level: 0 = normal, 1 = NONREF. */
   int degrade_level;
   long long late_run_start_us;    /* mono clock of the current consecutive-late run's first drop; 0 = none */
   int late_run_drops;
   long long ontime_run_start_us;  /* mono clock of the first on-time draw after the last drop; 0 = none */
   int ontime_run_drawn;
+  /* D3 supplement (2026-12-24): lag resync — when sustained lag outlives the skip (or the
+   * stream has no reference-independent pictures to skip at all — the LG 4K60 demo is 100 %
+   * reference slices), the loop jumps the clock forward to the next clean keyframe and
+   * restarts both halves there.  Playback-thread-only, like the degrade fields above. */
+  long long last_late_us;         /* how late the last dropped frame was (pace() sets it) */
+  long long resync_request_us;    /* stream time to jump to; -1 = none pending */
+  long long last_resync_mono_us;  /* mono clock of the last jump — the cooldown anchor */
+  int resync_count;               /* jumps performed this session (diagnostic) */
+  long long resync_grace_until_us; /* mono clock until which pace() relaxes the budget (priming) */
 };
 
 static struct playback *g_pb;     /* the DEFAULT instance (handle 0) — the legacy entry points
@@ -169,6 +178,11 @@ static void init_defaults(struct playback *p) {
   p->late_run_drops = 0;
   p->ontime_run_start_us = 0;
   p->ontime_run_drawn = 0;
+  p->last_late_us = 0;
+  p->resync_request_us = -1;     /* D3 supplement: no lag resync pending in a new session */
+  p->last_resync_mono_us = 0;
+  p->resync_count = 0;
+  p->resync_grace_until_us = 0;
   p->seek_us = -1;
   p->track_req = -1;
   p->sub_req = -1;
@@ -392,6 +406,16 @@ static void rgb_fallback(struct playback *p, AVFrame *f) {
  * audio clock (the hardware truth — audio.h); without, the monotonic clock divided by speed
  * (the spec's video-only rule).  Returns 1 to draw, 0 to drop. */
 #define SYNC_BUDGET_US 100000   /* the spec's number — the same budget the 10-min test asserts */
+/* D3 supplement (2026-12-24): a lag resync restarts the decoder pipeline (frame threads need
+ * a few frames to fill), so the first frames after a restart surface 1-4 frame-times late by
+ * construction.  Without a priming allowance the restart itself would drop them again
+ * (measured on the emulator: 4 frame threads ≈ 130 ms > the 100 ms budget, so a fresh
+ * resync drew nothing).  For RESYNC_GRACE_US of wall clock after a restart the budget is
+ * relaxed to RESYNC_GRACE_BUDGET_US; the normal budget applies after. */
+#define RESYNC_GRACE_US 500000
+#define RESYNC_GRACE_BUDGET_US 400000
+
+static long long mono_us(void);
 
 /* Resize redraw (2026-12-22) — defined after shot_answer; forward-declared for pace()'s pause
  * hold, which parks the playback thread mid-stream when paused. */
@@ -400,6 +424,7 @@ static void redraw_last(struct playback *p, struct renderer *r);
 static int pace(struct playback *p, long long pts_us, int *have_t0, struct timespec *t0) {
   struct timespec now, ts;
   long long elapsed_us, due_us;
+  long long budget = SYNC_BUDGET_US;
 
   /* Task 2.7's pause, the video side: hold here until resumed, then pace as if never
    * interrupted.  The audio path needs nothing more — the renderer pause freezes the
@@ -412,6 +437,8 @@ static int pace(struct playback *p, long long pts_us, int *have_t0, struct times
   }
   if (p->stop)
     return 0;
+  if (mono_us() < p->resync_grace_until_us)
+    budget = RESYNC_GRACE_BUDGET_US;   /* D3 supplement: decoder priming after a resync */
 
   if (pts_us < 0)
     return 1;   /* no pts — draw immediately (there is nothing to pace against) */
@@ -429,8 +456,10 @@ static int pace(struct playback *p, long long pts_us, int *have_t0, struct times
       for (;;) {
         if (p->stop)
           return 0;
-        if (clock >= pts_us)
-          return (clock - pts_us <= SYNC_BUDGET_US) ? 1 : 0;
+        if (clock >= pts_us) {
+          p->last_late_us = clock - pts_us;   /* D3 supplement: the resync jump targets pts + this */
+          return (clock - pts_us <= budget) ? 1 : 0;
+        }
         redraw_last(p, NULL);   /* paused mid-stream this loop is the thread's parking spot */
         long long wait_us = pts_us - clock;
         usleep((unsigned)(wait_us > 20000 ? 20000 : wait_us));
@@ -459,8 +488,10 @@ static int pace(struct playback *p, long long pts_us, int *have_t0, struct times
   elapsed_us = (long long)(now.tv_sec - t0->tv_sec) * 1000000LL +
                (now.tv_nsec - t0->tv_nsec) / 1000;
   due_us = (long long)(pts_us / p->speed) - elapsed_us;
-  if (due_us < -SYNC_BUDGET_US)
+  if (due_us < -budget) {
+    p->last_late_us = -due_us;   /* monotonic path: the same lag bookkeeping as the audio one */
     return 0;   /* monotonic path can fall behind too — same budget, same rule */
+  }
   if (due_us > 0) {
     ts.tv_sec = (time_t)(due_us / 1000000);
     ts.tv_nsec = (long)(due_us % 1000000) * 1000;
@@ -473,14 +504,29 @@ static int pace(struct playback *p, long long pts_us, int *have_t0, struct times
  * only owner of the decoder, so the state lives here: when frames stay late past the wall-
  * clock threshold, STOP DECODING non-reference pictures (skip_frame removes decoder WORK —
  * dropping already-decoded output forever is what froze the picture while state stayed
- * "playing").  Enter once per episode, escalate NONREF -> BIDIR if still late (never beyond
- * reference-independent pictures), recover after a quiet on-time run.  The events are
+ * "playing").  Enter once per episode at NONREF (and never past it — see degrade_note_late
+ * for why the BIDIR step was removed on 2026-12-23), recover after a quiet on-time run.
+ * A seek ends the episode: the loop clears the skip before the flushed decoder restarts
+ * (a stale skip outlives the seek and the post-seek picture stays empty).  The events are
  * additive on the existing bridge; counters stay the machine-readable evidence.
  * Thresholds are internal constants (design D3; settled from measurement, not a public knob). */
 #define DEGRADE_AFTER_US 1000000   /* sustained late for 1 s of wall clock ... */
 #define DEGRADE_MIN_DROPS 12       /* ... and at least this many dropped frames */
 #define RECOVER_AFTER_US 1000000   /* quiet on-time run for 1 s ... */
 #define RECOVER_MIN_DRAWN 8        /* ... with at least this many frames actually drawn */
+/* D3 supplement — lag resync (2026-12-24).  A degraded run that is STILL late (another 1 s
+ * with >= 12 drops) has proven the skip cannot buy real time back — either the device is too
+ * far below the stream's rate, or (measured on the LG 4K60 demo, 2026-12-23: 100 % of its
+ * slices are reference pictures) the skip had nothing to shed in the first place.  Dropping
+ * every late frame forever is the "Playing but zero frames" freeze again, so the loop jumps
+ * the clock forward to the next clean keyframe (>= the clock) and restarts BOTH halves there:
+ * audio is flushed the moment the keyframe is in hand, so the clock re-anchors on the first
+ * frame read after that point and video starts from the same keyframe.  The picture keeps
+ * advancing (skipping the lag), in sync, at whatever rate the device can carry. */
+#define RESYNC_AFTER_US 1000000       /* degraded + still late for another 1 s ... */
+#define RESYNC_MIN_DROPS 12           /* ... and at least this many dropped frames -> jump */
+#define RESYNC_COOLDOWN_US 1000000    /* at most one jump per second of wall clock */
+#define RESYNC_SCAN_MAX_PKTS 900      /* give up scanning for the restart keyframe after this */
 
 static long long mono_us(void) {
   struct timespec ts;
@@ -488,8 +534,25 @@ static long long mono_us(void) {
   return (long long)ts.tv_sec * 1000000LL + ts.tv_nsec / 1000;
 }
 
-/* One late (dropped) frame, called on the playback thread only. */
-static void degrade_note_late(struct playback *p) {
+/* Ask the loop (this thread) for a jump to `now_stream_us` — the clock's position when the
+ * frame was judged late.  The loop performs it at the top of its next iteration. */
+static void resync_request(struct playback *p, long long now_stream_us) {
+  long long now = mono_us();
+
+  if (now_stream_us < 0 || p->resync_request_us >= 0 || p->paused || p->stop)
+    return;
+  if (now - p->last_resync_mono_us < RESYNC_COOLDOWN_US)
+    return;
+  p->resync_request_us = now_stream_us;
+  OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
+               "decode resync: requested at %{public}lld us (late %{public}lld us, %{public}d drops)",
+               now_stream_us, p->last_late_us, p->late_run_drops);
+}
+
+/* One late (dropped) frame, called on the playback thread only.  `now_stream_us` is the
+ * stream time the clock had reached when the frame was judged late (pts + how late it was) —
+ * the place a lag resync jumps from. */
+static void degrade_note_late(struct playback *p, long long now_stream_us) {
   long long now = mono_us();
 
   p->ontime_run_start_us = 0;
@@ -497,26 +560,38 @@ static void degrade_note_late(struct playback *p) {
   if (!p->late_run_start_us)
     p->late_run_start_us = now;
   p->late_run_drops++;
-  if (p->paused || p->degrade_level >= 2)
-    return;
-  if (now - p->late_run_start_us < DEGRADE_AFTER_US || p->late_run_drops < DEGRADE_MIN_DROPS)
+  if (p->paused)
     return;
   if (p->degrade_level == 0) {
+    if (now - p->late_run_start_us < DEGRADE_AFTER_US || p->late_run_drops < DEGRADE_MIN_DROPS)
+      return;
+    /* One level only: AVDISCARD_NONREF drops exactly the reference-independent pictures, so
+     * the reference chains stay intact by construction.  There is no safe second step:
+     * AVDISCARD_BIDIR in FFmpeg's HEVC decoder drops every B slice, and HEVC's hierarchical B
+     * frames ARE references — measured on the LG 4K60 demo (2026-12-23, DEL-AL20): 92
+     * "Could not find ref with POC" errors and the picture crawled at ~4 fps after that
+     * escalation.  Staying at NONREF is the design's "never beyond discarding
+     * reference-independent pictures" (D3).  The in-loop filters (deblocking + SAO) are the
+     * other piece of steady-state work that can be shed without touching any reference: they
+     * only shape the output picture, so skip_loop_filter = ALL is the quality-for-speed half
+     * of the degraded state (restored on recovery and on a seek like skip_frame). */
     p->degrade_level = 1;
     p->avctx->skip_frame = AVDISCARD_NONREF;
+    p->avctx->skip_loop_filter = AVDISCARD_ALL;
     OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
-                 "decode degraded: level=1 (NONREF) after %{public}d drops in %{public}d us",
+                 "decode degraded: level=1 (NONREF + skip_loop_filter) after %{public}d drops in %{public}d us",
                  p->late_run_drops, (int)(now - p->late_run_start_us));
     playback_emit_event("degraded", 0, "", 0, 0, p->handle);
-  } else {
-    p->degrade_level = 2;
-    p->avctx->skip_frame = AVDISCARD_BIDIR;
-    OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
-                 "decode degraded: level=2 (BIDIR) — NONREF was not enough");
+    /* The 1 s of sustained late that earned the entry is evidence enough — ask for the jump
+     * right away (the degraded branch below asks again whenever a later run stays late). */
+    resync_request(p, now_stream_us);
+    p->late_run_start_us = now;
+    p->late_run_drops = 0;
+    return;
   }
-  /* restart the late run: escalation (if any) needs its own sustained-lag evidence */
-  p->late_run_start_us = now;
-  p->late_run_drops = 0;
+  /* Degraded and still late: another sustained run inside the degraded state — jump. */
+  if (now - p->late_run_start_us >= RESYNC_AFTER_US && p->late_run_drops >= RESYNC_MIN_DROPS)
+    resync_request(p, now_stream_us);
 }
 
 /* One on-time drawn frame, same thread. */
@@ -533,6 +608,7 @@ static void degrade_note_ontime(struct playback *p) {
       p->ontime_run_drawn >= RECOVER_MIN_DRAWN) {
     p->degrade_level = 0;
     p->avctx->skip_frame = AVDISCARD_DEFAULT;
+    p->avctx->skip_loop_filter = AVDISCARD_DEFAULT;
     OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
                  "decode recovered: %{public}d on-time frames over %{public}d us",
                  p->ontime_run_drawn, (int)(now - p->ontime_run_start_us));
@@ -597,7 +673,7 @@ static void draw_frame(struct playback *p, struct renderer *r, int *have_t0,
     if (!p->stop) {
       p->frames_dropped++;   /* task 4.4: the budget's other outcome — counted, so the
                               * degradation stays visible (the spec's 无静默丢帧) */
-      degrade_note_late(p);  /* D3: sustained late -> shed decoder work, not just output */
+      degrade_note_late(p, pts_us >= 0 && p->last_late_us > 0 ? pts_us + p->last_late_us : -1);
     }
     return;   /* dropped: the clock ran more than the budget past this frame */
   }
@@ -648,6 +724,69 @@ static void drain_draw(struct playback *p, struct renderer *r, int *have_t0,
     draw_frame(p, r, have_t0, t0);
     av_frame_unref(p->frame);
   }
+}
+
+/* The container seek both restart paths share.  hls_read_seek indexes
+ * s->streams[stream_index] — the container-level -1 is OUT OF RANGE for the HLS master (mov
+ * handles -1; HLS does not — measured 2026-11-01: the seek executed, reported success, and
+ * silently did nothing), so HLS seeks through the first real stream with the timestamp still
+ * in AV_TIME_BASE µs (hls_read_seek rescales it). */
+static int seek_container(struct playback *p, long long target_us) {
+  if (p->src.fmt->iformat && strcmp(p->src.fmt->iformat->name, "hls") == 0 &&
+      p->src.fmt->nb_streams > 0) {
+    int64_t ts = av_rescale_q(target_us, (AVRational){ 1, 1000000 },
+                              p->src.fmt->streams[0]->time_base);
+    return avformat_seek_file(p->src.fmt, 0, ts, ts, ts, AVSEEK_FLAG_BACKWARD);
+  }
+  return av_seek_frame(p->src.fmt, -1, target_us, AVSEEK_FLAG_BACKWARD);
+}
+
+/* D3 supplement (2026-12-24): land on the first CLEAN keyframe at/after target_us and restart
+ * BOTH halves there.  A fuzzy seek (mpegts over FTP lands ~1 GOP before the target, half of
+ * it non-key packets that the decoder can only answer with "Could not find ref with POC"
+ * errors) plus an audio clock that anchors on the first packet after the target leaves the
+ * picture permanently behind on a slow decoder: measured on the LG 4K60 demo (2026-12-24,
+ * emulator): the seek's 3 s window drew 0 frames.  Scanning to the next keyframe (at most
+ * RESYNC_SCAN_MAX_PKTS packets) and flushing audio the moment it is in hand anchors the
+ * clock on the first audio frame read AFTER that keyframe — one media time for both halves —
+ * and the grace window (RESYNC_GRACE_US / RESYNC_GRACE_BUDGET_US) covers decoder priming.
+ * Returns 1 = keyframe found, flushed and handed to the decoder (key_us_out set); 0 = no
+ * such keyframe (single-keyframe clip, EOF, or a user seek superseded the scan — the demuxer
+ * is left wherever the scan stopped and the caller decides); -1 = the seek itself failed. */
+static int seek_clean_keyframe(struct playback *p, struct renderer *r, AVPacket *pkt,
+                               long long target_us, int *have_t0, struct timespec *t0,
+                               long long *key_us_out) {
+  if (seek_container(p, target_us) < 0)
+    return -1;
+  avcodec_flush_buffers(p->avctx);
+  if (p->sub_avctx)
+    avcodec_flush_buffers(p->sub_avctx);
+  for (int n = 0; n < RESYNC_SCAN_MAX_PKTS; n++) {
+    if (p->stop || p->seek_us >= 0)
+      break;
+    if (av_read_frame(p->src.fmt, pkt) < 0)
+      break;
+    if (pkt->stream_index == p->stream_index) {
+      long long pts_us = pkt->pts == AV_NOPTS_VALUE ? -1
+          : (long long)av_rescale_q(pkt->pts, p->tb, (AVRational){ 1, 1000000 });
+      if ((pkt->flags & AV_PKT_FLAG_KEY) && pts_us >= target_us) {
+        if (p->audio)
+          audio_flush(p->audio);   /* the clock restarts with the picture, at pts_us */
+        if (p->sub_avctx)
+          playback_emit_event("subtitle-clear", 0, "", 0, 0, p->handle);
+        *have_t0 = 0;
+        p->resync_grace_until_us = mono_us() + RESYNC_GRACE_US;   /* decoder priming */
+        if (key_us_out)
+          *key_us_out = pts_us;
+        if (avcodec_send_packet(p->avctx, pkt) == 0)
+          drain_draw(p, r, have_t0, t0);
+        av_packet_unref(pkt);
+        return 1;
+      }
+    }
+    av_packet_unref(pkt);
+  }
+  return 0;
 }
 
 static void *playback_thread(void *opaque) {
@@ -710,40 +849,102 @@ static void *playback_thread(void *opaque) {
        * 5.3 ladder caught exactly that on the emulator 2026-11-01). */
       OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
                    "seek: performing %{public}lld us (inst %{public}d)", target, p->handle);
-      /* hls_read_seek indexes s->streams[stream_index] — the container-level -1 is OUT OF
-       * RANGE for the HLS master (mov handles -1; HLS does not — measured 2026-11-01: the
-       * seek executed, reported success, and silently did nothing).  For HLS, seek through
-       * the first real stream; the timestamp stays AV_TIME_BASE µs (hls_read_seek rescales
-       * it — the units we already speak). */
-      int si = -1;
-      int r;
-      if (p->src.fmt->iformat && strcmp(p->src.fmt->iformat->name, "hls") == 0 &&
-          p->src.fmt->nb_streams > 0) {
-        /* hls_read_seek's own rescale runs stream_tb -> AV_TIME_BASE, so it wants the
-         * timestamp in the STREAM's time_base with a valid stream_index — exactly the
-         * contract avformat_seek_file keeps (the CLI's working input seek goes through it).
-         * av_seek_frame's old-API paths rescale for BOTH -1 and >=0 and double-scale the
-         * value into EIO (measured 2026-11-01: executed, returned -1, did nothing). */
-        int64_t ts = av_rescale_q(target, (AVRational){ 1, 1000000 },
-                                  p->src.fmt->streams[0]->time_base);
-        r = avformat_seek_file(p->src.fmt, 0, ts, ts, ts, AVSEEK_FLAG_BACKWARD);
-      } else {
-        r = av_seek_frame(p->src.fmt, -1, target, AVSEEK_FLAG_BACKWARD);
-      }
-      (void) si;
-      if (r >= 0) {
-        avcodec_flush_buffers(p->avctx);    /* this thread's decoder */
-        if (p->audio)
-          audio_flush(p->audio);            /* the audio half runs its own flush contract */
-        if (p->sub_avctx) {
-          avcodec_flush_buffers(p->sub_avctx);
-          playback_emit_event("subtitle-clear", 0, "", 0, 0, p->handle);  /* 不残留 (the spec) */
+      int sr = seek_container(p, target);
+      if (sr >= 0) {
+        /* The pre-seek episode is over: keep its skip and the flushed decoder restarts on a
+         * stream it is told to throw pictures away from — measured on the LG 4K60 demo
+         * (2026-12-23, DEL-AL20): drawn 177 -> 177 over 3 s after the seek, all late.
+         * A seek is a fresh pacing episode, so restore normal decode and give the state
+         * machine its ordinary exit edge. */
+        if (p->degrade_level > 0) {
+          p->degrade_level = 0;
+          p->avctx->skip_frame = AVDISCARD_DEFAULT;
+          p->avctx->skip_loop_filter = AVDISCARD_DEFAULT;
+          p->late_run_start_us = 0;
+          p->late_run_drops = 0;
+          p->ontime_run_start_us = 0;
+          p->ontime_run_drawn = 0;
+          OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG, "decode degraded: cleared by seek");
+          playback_emit_event("recovered", 0, "", 0, 0, p->handle);
         }
-        have_t0 = 0;                        /* pacing re-anchors on the first frame after */
+        p->resync_request_us = -1;          /* a user seek supersedes a pending lag resync */
+        have_t0 = 0;
+        /* D3 supplement: land on the next clean keyframe with audio aligned to it (the
+         * helper flushes both halves there and arms the priming grace); measured 2026-12-24
+         * on the LG 4K60 demo: a plain BACKWARD seek leaves the picture half a GOP + priming
+         * behind the audio clock, and on a slow decoder it never catches up (0 frames drawn
+         * in the 3 s post-seek window). */
+        long long key_us = -1;
+        int landed = seek_clean_keyframe(p, r, pkt, target, &have_t0, &t0, &key_us);
+        if (landed == 1) {
+          OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
+                       "seek: %{public}lld us landed on clean keyframe %{public}lld us",
+                       target, key_us);
+        } else if (landed == 0 && !p->stop && p->seek_us < 0) {
+          /* No clean keyframe at/after the target (a single-keyframe clip, or the scan hit
+           * the end of the file): the old plain restart at the target — the decoder drops
+           * forward to the target itself. */
+          if (seek_container(p, target) >= 0) {
+            avcodec_flush_buffers(p->avctx);
+            if (p->audio)
+              audio_flush(p->audio);            /* the audio half runs its own flush contract */
+            if (p->sub_avctx) {
+              avcodec_flush_buffers(p->sub_avctx);
+              playback_emit_event("subtitle-clear", 0, "", 0, 0, p->handle);  /* 不残留 (the spec) */
+            }
+            have_t0 = 0;                        /* pacing re-anchors on the first frame after */
+            p->resync_grace_until_us = mono_us() + RESYNC_GRACE_US;   /* decoder priming */
+          }
+          OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
+                       "seek: %{public}lld us — no clean keyframe at/after the target, plain restart",
+                       target);
+        }
+        /* landed == 0 with a newer seek pending: that seek runs on the next iteration. */
       } else {
         OH_LOG_Print(LOG_APP, LOG_WARN, LOG_DOMAIN, LOG_TAG,
-                     "seek: av_seek_frame FAILED for %{public}lld us (si %{public}d) -> %{public}d",
-                     target, si, r);
+                     "seek: av_seek_frame FAILED for %{public}lld us (si -1) -> %{public}d",
+                     target, sr);
+      }
+    }
+    if (p->resync_request_us >= 0) {
+      /* D3 supplement (2026-12-24): lag resync — sustained lag outlived the degraded skip (or
+       * the stream is all reference pictures, so the skip had nothing to shed).  Jump forward
+       * to the next clean keyframe at/after the clock and restart BOTH halves there: audio is
+       * flushed the moment the keyframe is in hand, so its clock anchors on the first frame
+       * read after that point and video starts from the same keyframe.  One media time for
+       * both, the picture keeps advancing instead of being dropped late forever. */
+      long long target = p->resync_request_us;
+      p->resync_request_us = -1;
+      int dropped = p->late_run_drops;
+      long long late_us = p->last_late_us;
+      long long key_us = -1;
+      p->last_resync_mono_us = mono_us();
+      int landed = seek_clean_keyframe(p, r, pkt, target, &have_t0, &t0, &key_us);
+      if (landed == 1) {
+        p->resync_count++;
+        p->late_run_start_us = 0;
+        p->late_run_drops = 0;
+        p->ontime_run_start_us = 0;
+        p->ontime_run_drawn = 0;
+        OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
+                     "decode resync: %{public}lld -> keyframe %{public}lld us (late %{public}lld us, %{public}d drops)",
+                     target, key_us, late_us, dropped);
+      } else if (landed == 0 && !p->stop && p->seek_us < 0) {
+        /* No clean keyframe ahead (a single-keyframe clip) or a dead scan: put the demuxer
+         * and the decoders back at the request and continue as an ordinary restart — a
+         * failed jump must never lose the loop's place. */
+        if (seek_container(p, target) >= 0) {
+          avcodec_flush_buffers(p->avctx);
+          if (p->audio)
+            audio_flush(p->audio);
+          have_t0 = 0;
+          p->resync_grace_until_us = mono_us() + RESYNC_GRACE_US;   /* decoder priming */
+        }
+        p->late_run_start_us = 0;
+        p->late_run_drops = 0;
+        OH_LOG_Print(LOG_APP, LOG_WARN, LOG_DOMAIN, LOG_TAG,
+                     "decode resync: no keyframe at/after %{public}lld us — fell back to a plain restart",
+                     target);
       }
     }
     if (p->track_req >= 0) {
@@ -1477,8 +1678,8 @@ void playback_set_force_fallback(int handle, int on) {
     p->force_fallback = on;
 }
 
-/* fix-4k-hevc-playback D3: the degradation level as observability (0 normal / 1 NONREF /
- * 2 BIDIR).  Read-only — the loop owns the transitions; tests poll this alongside the
+/* fix-4k-hevc-playback D3: the degradation level as observability (0 normal / 1 NONREF).
+ * Read-only — the loop owns the transitions; tests poll this alongside the
  * degraded/recovered events so a missed event cannot hide the state. */
 int playback_degraded(int handle) {
   struct playback *p = resolve(handle);

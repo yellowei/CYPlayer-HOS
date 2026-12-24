@@ -337,7 +337,7 @@ static napi_value setVideoThreadLimitForTest(napi_env env, napi_callback_info in
   return NULL;
 }
 
-/* fix-4k-hevc-playback D3: the degradation level (0 normal / 1 NONREF / 2 BIDIR) — read-only
+/* fix-4k-hevc-playback D3: the degradation level (0 normal / 1 NONREF) — read-only
  * observability beside the degraded/recovered events, so a test never depends on catching
  * an event it might have missed. */
 static napi_value isDegraded(napi_env env, napi_callback_info info) {
