@@ -22,6 +22,12 @@
 - 真机 DEL-AL20 `HwDecode` 5/5、`HwPlayback` 5/5、`Playback4K60` 1/1（4K60 硬解满 60 fps、0 丢）；
   真实 `bbb-4k60-hevc.mp4`（Main10）硬解满帧、画面目检正常。详见 `docs/integration.md`
   「硬解独立包 cyhwdecode」。
+- **AAC 解码改用定点 `aac_fixed`**：float `aac` 在 arm64 NEON 与 x86 之间不 bit-exact，无法做稳定
+  的逐帧校验基线；`decodeStream` 与播放音频路径对 AAC 统一走 spec 定点解码器（跨 asm 确定，
+  听感无差异），音频 golden 基线同步用 `aac_fixed` 重生成。
+- **既有验证套件收尾**：`GoldenDecode` 音频 frame[7] 校验和、`Screenshot` 的 `gl_path_readback` /
+  `the_two_paths` 像素比对修复（GL 回读 bottom-up 翻转、GL-vs-参考改为容差比对），真机
+  `GoldenDecode` 4/4、`Screenshot` 3/3；全量回归 62/63（唯一红为既有 HLS 时钟账，非本次引入）。
 
 ## 1.1.0 — 2026-12-13（未发布，协议面补齐）
 

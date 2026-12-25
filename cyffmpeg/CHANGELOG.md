@@ -15,6 +15,10 @@
   Main10 硬解渲染）。舞台页面补齐 a/b/rebind/shot 表面并 `setRenderFlip(0,true)`。
 - 硬解内核修复 10-bit P010：平台报 NV12 实交 16-bit 采样（stride=2×width），`cyhw_get_frame`
   取高字节收敛成紧排 8-bit NV12（修复左半幅拉伸/暗绿偏色）。
+- AAC 解码统一走定点 `aac_fixed`（float `aac` 跨 arm64/x86 不 bit-exact，无法做稳定逐帧基线）；
+  音频 golden 基线同步用 `aac_fixed` 重生成（`sample_fmt` 记 s32p）。`GoldenDecode` 真机 4/4。
+- `Screenshot` 像素比对修复：GL 回读按 bottom-up 翻转行、GL-vs-参考由逐字节改为容差（mean ≤ 8/255，
+  与两路径同口径），两个 GL 用例显式 `setRenderFlip(handle,true)`。真机 `Screenshot` 3/3。
 
 ## 1.0.2 — 2026-12-22（双 ABI 发布件 + 每实例画面比例）
 

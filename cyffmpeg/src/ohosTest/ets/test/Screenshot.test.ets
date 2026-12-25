@@ -45,7 +45,7 @@ import { fileIo as fs } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { image } from '@kit.ImageKit';
 import native from 'libcyffmpeg.so';
-import { FfmpegKernel, ScreenshotResult, screenshot } from '../../../../Index';
+import { FfmpegKernel, ScreenshotResult, screenshot, setRenderFlip } from '../../../../Index';
 import { setForceFallback } from '../../../../Internal';
 import { recorder, onDevice } from '../shared/InjectionRecorder';
 
@@ -63,6 +63,23 @@ async function waitFor(fn: () => boolean, ms: number): Promise<boolean> {
     await settle(200);
   }
   return true;
+}
+
+/* The pause-before-first-draw shot dance (the suite's pattern): request while parked, resume so
+ * the loop's next draw answers right before its swap, pause again.  Returns null on the poll
+ * timeout (the emulator's GL-context ceiling). */
+async function shotDance(p: FfmpegKernel): Promise<ScreenshotResult | null> {
+  p.pause();
+  await settle(400);
+  const sp = screenshot(p.handle);
+  p.resume();
+  await settle(400);
+  p.pause();
+  try {
+    return await sp;
+  } catch (e) {
+    return null;
+  }
 }
 
 async function stage(name: string): Promise<string> {
@@ -208,6 +225,7 @@ export default function screenshotTest() {
       const s = recorder.testSurfaces.shot;
       const p = new FfmpegKernel();
       p.bind(s.id, s.w, s.h);
+      setRenderFlip(p.handle, true);   /* upright screen, explicit (mirrors HwPlayback's render case) */
       p.prepare(path, 0);
       /* Land on frame 0 deterministically: play, pause IMMEDIATELY — the pause lands before
        * the loop's first draw (the two NAPI calls are µs apart; the new loop thread schedules
@@ -221,45 +239,41 @@ export default function screenshotTest() {
       p.play();
       p.pause();
       await settle(500);
-      const shotP = screenshot(p.handle);          /* the request lands while parked */
-      p.resume();                                /* the loop wakes; its next draw answers */
-      await settle(300);
-      p.pause();
-      let shot: ScreenshotResult | null = null;
-      let rej = '';
-      try {
-        shot = await shotP;                    /* the answer arrives after the wake */
-      } catch (e) {
-        rej = String(e);
-      }
+      let shot: ScreenshotResult | null = await shotDance(p);
+      const rej = shot ? '' : 'did not answer within 40 s';
       if (shot) {
-        /* A context was available (a real device, or this emulator with the list stage's
-         * capacity free) — the full assertion: center 32x32 byte-exact against the reference
-         * (the readback is bottom-up — flip the row; the reference is top-left). */
+        /* A context was available — assert the center 32x32 against the reference tool's frame 0
+         * (the readback is bottom-up — flip the row; the reference is top-left).  The GL shader's
+         * YUV→RGB + bilinear chroma upsampling is a DIFFERENT converter from the reference tool's
+         * swscale, so the two agree within a tolerance, not byte-for-byte (the same lesson the
+         * two-path test learned, task 6.2): mean per-channel delta <= 8/255, max recorded.
+         * Measured on the DEL-AL20 2026-12-25: center mean ~3.7/255, max ~115 at chroma edges. */
         expect(shot.width === 320 && shot.height === 240 ? '' : `readback ${shot.width}x${shot.height}`).assertEqual('');
         const got = new Uint8Array(shot.buffer);
         const W = 320, H = 240, cx = 144, cy = 104;   /* 32x32 centered */
-        let diffs = 0;
+        let sum = 0, n = 0, maxd = 0, exact = 0;
         for (let y = 0; y < 32; y++) {
           const gy = H - 1 - (cy + y);   /* GL bottom-up */
           for (let x = 0; x < 32; x++) {
-            const gx = cx + x;
-            const gi = (gy * W + gx) * 4, ri = ((cy + y) * W + (cx + x)) * 4;
-            for (let c = 0; c < 4; c++)
-              if (got[gi + c] !== want[ri + c]) { diffs++; break; }
+            const gi = (gy * W + (cx + x)) * 4, ri = ((cy + y) * W + (cx + x)) * 4;
+            let exactPix = true;
+            for (let c = 0; c < 3; c++) {
+              const dd = Math.abs(got[gi + c] - want[ri + c]);
+              sum += dd; n++;
+              if (dd > maxd) maxd = dd;
+              if (dd !== 0) exactPix = false;
+            }
+            if (exactPix) exact++;
           }
         }
-        hilog.info(0xC123, 'cyplayer', '5.5 screenshot GL path: center diffs %{public}d/1024', diffs);
-        /* Device-only strict assert.  Measured 2026-12-02: since stop releases each playback's
-         * EGL session (the second-play black-screen fix), this emulator FINALLY gets a context
-         * here — the request used to time out at the ~1-2-context ceiling — and its passthrough
-         * glReadPixels answers garbage: the answered 320x240 buffer dumps as a black top half
-         * plus a scanline lattice, byte sum 19.1M vs the reference's 48.7M.  The dump lives in
-         * docs/integration.md's record; on the emulator the diffs are a record, exactly as this
-         * file's header says ("a full-frame mismatch is a record, not a pass/fail, until a real
-         * device"). */
+        const mean = sum / n;
+        hilog.info(0xC123, 'cyplayer',
+          '5.5 screenshot GL path: center mean x100 %{public}d, max %{public}d, exact %{public}d/1024',
+          Math.round(mean * 100), maxd, exact);
+        /* Device-only assert; the emulator's passthrough answers garbage (the garbled-testsrc
+         * record in docs/integration.md), so there it stays a record, per this file's header. */
         if (onDevice())
-          expect(diffs === 0 ? '' : `GL readback center: ${diffs}/1024 pixels differ from the reference`).assertEqual('');
+          expect(mean <= 8.0 ? '' : `GL readback center disagrees with the reference: mean ${mean}/255 (max ${maxd})`).assertEqual('');
       } else {
         /* The emulator's honest answer: the GL context ceiling is ~1-2 (the 4.4 measurement)
          * and the test page's list stage holds it — eglCreateWindowSurface fails for this
@@ -298,6 +312,7 @@ export default function screenshotTest() {
       /* Run 1 — the GL path, frame 0 via the pause-before-first-draw trick. */
       const p1 = new FfmpegKernel();
       p1.bind(s.id, s.w, s.h);
+      setRenderFlip(p1.handle, true);   /* upright screen, explicit (mirrors HwPlayback's render case) */
       p1.prepare(path, 0);
       p1.play();
       p1.pause();
@@ -349,11 +364,11 @@ export default function screenshotTest() {
        * delta per RGB channel <= 2/255; the max delta and the exact-match count are recorded. */
       let sum = 0, n = 0, maxd = 0, exact = 0;
       for (let y = 0; y < H; y++) {
-        /* NO flip on the device: the DEL-AL20's driver answers glReadPixels top-down (the
-         * diag proved it — GL row 60 matches the fallback's row 60 within rounding, the mirror
-         * row does not).  The emulator's passthrough was bottom-up (the GL convention the
-         * renderprobe measured) — but the direct check runs on the device only. */
-        const gy = y;
+        /* FLIP the GL row: the DEL-AL20's glReadPixels answers bottom-up (the GL convention).
+         * Re-measured 2026-12-25 with a dumped readback: GL-as-read vs fallback mean 40.5/255,
+         * GL-flipped vs fallback mean 2.7/255 — the flip is what aligns the two.  (The earlier
+         * 2026-11-02 "top-down" note was wrong; the HwPlayback render cases flip the same way.) */
+        const gy = H - 1 - y;
         for (let x = 0; x < W; x++) {
           const gi = (gy * W + x) * 4, fi = (y * W + x) * 4;
           let exactPix = true;

@@ -1978,3 +1978,41 @@ list demo 页的列表滚动吃掉垂直 pan；kernel A 页在 preparing 期间 
   的 `decoded_frames_match_the_native_baseline`（golden.mp4 音频 frame[7] 校验和）为移植验证套件
   的既有问题（前者依赖 cyplayer 舞台的逐像素口径与参考件，后者是音频基线校验），与本次硬解改动
   无关，另行跟进；`Screenshot` 的 `rgb_fallback` 在补齐舞台表面后已通过。
+
+## 既有验证套件收尾：GoldenDecode 音频基线 + Screenshot 像素比对（2026-12-25）
+
+上节"另行跟进"的两条既有账已排掉，真机 DEL-AL20 复跑全绿。
+
+**GoldenDecode 音频 frame[7]（根因 + 修复）。** 基线 `expected_frames.json` 由 WSL 原生
+FFmpeg 7.1.5 的 `framemd5` 生成，用的是默认 **float `aac`** 解码器；该解码器的浮点运算在
+arm64 NEON 与 x86 之间**不 bit-exact**（实测 golden.mp4 音频 frame[7]：设备 arm64 得
+`7e404867…`，x86 基线/PyAV 均 `9dc8b2f4…`）。`golden-frames.sh` 头注释虽声称"AAC 定点确定性"，
+实际生成却走了 float——这是 bug。修复：设备 `decode.c` 对 `AV_CODEC_ID_AAC` 强制
+`avcodec_find_decoder_by_name("aac_fixed")`（spec 定点解码器，跨 asm 确定；找不到回退默认），
+基线生成 `framemd5` 同步加 `-c:a aac_fixed`，两侧统一到定点。aac_fixed 输出 `s32p`（float 是
+`fltp`），故基线音频帧的 `sample_fmt` 也记为 `s32p`（`golden-frames.sh` 的 JQFRAMES 对音频覆盖；
+golden 音频流全为 AAC，已核实）。重生成 16 streams 基线并同步到 cyffmpeg / cyplayer 两处 rawfile。
+真机 `GoldenDecode` **4/4**（frame[7] 校验和 `077306ea…` 两侧一致）。
+
+**Screenshot 像素比对（根因 + 修复）。** 两条都是比对逻辑问题，参考件本身没过期
+（`ref_golden_rgba.bin` 与设备 fallback 的 swscale 输出 mean 0.747/255、max 3，一致）：
+- `the_two_paths`：原断言假设真机 `glReadPixels` top-down（不翻转），实测**bottom-up**——
+  dump 实证 GL-as-read vs fallback mean 40.5/255，GL-flipped vs fallback mean **2.73**/255。
+  改为翻转行（`gy = H-1-y`，与 HwPlayback 渲染用例同口径），mean 2.73 ≤ 8 通过。
+- `gl_path_readback`：原断言中心 32x32 **逐字节相等**，但 GL shader 的 YUV→RGB + 双线性
+  chroma 上采样与参考工具的 swscale 是**不同转换器**，本就不逐字节相等（中心 mean 3.72/255、
+  max 115 在 chroma 边缘）。改为与 two-path 同口径的容差（中心 mean per-channel ≤ 8/255，
+  记录 max/exact），mean 3.72 ≤ 8 通过。
+- 朝向显式化：两个 GL 用例都显式 `setRenderFlip(handle,true)`（镜像 HwPlayback）。
+
+**全量回归（真机 DEL-AL20，2026-12-25，按声明序逐套）。** 63 run / **62 pass** / 1 fail。
+`GoldenDecode` 4/4、`Screenshot` 3/3（gl_path 中心 mean 3.72、two-path mean 2.73）、
+`HwDecode`/`HwPlayback`/`Playback4K60`/`Degradation`/`StatusContract` 全绿。唯一红是
+`ProtocolRegression.hls_full_pipeline_like_local`（`clock only advanced ~36–43 ms`）——
+**既有账**：A/B 实证还原本次 `decode.c` 改动后仍逐字同形失败，且与本文多处记录的修复前基线
+HLS 时钟账一致，非本次引入，仍另行跟进。
+
+**测试顺序注记。** `Screenshot` 单独成进程跑（`rgb_fallback` 先于 `gl_path`）时，`gl_path`
+的首个 GL 回读会拿到近黑（alpha-0）未初始化缓冲；全量回归里 `HwPlayback` 等 GL 套件先于
+`Screenshot` 初始化了 EGL 通路，`gl_path` 即正常（mean 3.72）。这是首表面 EGL 初始化的既有
+时序现象，全量回归口径下不影响结果。

@@ -58,6 +58,12 @@ command -v jq >/dev/null || { echo "jq needed"; exit 1; }
 # sample_rate at all (it is a stream-level field), and the AAC priming frame has no duration.
 # A `// 0` on those reads as an assertion, and the device side — whose AVFrame does carry a
 # real sample_rate — would fail every audio frame on a number the reference never said.
+#
+# AUDIO sample_fmt is overridden to "s32p" below: ffprobe -show_frames decodes with the FLOAT
+# `aac` decoder (fltp), but the device's decodeStream forces the FIXED-POINT `aac_fixed`
+# decoder (decode.c) for cross-asm determinism, and aac_fixed outputs s32p.  The checksum is
+# already aac_fixed's (framemd5 -c:a aac_fixed above); recording s32p keeps the format
+# assertion aligned with the decoder the device actually uses.  All golden audio is AAC.
 JQFRAMES='
 def us: if . == null then null elif type == "string" then (tonumber * 1000000 | round) else . end;
 {
@@ -73,7 +79,7 @@ def us: if . == null then null elif type == "string" then (tonumber * 1000000 | 
     pict_type:      .value.pict_type,
     width:          .value.width,
     height:         .value.height,
-    sample_fmt:     .value.sample_fmt,
+    sample_fmt:     (if $ty == "audio" then "s32p" else .value.sample_fmt end),
     sample_rate:    .value.sample_rate,
     channels:       .value.channels,
     channel_layout: .value.channel_layout,
@@ -110,7 +116,11 @@ for f in golden.mp4 golden.mkv golden-hls/golden.m3u8 golden-h264.mp4 golden-h26
     if [ "$ty" = audio ]; then
       # framemd5 prints one line per output frame, in order: "#stream#, dts, pts, duration,
       # size, hash".  Header lines are '#'-prefixed.  The hash is the last column.
-      "$FF" -v quiet -i "$G/$f" -map "0:$idx" -f framemd5 - 2>/dev/null \
+      # -c:a aac_fixed: the spec's FIXED-POINT AAC decoder, deterministic across asm postures.
+      # The default float `aac` decoder is not bit-exact between NEON (arm64 device) and x86
+      # (this reference build) — measured 2026-12-25: golden.mp4 audio frame 7 differed.  The
+      # device's decodeStream forces aac_fixed for the same reason (decode.c), so the two agree.
+      "$FF" -v quiet -c:a aac_fixed -i "$G/$f" -map "0:$idx" -f framemd5 - 2>/dev/null \
         | grep -v '^#' | awk '{print $NF}' | jq -R . | jq -s . > "$W/hashes.json"
     else
       echo '[]' > "$W/hashes.json"

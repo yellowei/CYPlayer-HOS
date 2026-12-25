@@ -366,6 +366,17 @@ int decode_stream(const char *url, int stream_index, double window_min_s, double
 
   if (!hw_run) {
     codec = avcodec_find_decoder(st->codecpar->codec_id);
+    /* AAC: prefer the fixed-point decoder.  The float `aac` decoder's NEON/x86 asm postures
+     * are not bit-exact with each other (measured 2026-12-25: golden.mp4 audio frame 7 hashes
+     * differently on the arm64 device vs the x86 reference), so a float-decoded checksum can
+     * never be a stable cross-asm baseline.  `aac_fixed` is the spec's fixed-point decoder and
+     * IS deterministic per spec — the golden baseline (golden-frames.sh) is generated with it,
+     * and this keeps decodeStream's audio checksum equal to that baseline on every target. */
+    if (st->codecpar->codec_id == AV_CODEC_ID_AAC) {
+      const AVCodec *fixed = avcodec_find_decoder_by_name("aac_fixed");
+      if (fixed)
+        codec = fixed;
+    }
     if (!codec) {
       snprintf(err, errlen, "no decoder for codec id %d", (int)st->codecpar->codec_id);
       goto fail_queue;
