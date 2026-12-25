@@ -10,8 +10,11 @@
 - 播放主路径接入硬解（H.264/H.265 4:2:0/10-bit；`setForceFallback` 或 4:4:4 流保持软解）：
   新增 `renderer_draw_hw`（NV12/NV21/YUV420P）、硬解 seek flush、`decode-fallback` 事件与
   观测导出 `isHwDecodeActive(handle)`。
-- 新夹具 `hw-h264-420.mp4` / `hw-h265-420.mp4` / `hw-expected.json`；`HwDecode` 5 用例、
-  `HwPlayback` 3 用例。
+- 新夹具 `hw-h264-420.mp4` / `hw-h265-420.mp4` / `hw-expected.json` + 软解参考帧
+  `hw-ref-*-frame0.bin`；`HwDecode` 5 用例、`HwPlayback` 5 用例（含渲染对软解参考、真实 4K60
+  Main10 硬解渲染）。舞台页面补齐 a/b/rebind/shot 表面并 `setRenderFlip(0,true)`。
+- 硬解内核修复 10-bit P010：平台报 NV12 实交 16-bit 采样（stride=2×width），`cyhw_get_frame`
+  取高字节收敛成紧排 8-bit NV12（修复左半幅拉伸/暗绿偏色）。
 
 ## 1.0.2 — 2026-12-22（双 ABI 发布件 + 每实例画面比例）
 

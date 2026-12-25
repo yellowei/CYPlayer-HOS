@@ -14,9 +14,14 @@
 - `decodeStream(..., use_hw)` 与播放主路径都接硬解；播放端新增 NV12/NV21 渲染（`renderer_draw_hw`）、
   硬解 seek（flush+restart）、运行中失败发 `decode-fallback` 事件并回退软解；新增观测
   `isHwDecodeActive(handle)`。`setForceFallback` / 4:4:4 流保持软解。
-- 新夹具 `hw-h264-420.mp4` / `hw-h265-420.mp4` + `hw-expected.json`（`tests/hw-decode/gen.py`）；
-  新测试 `HwDecode`（5 用例）与 `HwPlayback`（3 用例）。真机 `HwDecode` 5/5（420 硬解 100 帧、
-  `fell_back 0`），模拟器 `HwPlayback` 3/3。详见 `docs/integration.md`「硬解独立包 cyhwdecode」。
+- 新夹具 `hw-h264-420.mp4` / `hw-h265-420.mp4` + `hw-expected.json` + 软解参考帧
+  `hw-ref-*-frame0.bin`（`tests/hw-decode/gen.py`）；新测试 `HwDecode`（5 用例）与 `HwPlayback`
+  （5 用例，含 8-bit 渲染对软解参考、真实 4K60 Main10 硬解渲染）。
+- **10-bit P010 收敛**：平台对 Main10 报 NV12 但交 16-bit 采样（stride=2×width），`cyhw_get_frame`
+  取高字节收敛成紧排 8-bit NV12，修复直读导致的左半幅拉伸/暗绿偏色。
+- 真机 DEL-AL20 `HwDecode` 5/5、`HwPlayback` 5/5、`Playback4K60` 1/1（4K60 硬解满 60 fps、0 丢）；
+  真实 `bbb-4k60-hevc.mp4`（Main10）硬解满帧、画面目检正常。详见 `docs/integration.md`
+  「硬解独立包 cyhwdecode」。
 
 ## 1.1.0 — 2026-12-13（未发布，协议面补齐）
 

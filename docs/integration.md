@@ -1948,8 +1948,33 @@ list demo 页的列表滚动吃掉垂直 pan；kernel A 页在 preparing 期间 
   运行中硬解失败会发 `decode-fallback` 事件、关闭硬解并从最近关键帧继续软解。
   `isHwDecodeActive(handle)` 可观测当前是否在硬解。
 - **夹具与测试**：`tests/hw-decode/gen.py` 生成 `hw-h264-420.mp4` / `hw-h265-420.mp4` 与
-  `hw-expected.json`（320x240 25fps 100 帧，key 每 25 帧）；`HwDecode.test.ets`（decodeStream 5 用例）
-  与 `HwPlayback.test.ets`（播放主路径 3 用例：h264/h265 420 硬解+seek、444 golden 保持软解）。
-- **实测**：真机 DEL-AL20 2026-12-25 `HwDecode` 5/5 通过，`hw-h264-420` / `hw-h265-420`
-  均 100 帧、`fell_back 0`（硬件路径，NV12 stride=384 slice=256）；模拟器 `HwPlayback` 3/3 通过
-  （模拟器 H.264 420 在同步 buffer 模式下也可硬解，seek 后仍为硬解；HEVC create 返回 null 走软解）。
+  `hw-expected.json`（320x240 25fps 100 帧，key 每 25 帧），并导出软解参考帧
+  `hw-ref-h264-frame0.bin` / `hw-ref-h265-frame0.bin`（PyAV 解码 frame 0 的 RGBA，供渲染比对）。
+  `HwDecode.test.ets`（decodeStream 5 用例）与 `HwPlayback.test.ets`（播放主路径 5 用例：
+  h264/h265 420 硬解+seek、444 golden 保持软解、8-bit 渲染对软解参考、真实 4K60 Main10 硬解渲染）。
+  渲染用例需要舞台页面提供 320x240 物理像素的 shot 玻璃（`cyffmpeg/src/ohosTest/.../pages/Index.ets`
+  已补齐 a/b/rebind/shot 四个表面并 `setRenderFlip(0,true)`，与 cyplayer 舞台同口径）。
+- **10-bit（P010）收敛**：平台对 Main10 仍把 `OH_MD_KEY_PIXEL_FORMAT` 报成 NV12，但交的是
+  16-bit 采样（`stride = 2×width`，4K 时 7680）。`cyhw_codec.c` 在 `cyhw_get_frame` 里按
+  `stride >= 2×width` 判定 P010，取每个 16-bit 小端样本的高字节收敛成紧排 8-bit NV12
+  （`stride=width`）再交给上层——decodeStream 与播放渲染都拿到契约里的 8-bit NV12。
+  不收敛时按 8-bit NV12 直读会把左半幅拉伸、颜色塌成暗绿（实测 mean luma 60.6）；收敛后正常
+  （白底标题卡 mean luma 178.8）。日志 `hwdec: 10-bit P010 output narrowed to 8-bit NV12`。
+- **实测（真机 DEL-AL20，2026-12-25）**：
+  - `HwDecode` 5/5：`hw-h264-420` / `hw-h265-420` 各 100 帧、`fell_back 0`（NV12 stride=384 slice=256）。
+  - `HwPlayback` 5/5：h264/h265 420 主路径硬解且 seek 后仍硬解；444 golden 始终软解；
+    8-bit 渲染对软解参考 mean abs diff **2.61**（max 48，解码/矩阵舍入）；真实 4K60 Main10
+    硬解激活、出帧、画面亮度正常（mean luma 178.8）。
+  - `Playback4K60` 1/1：`ladder-4k-h265-60.mp4` 走硬解（3840x2160@60，平台 `VdecExitMsg` bitDepth 8
+    frameRate 59），每 500 ms 窗口 +30 帧（满 60 fps），seek 后 +60，`degraded 0`。
+  - 真实片源 `bbb-4k60-hevc.mp4`（HEVC Main10 yuv420p10le ~24 Mbps，FTP@192.168.50.220）：
+    硬解激活（平台 `VdecExitMsg` bitDepth 10 frameRate 60），首 2 s drawn 87→208（≈60 fps）、
+    dropped 0、degraded 0；seek 后 drawn 208→299、degraded 0。10-bit 截图与软解参考
+    （letterbox 到 320x240）最佳 mean abs diff **6.6**，目检为正常白底蓝字标题卡。
+  - 模拟器 `HwPlayback` 5/5（H.264 420 同步 buffer 模式可硬解、seek 后仍硬解；HEVC create 返回 null
+    走软解；渲染比对在模拟器为记录，不做严格断言）。
+- **回归口径说明**：硬解改动后真机复跑 `HwDecode`/`HwPlayback`/`Playback4K60`/`Degradation`/
+  `StatusContract` 全绿。`Screenshot` 的 `gl_path_readback` / `the_two_paths` 与 `GoldenDecode`
+  的 `decoded_frames_match_the_native_baseline`（golden.mp4 音频 frame[7] 校验和）为移植验证套件
+  的既有问题（前者依赖 cyplayer 舞台的逐像素口径与参考件，后者是音频基线校验），与本次硬解改动
+  无关，另行跟进；`Screenshot` 的 `rgb_fallback` 在补齐舞台表面后已通过。

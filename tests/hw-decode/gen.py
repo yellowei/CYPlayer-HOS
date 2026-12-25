@@ -31,6 +31,10 @@ H264 = "hw-h264-420.mp4"
 H265 = "hw-h265-420.mp4"
 EXPECTED = "hw-expected.json"
 FILES = [H264, H265]
+# Frame 0 as RGBA, decoded by native FFmpeg (PyAV) — the software reference the HwPlayback
+# screenshot case compares the hardware-rendered picture against (tolerance, not byte-exact:
+# different decoder + different YUV->RGB matrix implementation).
+REFS = {H264: "hw-ref-h264-frame0.bin", H265: "hw-ref-h265-frame0.bin"}
 
 
 def frames():
@@ -104,6 +108,16 @@ def expected(path: str):
     return out
 
 
+def ref_frame0(path: str, out: str) -> None:
+    c = av.open(path)
+    for frame in c.decode(video=0):
+        arr = frame.to_ndarray(format="rgba")
+        arr.tofile(out)
+        print(f"{os.path.basename(out)}  {arr.shape[1]}x{arr.shape[0]} rgba, {os.path.getsize(out)} bytes")
+        break
+    c.close()
+
+
 def main() -> None:
     force = "--force" in sys.argv
     os.makedirs(RAW, exist_ok=True)
@@ -124,6 +138,9 @@ def main() -> None:
         doc["files"].append({"file": name, "stream_index": 0, "frames": fr})
         print(f"{name}: {len(fr)} frames, keys at "
               f"{[f['n'] for f in fr if f['key']][:10]}")
+        ref = os.path.join(RAW, REFS[name])
+        if force or not os.path.exists(ref):
+            ref_frame0(path, ref)
     out = os.path.join(RAW, EXPECTED)
     with open(out, "w", encoding="utf-8") as fh:
         json.dump(doc, fh, separators=(",", ":"))

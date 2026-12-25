@@ -59,6 +59,13 @@ struct cyhw_decoder {
   int buf_capacity;           /* of the last output buffer we looked at, for diagnostics */
   int logged_first;
 
+  /* 10-bit (P010) -> 8-bit NV12 staging buffer.  The platform reports NV12 even for Main10
+   * but hands 16-bit samples (stride = 2*width); we narrow to 8-bit here so every consumer
+   * (decodeStream + the playback renderer) sees the tight 8-bit NV12 the API promises. */
+  uint8_t *conv_buf;
+  size_t conv_cap;
+  int logged_p010;
+
   /* The output buffer currently handed to the caller (0 or 1; one frame per get_frame). */
   int holding;
   uint32_t held_idx;
@@ -339,6 +346,26 @@ int cyhw_feed(cyhw_decoder *d, const uint8_t *data, int size, int64_t pts_us, in
   return CYHW_OK;
 }
 
+/* P010 (16-bit LE, 10-bit MSB-aligned) -> tight 8-bit NV12/NV21: keep the high byte of each
+ * sample (the top 8 of the 10 bits).  Y plane: pic_w x pic_h; chroma: interleaved, pic_w bytes
+ * per row x pic_h/2 rows.  src_stride is the platform's 16-bit row stride in bytes. */
+static void p010_to_nv12(uint8_t *dst, const uint8_t *src, int src_stride, long long chroma_off,
+                         int w, int h) {
+  for (int r = 0; r < h; r++) {
+    const uint8_t *srow = src + (long long)r * src_stride;
+    uint8_t *drow = dst + (long long)r * w;
+    for (int c = 0; c < w; c++)
+      drow[c] = srow[2 * c + 1];
+  }
+  uint8_t *cdst = dst + (long long)w * h;
+  for (int r = 0; r < h / 2; r++) {
+    const uint8_t *srow = src + chroma_off + (long long)r * src_stride;
+    uint8_t *drow = cdst + (long long)r * w;
+    for (int c = 0; c < w; c++)
+      drow[c] = srow[2 * c + 1];
+  }
+}
+
 int cyhw_get_frame(cyhw_decoder *d, cyhw_frame *out, int timeout_ms, char *err, size_t errlen) {
   uint32_t idx = 0;
   OH_AVBuffer *buf;
@@ -408,30 +435,60 @@ int cyhw_get_frame(cyhw_decoder *d, cyhw_frame *out, int timeout_ms, char *err, 
   out->width = d->pic_w;
   out->height = d->pic_h;
   out->pix_fmt = d->pix;
-  out->stride = d->stride;
-  out->slice_height = d->slice_h;
   out->key = (attr.flags & AVCODEC_BUFFER_FLAGS_SYNC_FRAME) ? 1 : 0;
   out->eos = 0;
   chroma_off = (long long)d->stride * (long long)d->slice_h;
 
-  switch (d->pix) {
-    case CYHW_PIXEL_NV12:
-    case CYHW_PIXEL_NV21:
-      out->planes[0] = addr;
-      out->planes[1] = addr + chroma_off;
-      out->planes[2] = NULL;
-      out->chroma_stride = d->stride;
-      out->chroma_height = d->slice_h / 2;
-      break;
-    case CYHW_PIXEL_YUV420P:
-    default: {
-      long long u_bytes = (long long)(d->stride / 2) * (long long)(d->slice_h / 2);
-      out->planes[0] = addr;
-      out->planes[1] = addr + chroma_off;
-      out->planes[2] = addr + chroma_off + u_bytes;
-      out->chroma_stride = d->stride / 2;
-      out->chroma_height = d->slice_h / 2;
-      break;
+  /* The platform tags Main10 output NV12 but delivers 16-bit samples (stride = 2*width).
+   * Narrow to 8-bit so the API's "NV12 = 8-bit semi-planar" contract holds for every caller. */
+  if ((d->pix == CYHW_PIXEL_NV12 || d->pix == CYHW_PIXEL_NV21) && d->stride >= d->pic_w * 2) {
+    size_t need = (size_t)d->pic_w * d->pic_h * 3 / 2;
+    if (d->conv_cap < need) {
+      uint8_t *nb = realloc(d->conv_buf, need);
+      if (!nb) {
+        seterr(err, errlen, "p010 conversion buffer alloc failed (%zu bytes)", need);
+        OH_VideoDecoder_FreeOutputBuffer(d->codec, idx);
+        return CYHW_ERR;
+      }
+      d->conv_buf = nb;
+      d->conv_cap = need;
+    }
+    p010_to_nv12(d->conv_buf, addr, d->stride, chroma_off, d->pic_w, d->pic_h);
+    out->stride = d->pic_w;
+    out->slice_height = d->pic_h;
+    out->chroma_stride = d->pic_w;
+    out->chroma_height = d->pic_h / 2;
+    out->planes[0] = d->conv_buf;
+    out->planes[1] = d->conv_buf + (long long)d->pic_w * d->pic_h;
+    out->planes[2] = NULL;
+    if (!d->logged_p010) {
+      d->logged_p010 = 1;
+      OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
+                   "hwdec: 10-bit P010 output narrowed to 8-bit NV12 (src stride %{public}d -> %{public}d)",
+                   d->stride, d->pic_w);
+    }
+  } else {
+    out->stride = d->stride;
+    out->slice_height = d->slice_h;
+    switch (d->pix) {
+      case CYHW_PIXEL_NV12:
+      case CYHW_PIXEL_NV21:
+        out->planes[0] = addr;
+        out->planes[1] = addr + chroma_off;
+        out->planes[2] = NULL;
+        out->chroma_stride = d->stride;
+        out->chroma_height = d->slice_h / 2;
+        break;
+      case CYHW_PIXEL_YUV420P:
+      default: {
+        long long u_bytes = (long long)(d->stride / 2) * (long long)(d->slice_h / 2);
+        out->planes[0] = addr;
+        out->planes[1] = addr + chroma_off;
+        out->planes[2] = addr + chroma_off + u_bytes;
+        out->chroma_stride = d->stride / 2;
+        out->chroma_height = d->slice_h / 2;
+        break;
+      }
     }
   }
   out->priv = (void *)(uintptr_t)idx;
@@ -509,5 +566,6 @@ void cyhw_destroy(cyhw_decoder *d) {
     OH_VideoDecoder_Destroy(d->codec);
     d->codec = NULL;
   }
+  free(d->conv_buf);
   free(d);
 }
