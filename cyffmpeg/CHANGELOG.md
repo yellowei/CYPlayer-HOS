@@ -1,6 +1,6 @@
 # Changelog — @cy/harmonyos-ffmpeg
 
-## 未发布 — 硬解桥接 + 播放主路径硬解（2026-12-25）
+## 1.0.3 — 2026-12-26（硬解独立包 cyhwdecode；HLS 起播时钟）
 
 - 硬解实现移出本包：新增独立包 `@cy/harmonyos-hwdecode`（`libcyhwdecode.so`），本包只保留
   `hw_bridge.c`（`dlopen/dlsym`）与 `hw_backend.c`（解码接口的硬解 producer + 播放用同步

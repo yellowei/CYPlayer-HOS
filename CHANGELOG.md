@@ -3,7 +3,7 @@
 版本号是给消费方锁依赖用的；每条都写"能不能用"的变化，不写内部重构清单。
 公共 API 面见 `docs/integration.md`，那边的表与本文件同一个口径。
 
-## 未发布 — 硬解独立包 cyhwdecode（2026-12-25）
+## 2026-12-26 发布 — 硬解独立包 cyhwdecode（player/ffmpeg 1.0.3、hwdecode 1.0.0）
 
 4K60 HEVC 真机卡顿的根因是 FFmpeg 软解吞吐不足（~54 fps < 60）。硬解不放进 FFmpeg 的 HAR：
 

@@ -111,14 +111,14 @@ Write-Host ("cyplayer.har -> dist/cyplayer.har (passthrough, {0:N2} MB)" -f ((Ge
 # 1b. cyhwdecode.har — the standalone hardware decode package (fix-4k-hevc-playback).  It is NOT
 # part of cyffmpeg's HAR: the engine loads libcyhwdecode.so at runtime via dlopen, so consumers
 # install @cy/harmonyos-hwdecode alongside the engine (the demo's oh-package.json5 does the
-# same in-repo).  Publish it as a plain HAR; hvigor already stripped/packaged its .so ABIs.
+# same in-repo).  Publish form: both ABIs kept, README/CHANGELOG injected (hvigor's HAR carries
+# LICENSE but not the other two — same rule as the engine package; ohpm publish requires all
+# three non-empty).  No dependency rewrite: its only dep is the in-package .so types path.
 $hwdecodeHar = Join-Path $root 'cyhwdecode\build\default\outputs\default\cyhwdecode.har'
-if (-not (Test-Path -LiteralPath $hwdecodeHar)) {
-    throw "cyhwdecode.har not found: $hwdecodeHar — run scripts/build.ps1 first"
-}
-$hwdecodeOut = Join-Path $distDir 'cyhwdecode.har'
-Copy-Item -LiteralPath $hwdecodeHar -Destination $hwdecodeOut -Force
-Write-Host ("cyhwdecode.har -> dist/cyhwdecode.har (passthrough, {0:N2} MB)" -f ((Get-Item -LiteralPath $hwdecodeOut).Length / 1MB)) -ForegroundColor Green
+$hwdecodeDocs = @{ 'README.md' = (Join-Path $root 'cyhwdecode\README.md')
+                   'CHANGELOG.md' = (Join-Path $root 'cyhwdecode\CHANGELOG.md') }
+Trim-Har -Har $hwdecodeHar -Out (Join-Path $distDir 'cyhwdecode.har') `
+         -Keep @('arm64-v8a','x86_64') -Inject $hwdecodeDocs
 
 # The engine's player dependency must be rewritten for the consumer context: in the repo it
 # is "file:../cyplayer" (a sibling folder), but inside a consumer's oh_modules the same

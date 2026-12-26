@@ -20,8 +20,8 @@ ohpm install @cy/harmonyos-ffmpeg
 ```json5
 // 消费方工程的 entry/oh-package.json5
 "dependencies": {
-  "@cy/harmonyos-player": "^1.0.2",
-  "@cy/harmonyos-ffmpeg": "^1.0.2"
+  "@cy/harmonyos-player": "^1.0.3",
+  "@cy/harmonyos-ffmpeg": "^1.0.3"
   // @cy/harmonyos-hwdecode 随引擎依赖自动解析，不必手写
 }
 ```

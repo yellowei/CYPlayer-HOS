@@ -9,6 +9,24 @@
 > 新条目、首发 1.0.0——协议面与能力即下方 1.1.0 条目，另加拆包本身：引擎独立成包、内核可选装
 > （只装播放器走系统 AVPlayer，装引擎得多协议全能力）。引擎包自己的 CHANGELOG 在 `cyffmpeg/CHANGELOG.md`。
 
+## 1.0.3 — 2026-12-26（全屏/进度条修复；帧计数与降级观测）
+
+公共 API 只增不改；配套引擎包 `@cy/harmonyos-ffmpeg` ^1.0.3（硬解经新包
+`@cy/harmonyos-hwdecode` ^1.0.0，随引擎依赖自动带上）。
+
+**修复**
+
+- 全屏往返画面错位、全屏返回无效、播放/暂停图标不刷新（2026-12-22 晚于 1.0.2 发布点的三处 UI 修复）。
+- 进度条从左到右加载（此前从中间往两端长）。
+
+**观测（additive，旧消费方不受影响）**
+
+- `PlaybackStatus` 新增可选字段 `frames_drawn` / `frames_dropped`：内核 B 两条 handle 路径
+  （legacy `status()` 与 `instanceStatus`）都透传，与 `statusH` 同源；内核 A 无帧计数，答 -1。
+- 持续解码滞后的可恢复降级契约：`degraded` / `recovered` 事件 + `isDegraded(handle)` 只读观察
+  （引擎侧实现，本包声明同步）；阈值内部常量，无公共设置项。
+- 原生声明同步：`audioVolumeForTest` / `setVolume` 等音量通路（引擎 1.0.3 的默认满音量修复配套）。
+
 ## 1.0.2 — 2026-12-22（交互与视觉打磨；每实例画面比例）
 
 UI 层对齐设计稿：出厂外观与交互补齐，公共 API 只增不改。

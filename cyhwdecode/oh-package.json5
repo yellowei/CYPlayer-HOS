@@ -3,8 +3,9 @@
   "version": "1.0.0",
   "description": "Hardware video decode package for CYPlayer — OH_AVCodec decoder kept separate from the FFmpeg engine",
   "main": "Index.ets",
-  "author": "",
-  "license": "",
+  "author": { "name": "smileai", "url": "https://github.com/yellowei" },
+  "license": "MIT",
+  "repository": "https://github.com/yellowei/CYPlayer-HOS",
   "dependencies": {
     "libcyhwdecode.so": "file:./src/main/cpp/types/libcyhwdecode"
   }
