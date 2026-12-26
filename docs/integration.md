@@ -2016,3 +2016,40 @@ HLS 时钟账一致，非本次引入，仍另行跟进。
 的首个 GL 回读会拿到近黑（alpha-0）未初始化缓冲；全量回归里 `HwPlayback` 等 GL 套件先于
 `Screenshot` 初始化了 EGL 通路，`gl_path` 即正常（mean 3.72）。这是首表面 EGL 初始化的既有
 时序现象，全量回归口径下不影响结果。
+
+## 既有验证套件收尾：HLS 起播时钟账 hls_full_pipeline_like_local（2026-12-26）
+
+上节"仍另行跟进"的最后一条既有账已排掉，真机 DEL-AL20 实证修复（非放宽断言）。
+
+**根因（ffprobe + 真机 AUDIODIAG 双重实证）。** 先用 WSL ffprobe 核实 `golden.m3u8` 的音频包
+pts 完全正常（0 / 23.22 / 46.44 ms，`stream_index=1`，44100 mono）——排除 demux/pts 畸形。
+再在 `audio.c::audio_clock_us` 加节流诊断真机实测：起播后前 ~3 s `anchored=0 qcount=0 fill=0`，
+渲染器从 play 起空转放静音（位置随墙钟前进），首个音频帧 ~3 s 才解码锚定，`anchor_pos≈97991`
+（≈2.2 s 渲染器位置）→ media-0 被映射到渲染器 2.2 s → 墙钟 3 s 时报告时钟 ≈0（即"clock only
+advanced ~36 ms"）。ffprobe 前 40 包证实 **HLS fMP4 demuxer 按段先发全部 VIDEO（0,2,0,2…）
+再发 AUDIO**；播放循环内联视频 pacing（`drain_draw`/`pace`）按实时节奏画视频，把首个音频包
+推迟整整一段时长 → 锚定晚。这是 FFmpeg `hlsenc` fMP4 的正常输出（`golden.sh` 用
+`-f hls -hls_segment_type fmp4 -hls_time 2`），非夹具畸形，播放器应健壮处理。
+
+**修复（`playback.c`，播放循环本地预卷 + 绘制时位置回退）。**
+- 抽出 `feed_video()`（hw/soft send+drain 原逻辑），供预卷回放复用同一路径。
+- `playback_thread` 内本地启动预卷：`vpend_node` 队列 + `audio_prerolled`（无音频流即 1）+
+  `VPEND_CAP 512`。首个音频包 push 前**只队列视频不绘制**，让 demux 抢先读到音频；首音频
+  push 后 paced 回放队列。cap 满 / seek / EOF 各有兜底（seek 丢弃预卷队列、EOF 回放、`out`
+  标签防御性 free），绝不丢帧、绝不无界增长。
+- **绘制时位置回退**：`draw_frame` / `draw_frame_hw` 在 `last_drawn_pts=pts_us` 后加
+  `if (pts_us>=0 && (!p->audio||audio_clock_us(p->audio)<0)) p->survived_position_us=pts_us;`。
+  修复后 AUDIODIAG：1 s 内 `anchored=1`、`anchor_pos≈1764`（≈40 ms），时钟随墙钟。
+
+**DASH 回归（预卷引入，已修）。** `dash_mpd_opens_and_plays` 用纯视频 MPD（`golden.mpd` 仅
+video AdaptationSet，BaseURL=golden.mp4）；DASH demuxer 仍暴露 mp4 的音频流（`p->audio` 非空、
+renderer started）但永不送音频包 → 预卷把全部视频队列到 EOF，而 `survived_position_us` 只在
+demux 循环更新、队列期间 `last_drawn_pts=-1` → 位置冻 0（"dash clock only advanced 0 us"）。
+上述绘制时回退使 EOF flush 画视频时位置前进，修复。
+
+**验证（真机 DEL-AL20）。** 隔离 staging+dash+hls+dash_multi **4/4** 绿（HLS 时钟 ~1 s 随墙钟、
+DASH 时钟前进）。重启真机清空累积音频状态后全量回归 **63 run / 62 pass**：`ProtocolRegression`
+全绿（含 HLS/DASH）、`GoldenDecode` 4/4、`Screenshot` 3/3、硬解/4K60/降级/状态机全绿。
+唯一红是 `AudioSpike.the_renderer_ladder_walks_on_this_device`（`underflow_count=1`，断言 ==0）——
+该用例走独立的 `audiospike.c`（不经 `playback.c`），是 2 s 实时音频回调梯度的**设备实时性偶发**
+（框架 `GetUnderflowCount` 偶尔报 1 次启动/调度欠载），与本次 HLS 改动无关，隔离复跑时 0/1 交替。

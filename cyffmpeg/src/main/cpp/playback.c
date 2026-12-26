@@ -725,6 +725,16 @@ static void draw_frame(struct playback *p, struct renderer *r, int *have_t0,
                         * headless paths are the same decision, so they count too) */
   degrade_note_ontime(p);   /* D3: a quiet on-time run is the recovery evidence */
   p->last_drawn_pts = pts_us;   /* the video clock: what the screen is showing */
+  /* Position fallback on the draw itself: when the audio clock has not spoken (a video-only
+   * source, or the HLS startup pre-roll before audio anchors), the survived position follows
+   * the drawn frame.  The demux loop also does this, but only once per read iteration — during
+   * the pre-roll no frame is drawn there, and a video-only-effective stream (DASH whose MPD
+   * declares video only yet exposes the mp4's audio stream, which then never delivers a packet)
+   * queues every video packet to EOF and draws them in the EOF flush BELOW the loop.  Without
+   * this update the position would stay frozen at 0 through that flush (measured 2026-12-26:
+   * dash_mpd_opens_and_plays "clock only advanced 0 us"). */
+  if (pts_us >= 0 && (!p->audio || audio_clock_us(p->audio) < 0))
+    p->survived_position_us = pts_us;
   if (f->format != AV_PIX_FMT_YUV420P || p->force_fallback) {   /* task 6.2: the hook routes
 	                                                   * yuv420p here too (playback.h) */
     rgb_fallback(p, f);
@@ -837,6 +847,8 @@ static void draw_frame_hw(struct playback *p, struct renderer *r, const struct h
   p->frames_drawn++;
   degrade_note_ontime(p);
   p->last_drawn_pts = pts_us;
+  if (pts_us >= 0 && (!p->audio || audio_clock_us(p->audio) < 0))
+    p->survived_position_us = pts_us;   /* video-clock position fallback — see draw_frame */
   if (!r)
     return;
   if (hf->pix == CYHW_PIXEL_NV12) cf = RENDER_CHROMA_NV12;
@@ -905,6 +917,20 @@ static void hw_fallback_to_soft(struct playback *p, long long target_us, int *ha
     p->resync_grace_until_us = mono_us() + RESYNC_GRACE_US;
   }
   playback_emit_event("decode-fallback", 0, "", 0, 0, p->handle);
+}
+
+/* Feed one video packet to the decoder and draw what comes out (the hardware or software path).
+ * Extracted from the demux loop so the startup pre-roll below can replay queued packets through
+ * the exact same path. */
+static void feed_video(struct playback *p, struct renderer *r, AVPacket *pkt,
+                       int *have_t0, struct timespec *t0) {
+  if (p->use_hw) {
+    long long fb_target = p->last_drawn_pts > 0 ? p->last_drawn_pts : 0;
+    if (hw_play_send(p->hw, pkt) != 0 || drain_video(p, r, have_t0, t0, 0) < 0)
+      hw_fallback_to_soft(p, fb_target, have_t0);
+  } else if (avcodec_send_packet(p->avctx, pkt) == 0) {
+    drain_draw(p, r, have_t0, t0);
+  }
 }
 
 /* Flush the video decoder (hardware or software) for a seek / restart.  A hardware flush that
@@ -1007,6 +1033,20 @@ static void *playback_thread(void *opaque) {
   AVPacket *pkt = NULL;
   int have_t0 = 0;
   struct timespec t0;
+  /* HLS startup pre-roll (2026-12-26): the HLS fMP4 demuxer emits a whole segment's VIDEO
+   * packets before its AUDIO (measured: golden.m3u8 reads 0,2,0,2,… video-only for ~2.4 s, then
+   * audio).  Drawing video inline paces it at real time, so the first audio packet — and thus
+   * the audio clock's anchor — lands a segment-duration late: the renderer runs silence from
+   * play, anchors media-0 at its ~2 s position, and the reported clock reads ~0 at wall 3 s
+   * (the hls_full_pipeline_like_local "clock only advanced ~36 ms" legacy fail).  Fix: until the
+   * first audio packet is pushed, QUEUE video packets here without drawing so the demux races
+   * to audio; then replay them paced.  Audio anchors near play-start, clock tracks wall time,
+   * A/V stays in sync.  Bounded by VPEND_CAP so a stream that never yields audio falls back to
+   * the ordinary inline (monotonic-paced) path instead of growing without limit. */
+  struct vpend_node { AVPacket *pkt; struct vpend_node *next; } *vpend_head = NULL, *vpend_tail = NULL;
+  int vpend_count = 0;
+  int audio_prerolled = p->audio ? 0 : 1;   /* no audio stream -> nothing to pre-roll for */
+#define VPEND_CAP 512
 
   /* Task 2.7: no renderer is legal now — headless playback (the state machine's tests run in
    * a process with no XComponent; draw becomes a no-op, pacing stays honest). */
@@ -1055,6 +1095,19 @@ static void *playback_thread(void *opaque) {
        * CLI's input-seek semantics, not this decision. */
       long long target = p->seek_us;
       p->seek_us = -1;
+      /* A seek supersedes the startup pre-roll: drop any queued pre-seek video packets (they
+       * belong to the old position) and continue inline from the seek landing. */
+      if (!audio_prerolled) {
+        audio_prerolled = 1;
+        while (vpend_head) {
+          struct vpend_node *n = vpend_head;
+          vpend_head = n->next;
+          av_packet_free(&n->pkt);
+          free(n);
+        }
+        vpend_tail = NULL;
+        vpend_count = 0;
+      }
       /* Task 5.3: the landing log — the seek is a request pattern, so without this the whole
        * path is silent and a silent failure is indistinguishable from a silent success (the
        * 5.3 ladder caught exactly that on the emulator 2026-11-01). */
@@ -1218,6 +1271,20 @@ static void *playback_thread(void *opaque) {
         av_packet_unref(pkt);
         break;
       }
+      if (!audio_prerolled) {
+        /* First audio packet is in hand: the clock anchors on it within a frame.  Replay the
+         * video packets queued during the pre-roll, paced, then resume ordinary inline draw. */
+        audio_prerolled = 1;
+        while (vpend_head) {
+          struct vpend_node *n = vpend_head;
+          vpend_head = n->next;
+          feed_video(p, r, n->pkt, &have_t0, &t0);
+          av_packet_free(&n->pkt);
+          free(n);
+        }
+        vpend_tail = NULL;
+        vpend_count = 0;
+      }
     }
     if (p->sub_avctx && pkt->stream_index == p->sub_index) {
       /* Task 3.6: decode the subtitle packet HERE (the loop owns the demuxer and this
@@ -1239,16 +1306,67 @@ static void *playback_thread(void *opaque) {
       }
     }
     if (pkt->stream_index == p->stream_index) {
-      if (p->use_hw) {
-        long long fb_target = p->last_drawn_pts > 0 ? p->last_drawn_pts : 0;
-        if (hw_play_send(p->hw, pkt) != 0 ||
-            drain_video(p, r, &have_t0, &t0, 0) < 0)
-          hw_fallback_to_soft(p, fb_target, &have_t0);
-      } else if (avcodec_send_packet(p->avctx, pkt) == 0) {
-        drain_draw(p, r, &have_t0, &t0);
+      if (!audio_prerolled && vpend_count < VPEND_CAP) {
+        /* Pre-roll: queue this video packet without drawing so the demux can race ahead to the
+         * first audio packet (see the vpend note above).  The packet is replayed paced once
+         * audio arrives. */
+        struct vpend_node *n = malloc(sizeof(*n));
+        if (n) {
+          n->pkt = av_packet_alloc();
+          n->next = NULL;
+          if (n->pkt && av_packet_ref(n->pkt, pkt) >= 0) {
+            if (vpend_tail)
+              vpend_tail->next = n;
+            else
+              vpend_head = n;
+            vpend_tail = n;
+            vpend_count++;
+          } else {
+            if (n->pkt)
+              av_packet_free(&n->pkt);
+            free(n);
+            audio_prerolled = 1;   /* alloc failed — fall back to inline draw, never lose frames */
+            feed_video(p, r, pkt, &have_t0, &t0);
+          }
+        } else {
+          audio_prerolled = 1;
+          feed_video(p, r, pkt, &have_t0, &t0);
+        }
+      } else {
+        if (!audio_prerolled) {
+          /* VPEND_CAP reached without any audio packet (a stream that yields no audio): stop
+           * pre-rolling, replay what queued, and continue inline (monotonic-paced). */
+          audio_prerolled = 1;
+          while (vpend_head) {
+            struct vpend_node *n = vpend_head;
+            vpend_head = n->next;
+            feed_video(p, r, n->pkt, &have_t0, &t0);
+            av_packet_free(&n->pkt);
+            free(n);
+          }
+          vpend_tail = NULL;
+          vpend_count = 0;
+        }
+        feed_video(p, r, pkt, &have_t0, &t0);
       }
     }
     av_packet_unref(pkt);
+  }
+
+  /* EOF reached while still pre-rolling (the stream yielded no audio packet at all): replay the
+   * queued video packets so no frames are lost, then fall through to the ordinary decoder flush. */
+  if (!audio_prerolled) {
+    audio_prerolled = 1;
+    while (vpend_head) {
+      struct vpend_node *n = vpend_head;
+      vpend_head = n->next;
+      if (!p->stop)
+        feed_video(p, r, n->pkt, &have_t0, &t0);
+      av_packet_free(&n->pkt);
+      free(n);
+    }
+    vpend_tail = NULL;
+    vpend_count = 0;
   }
 
   /* Flush, then hold: the last frame stays on screen until Stop — the demo's screenshot is of a
@@ -1278,6 +1396,12 @@ static void *playback_thread(void *opaque) {
   }
 
 out:
+  while (vpend_head) {            /* defensive: free any pre-roll packets left on an early exit */
+    struct vpend_node *n = vpend_head;
+    vpend_head = n->next;
+    av_packet_free(&n->pkt);
+    free(n);
+  }
   if (r)
     renderer_release_egl(r);   /* Every playback owns its EGL session, the demo's slot-0
                                 * fallback included: the window surface's buffer queue belongs to

@@ -28,6 +28,13 @@
 - **既有验证套件收尾**：`GoldenDecode` 音频 frame[7] 校验和、`Screenshot` 的 `gl_path_readback` /
   `the_two_paths` 像素比对修复（GL 回读 bottom-up 翻转、GL-vs-参考改为容差比对），真机
   `GoldenDecode` 4/4、`Screenshot` 3/3；全量回归 62/63（唯一红为既有 HLS 时钟账，非本次引入）。
+- **HLS 起播时钟账修复**：HLS fMP4 demuxer 按段先发全部视频再发音频，内联视频 pacing 把首个
+  音频包推迟一段时长，导致音频时钟锚定晚、起播报告时钟≈0（`hls_full_pipeline_like_local`
+  "clock only advanced ~36 ms"）。播放循环加本地启动预卷（首音频包前只队列视频不绘制、让
+  demux 抢先到音频，首音频后 paced 回放）+ 绘制时位置回退（音频未锚定时位置跟随所画帧，兼顾
+  纯视频 DASH）。真机 HLS/DASH/dash_multi 隔离 4/4、重启后全量 62/63（HLS 时钟随墙钟；唯一红
+  为 `AudioSpike` 实时回调梯度偶发欠载，独立于播放路径）。详见 `docs/integration.md`
+  「既有验证套件收尾：HLS 起播时钟账」。
 
 ## 1.1.0 — 2026-12-13（未发布，协议面补齐）
 

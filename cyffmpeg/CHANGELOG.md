@@ -19,6 +19,11 @@
   音频 golden 基线同步用 `aac_fixed` 重生成（`sample_fmt` 记 s32p）。`GoldenDecode` 真机 4/4。
 - `Screenshot` 像素比对修复：GL 回读按 bottom-up 翻转行、GL-vs-参考由逐字节改为容差（mean ≤ 8/255，
   与两路径同口径），两个 GL 用例显式 `setRenderFlip(handle,true)`。真机 `Screenshot` 3/3。
+- HLS 起播时钟账修复（`playback.c`）：HLS fMP4 demuxer 按段先发全部视频再发音频，内联视频
+  pacing 推迟首个音频包→音频时钟锚定晚、起播报告时钟≈0。播放循环加本地启动预卷（首音频包前
+  只队列视频不绘制、让 demux 抢先到音频，首音频后 paced 回放；cap/seek/EOF 兜底不丢帧）+
+  绘制时位置回退（音频未锚定时位置跟随所画帧，兼顾纯视频 DASH 的 EOF flush）。真机
+  HLS/DASH/dash_multi 隔离 4/4、重启后全量 62/63（唯一红 `AudioSpike` 为独立实时回调偶发欠载）。
 
 ## 1.0.2 — 2026-12-22（双 ABI 发布件 + 每实例画面比例）
 
