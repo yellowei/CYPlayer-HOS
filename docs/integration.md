@@ -2053,3 +2053,26 @@ DASH 时钟前进）。重启真机清空累积音频状态后全量回归 **63 
 唯一红是 `AudioSpike.the_renderer_ladder_walks_on_this_device`（`underflow_count=1`，断言 ==0）——
 该用例走独立的 `audiospike.c`（不经 `playback.c`），是 2 s 实时音频回调梯度的**设备实时性偶发**
 （框架 `GetUnderflowCount` 偶尔报 1 次启动/调度欠载），与本次 HLS 改动无关，隔离复跑时 0/1 交替。
+
+## 进度条点按/拖动 seek 坐标修复（2026-12-27）
+
+**症状（用户实测）。** 在进度条中间任意位置点击/拖动，播放都从最左边初始位置开始。
+
+**根因。** `ControlPanel` 进度条的 `PanGesture.onActionUpdate` 把 `e.offsetX` 喂给 `dragTo`——
+但 ArkUI 的 `offsetX` 是**相对手势起点的累计位移**，不是条内绝对坐标；`dragTo` 按绝对坐标
+映射（`x / barWidth * duration`），于是任何按压后的微小移动都预览 ≈0，松手 `release()` 提交
+`seekTo(≈0)`。另：纯点按不满足 PanGesture 的 5 vp 触发距离，**点按完全无响应**（无 seek）。
+
+**修复（`ControlPanel.ets`）。**
+- 绝对坐标：`onAreaChange` 同时记录条的窗口全局左缘 `barGlobalX`；pan 用
+  `e.fingerList[0].globalX - barGlobalX`（与 GestureLayer 既有的 globalX 用法同口径）。
+- 点按 seek：条 Stack 加 `onClick`（`ClickEvent.x` 即条内绝对 x），`dragTo(e.x)` 后立即
+  `dragEnd()` 提交唯一一次 seekTo；pan 被识别时 click 不触发，两路不会双提交。全屏 tap-toggle
+  是 Stack 里垫底的兄弟节点，条上消费点击不会误触面板显隐。
+
+**真机验证（DEL-AL20，uitest 注入 + hilog seek 落点）。** 8 s 夹具、条 x≈145–935：
+- 点中间 x=540 → `seek: performing 4000000 us`（恰 1/2），落 clean keyframe 4320000；
+- 点 3/4 x=738 → `seek: performing 6010152 us`（≈3/4）；
+- 拖动 300→800 松手 → `seek: performing 6578028 us`（绝对终点 ≈6.6 s，而非位移 500 px 的 ≈5.1 s）。
+修复前三路都会落到 ≈0 或无响应。注：completed 态的点按 seek 会延迟到下次起播执行（状态机
+既有语义），验证需在 playing 窗口内注入。

@@ -266,6 +266,13 @@ export struct ControlPanel {
                                             * it is stable during a drag (the re-renders come from
                                             * previewUs), and a state write per layout tick would
                                             * re-render for nothing */
+  private barGlobalX: number = 0;          /* vp, the bar's window-global left edge (same
+                                            * onAreaChange).  PanGesture's offsetX is the displacement
+                                            * from the gesture START, not a position — the absolute
+                                            * finger x is fingerList[0].globalX minus this edge
+                                            * (2026-12-27: passing offsetX straight into dragTo made
+                                            * every drag preview from ~0, so any press-and-move seeked
+                                            * to the beginning regardless of where the finger landed). */
   private fallbackModel: GestureModel = new GestureModel();
                                             /* drag sink for hosts that wire no gestureModel: the
                                             * preview/knob still work, the commit lands on the
@@ -521,10 +528,27 @@ export struct ControlPanel {
             }
             .layoutWeight(1).height(24)
             .margin({ right: this.layout.gapVp })
-            .onAreaChange((_o: Area, n: Area) => { this.barWidth = n.width as number; })
+            .onAreaChange((_o: Area, n: Area) => {
+              this.barWidth = n.width as number;
+              this.barGlobalX = n.globalPosition.x as number;
+            })
+            /* Tap-to-seek (2026-12-27): a plain tap never moves the 5 vp PanGesture needs, so
+             * before this a tap on the bar did nothing.  ClickEvent.x is the tap's x relative to
+             * this Stack's left edge — the same absolute coordinate dragTo wants.  A recognized
+             * pan suppresses the click, so the two never double-commit. */
+            .onClick((e: ClickEvent) => {
+              this.dragTo(e.x);
+              if (this.dragging)
+                this.dragEnd();
+            })
             .gesture(
               PanGesture({ direction: PanDirection.Horizontal })
-                .onActionUpdate((e: GestureEvent) => { this.dragTo(e.offsetX); })
+                .onActionUpdate((e: GestureEvent) => {
+                  /* Absolute finger x in the bar, NOT e.offsetX (displacement from gesture
+                   * start — feeding that to dragTo seeked every drag to ~0). */
+                  if (e.fingerList.length > 0)
+                    this.dragTo(e.fingerList[0].globalX - this.barGlobalX);
+                })
                 .onActionEnd(() => { this.dragEnd(); })
                 .onActionCancel(() => { this.dragCancel(); })
             )
