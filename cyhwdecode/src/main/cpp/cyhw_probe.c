@@ -15,6 +15,7 @@
 
 #include <multimedia/player_framework/native_avcodec_base.h>
 #include <multimedia/player_framework/native_avcodec_videodecoder.h>
+#include <multimedia/player_framework/native_avcapability.h>
 #include <multimedia/player_framework/native_averrors.h>
 #include <multimedia/player_framework/native_avformat.h>
 
@@ -96,4 +97,20 @@ int cyhw_probe(int codec, int *steps_out, int *failed_at) {
     for (i = 0; i < HWPROBE_STEPS; i++) steps_out[i] = step[i];
   if (failed_at) *failed_at = fail;
   return fail;   /* -1 = ladder passed; otherwise the index of the first failing step */
+}
+
+/* Device hardware-decode capability (see cyhwdecode.h).  Queries the media framework for a
+ * HARDWARE-category decoder capability for the two codecs the hardware main path serves
+ * (H.264 / H.265).  A software-only device (emulator) has no HARDWARE component and answers 0.
+ * Cached after the first call — the capability set does not change at runtime. */
+int cyhw_hw_supported(void) {
+  static int cached = -1;
+  if (cached >= 0)
+    return cached;
+  const OH_AVCapability *avc =
+      OH_AVCodec_GetCapabilityByCategory(OH_AVCODEC_MIMETYPE_VIDEO_AVC, false, HARDWARE);
+  const OH_AVCapability *hevc =
+      OH_AVCodec_GetCapabilityByCategory(OH_AVCODEC_MIMETYPE_VIDEO_HEVC, false, HARDWARE);
+  cached = (avc != NULL || hevc != NULL) ? 1 : 0;
+  return cached;
 }

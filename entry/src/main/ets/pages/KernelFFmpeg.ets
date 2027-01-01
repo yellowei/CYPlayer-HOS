@@ -16,7 +16,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
 import { router } from '@kit.ArkUI';
-import { PlayerView, isKernelRegistered } from '@cy/harmonyos-player';
+import { PlayerView, PlayerViewController, isKernelRegistered } from '@cy/harmonyos-player';
 import '@cy/harmonyos-ffmpeg';   /* ← the engine self-registers kernel B on this import */
 import { D_ACCENT, D_TXT, D_MUTED, D_PANEL_HI, D_LINE, D_BG } from '../common/DemoTheme';
 import { setFullscreenOrientation } from '../common/Fullscreen';
@@ -35,6 +35,7 @@ struct KernelFFmpeg {
    * card takes the whole window, landscape is requested (D11: landscape IS fullscreen). */
   @State isFs: boolean = false;
   private fixture: string = '';
+  private viewCtrl: PlayerViewController = new PlayerViewController();
 
   private toggleFullscreen(): void {
     this.isFs = !this.isFs;
@@ -113,6 +114,9 @@ struct KernelFFmpeg {
         Column() {
           /* No kernel prop: the optionality default resolves to the registered engine (B). */
           PlayerView({ src: this.fixture, autoplay: true, title: 'FFmpeg kernel',
+            controller: this.viewCtrl,
+            /* Decode is the SDK's built-in chip (ControlPanel) — usable because the hwdecode
+             * module is bundled; the host writes no decode UI (out of the box). */
             callbacks: {
               onFullscreen: () => { this.toggleFullscreen(); },
               /* 2026-12-22: the panel's top-left back — exit fullscreen first, else leave the page */

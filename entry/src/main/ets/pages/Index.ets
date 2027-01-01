@@ -502,8 +502,9 @@ struct Index {
               ],
               /* 6.1 (D-design3): the design's quick entries as bottom-row chips — the host's
                * actions.  倍速/选集 open the sheet AT their tab (openMenu -> MenuModel.openAt);
-               * 字幕 is a simple proof that a chip fires; 下一集 skips forward.  Indices match
-               * the menuEntries order above (回到开头 0 / 倍速 1 / 画面比例 2 / 选集 3). */
+               * 字幕 is a simple proof that a chip fires.  Indices match the menuEntries order
+               * above (回到开头 0 / 倍速 1 / 画面比例 2 / 选集 3).  Decode is the SDK's built-in
+               * chip now (ControlPanel) — the host writes no decode UI. */
               quickEntries: [
                 { label: '倍速', action: () => { this.viewCtrl.openMenu(1); } },
                 { label: '字幕', action: () => { this.playOut = '字幕：在 ⋯ 菜单选择'; hilog.info(DOMAIN, TAG, 'quick: 字幕'); } },

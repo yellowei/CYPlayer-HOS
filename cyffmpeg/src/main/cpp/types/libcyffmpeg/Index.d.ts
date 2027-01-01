@@ -406,6 +406,23 @@ export function isDegraded(handle: number): boolean;
  * ineligible stream, or after a runtime decode-fallback).  Read-only observability. */
 export function isHwDecodeActive(handle: number): boolean;
 
+/** hwdecode-availability: true when the optional @cy/harmonyos-hwdecode module
+ *  (libcyhwdecode.so) is bundled AND the device exposes a hardware video decoder; false when
+ *  the module was not imported or the device has no hardware decode.  The player's built-in
+ *  decode button reads this: usable when true, greyed out when false. */
+export function isHwDecodeAvailable(): boolean;
+
+/** hwdecode-status: 0 = usable; 1 = hwdecode module not bundled (hint 未引入硬解SDK);
+ *  2 = module bundled but the device has no hardware decode (hint 当前设备不支持硬解). */
+export function hwDecodeStatus(): number;
+
+/* The hardwareDecode preference (the settings-api switch, D6): on=true asks for the hardware
+ * main path (the shipped default — eligible H.264/H.265 4:2:0 streams take libcyhwdecode),
+ * on=false forces software even for eligible streams.  PREPARE-TIME: the hardware session is
+ * created at prepare, so a change lands on the NEXT prepare (re-open the source to apply).
+ * handle 0 = the legacy default; the choice survives its per-open re-alloc. */
+export function setHwDecodeH(handle: number, on: boolean): void;
+
 /* The V-flip switch (not public API — a platform fact, not a feature): 1 mirrors the quad's V
  * axis for GL stacks that keep textbook GL semantics, where the authored quad shows the picture
  * upside down.  Measured 2026-12-02 on the emulator; the DEL-AL20 keeps the authored shape.

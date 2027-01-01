@@ -477,6 +477,10 @@ export class PlayerCore implements PlayerKernel {
      * devices do not — PlayerView's header states the platform fact). */
     if (key === 'renderFlip')
       native.setRenderFlip(this.handle, value as boolean);
+    /* The hardwareDecode preference (D6) — routed by handle like renderFlip.  Prepare-time:
+     * native opens (or skips) the hardware session at the next prepare from this preference. */
+    if (key === 'hardwareDecode')
+      native.setHwDecodeH(this.handle, value as boolean);
   }
 }
 

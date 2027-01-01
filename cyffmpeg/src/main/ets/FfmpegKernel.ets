@@ -41,11 +41,11 @@
  * by bind() drives its own registry instance through the _h entry points; a core that never bound
  * stays the default instance (handle 0), which native still allows only one owner of.  The old
  * `*On` duplicates are gone: two names for one state machine is how the two vocabularies drifted.
- * Settings that have a native primitive today (speed, render mode) are
- * applied to native when set on the instance that owns native; the buffer window, the hardware
- * decode switch, and deinterlace are stored here and applied by the pipeline that consumes
- * them — the playback loop does not run decode.c's window yet, and saying otherwise would be a
- * comment lying in the code.
+ * Settings that have a native primitive today (speed, render mode, the hardware-decode
+ * preference) are applied to native; the buffer window and deinterlace are stored here and
+ * applied by the pipeline that consumes them — the playback loop does not run decode.c's
+ * window yet, and saying otherwise would be a comment lying in the code.  hardwareDecode is a
+ * PREPARE-TIME preference (native.setHwDecodeH): it lands on the next prepare, not mid-stream.
  *
  * Thread contract (settings-api): callbacks land on the JS thread — on HarmonyOS that is what
  * the threadsafe function delivers them on (D7).  Callers must not assume main-thread-only.
@@ -469,6 +469,10 @@ export class FfmpegKernel implements PlayerKernel {
      * devices do not — PlayerView's header states the platform fact). */
     if (key === 'renderFlip')
       native.setRenderFlip(this.handle, value as boolean);
+    /* The hardwareDecode preference (D6) — routed by handle like renderFlip.  Prepare-time:
+     * native opens (or skips) the hardware session at the next prepare from this preference. */
+    if (key === 'hardwareDecode')
+      native.setHwDecodeH(this.handle, value as boolean);
   }
 }
 

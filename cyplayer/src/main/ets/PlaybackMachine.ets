@@ -36,14 +36,18 @@ export function stateName(s: PlayerState): string {
 
 /* The settings that exist today.  The icons/colors the settings-api spec lists are the UI
  * layer's (3.x); these are the ones the native layers can act on.  Defaults match what the
- * pipeline has always run with: speed 1.0, letterbox, no window ceiling (0/0 = the
- * baseline-matching run's setting — decode.h), software decode, no deinterlace. */
+ * pipeline runs with: speed 1.0, letterbox, no window ceiling (0/0 = the baseline-matching
+ * run's setting — decode.h), HARDWARE decode (the main path since fix-4k-hevc-playback —
+ * eligible H.264/H.265 4:2:0 take libcyhwdecode, the rest fall back to software), no
+ * deinterlace. */
 export interface PlayerSettings {
   speed: number;            /* [0.5, 2.0] — the settings discussion's range */
   renderMode: number;       /* the HAR's RENDER_MODE_* */
   bufferMinS: number;       /* seconds; 0/0 = no ceiling */
   bufferMaxS: number;
-  hardwareDecode: boolean;  /* h264/h265 only (D6); applied by the decode dispatch */
+  hardwareDecode: boolean;  /* h264/h265 only (D6); kernel B routes it to native.setHwDecodeH —
+                             * a PREPARE-TIME preference (true = hardware main path, false =
+                             * force software), applied on the next prepare */
   deinterlace: boolean;
 }
 
@@ -104,7 +108,7 @@ const globalDefaults: PlayerSettings = {
   renderMode: 0,          /* RENDER_MODE_LETTERBOX */
   bufferMinS: 0,
   bufferMaxS: 0,
-  hardwareDecode: false,
+  hardwareDecode: true,
   deinterlace: false,
 };
 

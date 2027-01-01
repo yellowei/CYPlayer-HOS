@@ -387,6 +387,55 @@ static napi_value isHwDecodeActive(napi_env env, napi_callback_info info) {
   return out;
 }
 
+/* hwdecode-availability: is the optional hardware-decode module (@cy/harmonyos-hwdecode,
+ * libcyhwdecode.so) present in this app?  hw_api() dlopens it once (cached) and returns NULL
+ * when the package was not bundled.  The player UI reads this to decide whether the built-in
+ * decode button is usable or greyed out ("未引入硬解SDK") — availability follows the dependency,
+ * not the running kernel.  No args. */
+/* hwdecode-status: 0 = usable (module bundled AND the device exposes a hardware decoder);
+ * 1 = module not bundled; 2 = module bundled but the device has no hardware decode (emulator /
+ * software-only) — the button greys out with a "当前设备不支持硬解" hint in that case. */
+static int hw_decode_status(void) {
+  const struct cyhw_api *api = hw_api();
+  if (!api)
+    return 1;
+  if (!api->hw_supported || !api->hw_supported())
+    return 2;
+  return 0;
+}
+
+static napi_value isHwDecodeAvailable(napi_env env, napi_callback_info info) {
+  napi_value out;
+  (void)info;
+  napi_get_boolean(env, hw_decode_status() == 0, &out);
+  return out;
+}
+
+static napi_value hwDecodeStatus(napi_env env, napi_callback_info info) {
+  napi_value out;
+  (void)info;
+  napi_create_int32(env, hw_decode_status(), &out);
+  return out;
+}
+
+/* The hardwareDecode preference (playback.h): on=true asks for the hardware main path (the
+ * default), on=false forces software.  Prepare-time — the next prepare applies it. */
+static napi_value setHwDecodeH(napi_env env, napi_callback_info info) {
+  napi_value argv[2];
+  size_t argc = 2;
+  int32_t handle = 0;
+  bool on = false;
+
+  if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) != napi_ok || argc < 2) {
+    napi_throw_error(env, NULL, "setHwDecodeH(handle, on)");
+    return NULL;
+  }
+  napi_get_value_int32(env, argv[0], &handle);
+  napi_get_value_bool(env, argv[1], &on);
+  playback_set_hw_decode(handle, on ? 1 : 0);
+  return NULL;
+}
+
 static napi_value setRenderFlip(napi_env env, napi_callback_info info) {
   napi_value argv[2];
   size_t argc = 2;
@@ -1935,6 +1984,9 @@ static napi_value Init(napi_env env, napi_value exports) {
     { "audioVolumeForTest", NULL, audioVolumeForTest, NULL, NULL, NULL, napi_default, NULL },
     { "isDegraded", NULL, isDegraded, NULL, NULL, NULL, napi_default, NULL },
     { "isHwDecodeActive", NULL, isHwDecodeActive, NULL, NULL, NULL, napi_default, NULL },
+    { "isHwDecodeAvailable", NULL, isHwDecodeAvailable, NULL, NULL, NULL, napi_default, NULL },
+    { "hwDecodeStatus", NULL, hwDecodeStatus, NULL, NULL, NULL, napi_default, NULL },
+    { "setHwDecodeH", NULL, setHwDecodeH, NULL, NULL, NULL, napi_default, NULL },
     { "setRenderFlip", NULL, setRenderFlip, NULL, NULL, NULL, napi_default, NULL },
     { "subtitleEvents", NULL, subtitleEvents, NULL, NULL, NULL, napi_default, NULL },
   };

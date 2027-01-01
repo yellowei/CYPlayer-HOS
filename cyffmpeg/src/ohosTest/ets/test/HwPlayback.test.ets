@@ -167,6 +167,57 @@ export default function hwPlaybackTest() {
       expect(diffs.join('\n')).assertEqual('');
     })
 
+    /* The hardwareDecode PREFERENCE (playback_set_hw_decode / native.setHwDecodeH): an eligible
+     * 4:2:0 stream forced to software stays on software (every platform), and restoring the
+     * preference re-opens the hardware path on a device.  Prepare-time: the choice is read when
+     * prepare_core decides whether to open the hw session, so the test re-prepares to apply it.
+     * The registry instance survives stop->prepare, carrying the per-instance preference. */
+    it('hw_preference_forces_software_then_restores_hardware', 0, async () => {
+      const path = sandbox + '/hw-h264-420.mp4';
+      const h = native.createInstance();
+      expect(h > 0).assertTrue();
+
+      /* Preference OFF: force software even though the fixture is hardware-eligible. */
+      native.setHwDecodeH(h, false);
+      native.prepareH(h, path, 0);
+      native.playH(h);
+      await settle(700);
+      const hwOff = native.isHwDecodeActive(h);
+      const drawnOff = native.statusH(h).frames_drawn;
+      native.stopH(h);
+      expect(hwOff).assertFalse();          /* forced software is software on every platform */
+      expect(drawnOff > 0).assertTrue();    /* and the picture still plays */
+
+      /* Preference ON: the same instance, re-prepared, takes the hardware main path again. */
+      native.setHwDecodeH(h, true);
+      native.prepareH(h, path, 0);
+      native.playH(h);
+      await settle(700);
+      const hwOn = native.isHwDecodeActive(h);
+      const drawnOn = native.statusH(h).frames_drawn;
+      native.stopH(h);
+      native.destroyInstance(h);
+      hilog.info(DOMAIN, TAG, 'HwPlayback preference: off hw %{public}d drawn %{public}d / on hw %{public}d drawn %{public}d',
+        hwOff ? 1 : 0, drawnOff, hwOn ? 1 : 0, drawnOn);
+      expect(drawnOn > 0).assertTrue();
+      if (onDevice()) {
+        expect(hwOn).assertTrue();          /* eligible 4:2:0 rides hardware on a device */
+      }
+    })
+
+    /* hwdecode-availability: the probe the player's built-in decode button reads.  This test
+     * HAP bundles @cy/harmonyos-hwdecode (libcyhwdecode.so), so the probe must answer true on a
+     * device — the button is usable.  A host that omits the module gets false → greyed out with
+     * the "未引入硬解SDK" hint. */
+    it('hwdecode_availability_probe', 0, () => {
+      const available = native.isHwDecodeAvailable();
+      hilog.info(DOMAIN, TAG, 'HwPlayback availability: isHwDecodeAvailable=%{public}s',
+        available ? 'true' : 'false');
+      if (onDevice()) {
+        expect(available).assertTrue();     /* the test bundle ships libcyhwdecode.so */
+      }
+    })
+
     /* The picture itself: hardware NV12 -> renderer_draw_hw -> GL readback, against the
      * software reference of the same fixture's frame 0 (tests/hw-decode/gen.py, PyAV).
      * Not byte-exact — different decoder and different YUV->RGB implementation — but a

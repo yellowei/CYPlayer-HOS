@@ -121,6 +121,9 @@ struct playback {
    * the pause / resize redraw paths can replay it. */
   struct hw_play *hw;
   int use_hw;
+  int hw_pref;                   /* the hardwareDecode preference (playback_set_hw_decode): 1 =
+                                  * hardware main path (default), 0 = force software.  Read by
+                                  * prepare_core when it decides whether to open the hw session. */
   struct hw_play_frame hw_last;   /* last drawn hw frame — planes point into hw_copy */
   unsigned char *hw_copy;         /* playback-owned packed Y+chroma copy for redraws */
   size_t hw_copy_cap;
@@ -172,6 +175,12 @@ static struct playback *g_default_pending;
  * default instance exists (that one is born in playback_prepare).  New instances inherit it. */
 static int g_pending_flip;
 
+/* The hardwareDecode preference for the LEGACY default slot (handle 0), which is re-allocated
+ * on every open — a set before prepare (or across a stop->play re-open) must survive that
+ * re-alloc, so the default instance inherits this at birth (the g_pending_flip shape).
+ * Registry instances carry their own per-instance hw_pref instead.  Default 1 = hardware. */
+static int g_pending_hw_pref = 1;
+
 /* fix-4k-hevc-playback 3.2: the test-only video thread cap override (video_threads.h states
  * the contract; 0 = policy default).  One definition for both open sites. */
 int g_video_threads_test_cap;
@@ -206,6 +215,8 @@ static void init_defaults(struct playback *p) {
   p->speed = 1.0;
   p->mode = 0;                   /* task 4.4: LETTERBOX — the renderer's calloc'd default, so the
                                   * field and the renderer agree before anyone sets anything */
+  p->hw_pref = 1;                /* hardware main path is the shipped default (D6); the legacy
+                                  * default slot overrides this with g_pending_hw_pref at birth */
   p->shot_req = 0;               /* task 5.5: no shot pending (0 = none — no sentinel needed) */
   pthread_mutex_init(&p->shot_m, NULL);   /* the struct's zero is not a valid mutex — init here
                                            * (the 3.6 sentinel lesson reads the same way) */
@@ -1477,11 +1488,13 @@ static int prepare_core(struct playback *p, const char *url, int stream_index,
   /* Hardware decode main path (hw_backend.h): the software decoder above stays open as the
    * fallback; the hardware session is created only for streams it can actually take (H.264 /
    * H.265 4:2:0, and never when the RGB fallback hook was asked for).  Any failure here —
-   * package absent, create/start refused — leaves use_hw 0 and the software path untouched. */
+   * package absent, create/start refused — leaves use_hw 0 and the software path untouched.
+   * hw_pref is the user's hardwareDecode preference (playback_set_hw_decode): 0 forces software
+   * even for an eligible stream; 1 (the default) keeps the auto main path. */
   p->hw = NULL;
   p->use_hw = 0;
   p->hw_have_last = 0;
-  if (!p->force_fallback && hw_play_eligible(st) && hw_play_open(&p->hw, st) == 0) {
+  if (p->hw_pref && !p->force_fallback && hw_play_eligible(st) && hw_play_open(&p->hw, st) == 0) {
     p->use_hw = 1;
     OH_LOG_Print(LOG_APP, LOG_INFO, LOG_DOMAIN, LOG_TAG,
                  "playback: video decode -> hardware (%{public}s, inst %{public}d)",
@@ -1588,6 +1601,7 @@ int playback_prepare(const char *url, int stream_index,
   }
   init_defaults(p);
   p->render_flip = g_pending_flip;   /* asked for before the default instance existed */
+  p->hw_pref = g_pending_hw_pref;    /* the default slot is re-allocated per open — carry the choice */
   ret = prepare_core(p, url, stream_index, mo, err, errlen);
   if (ret != 0) {
     free(p);
@@ -1738,6 +1752,7 @@ int playback_prepare_async(int handle, const char *url, int stream_index,
     p->default_slot = 1;
     init_defaults(p);
     p->render_flip = g_pending_flip;   /* asked for before the instance existed */
+    p->hw_pref = g_pending_hw_pref;    /* the default slot is re-allocated per open — carry the choice */
     g_default_pending = p;
   } else {
     p = resolve(handle);
@@ -2081,6 +2096,21 @@ int playback_degraded(int handle) {
 int playback_hw_active(int handle) {
   struct playback *p = resolve(handle);
   return p && p->use_hw && p->hw ? 1 : 0;
+}
+
+/* The hardwareDecode preference (playback.h).  Prepare-time: prepare_core reads hw_pref when it
+ * decides whether to open the hardware session, so a change lands on the NEXT prepare.  For the
+ * legacy default slot (handle 0) the struct is re-allocated per open, so the choice is also kept
+ * in g_pending_hw_pref and inherited at birth (the playback_set_render_flip shape); a registry
+ * instance keeps its own per-instance field, untouched by other instances' choices. */
+void playback_set_hw_decode(int handle, int on) {
+  struct playback *p = resolve(handle);
+  int v = on ? 1 : 0;
+
+  if (handle == 0)
+    g_pending_hw_pref = v;   /* survives the default slot's per-open re-alloc */
+  if (p)
+    p->hw_pref = v;
 }
 
 /* fix-4k-hevc-playback 3.2 test hook (video_threads.h): cap the NEXT video open's frame

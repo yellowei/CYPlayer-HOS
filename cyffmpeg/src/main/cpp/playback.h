@@ -204,6 +204,15 @@ int playback_degraded(int handle);
 /* 1 = the instance's video frames come from the hardware decoder (libcyhwdecode via dlopen),
  * 0 = software.  Read-only; the device tests poll it to prove the main path took hardware. */
 int playback_hw_active(int handle);
+/* The hardware-decode PREFERENCE (the settings-api hardwareDecode switch, D6).  on=1 asks for
+ * the hardware main path (the shipped default: eligible H.264/H.265 4:2:0 streams take
+ * libcyhwdecode, everything else stays on software); on=0 forces software even for eligible
+ * streams.  This is a PREPARE-TIME decision: the hardware session is created in prepare_core,
+ * so a change lands on the NEXT prepare (the demo re-opens the source to apply it).  The
+ * preference survives stop->prepare on a registry instance; the legacy default (handle 0) is
+ * re-allocated per open, so a file-scope pending value carries it across that re-alloc, the
+ * same shape playback_set_render_flip uses.  Default 1. */
+void playback_set_hw_decode(int handle, int on);
 /* 3.2 TEST HOOK (not public API — the setForceFallback precedent): cap the NEXT video open's
  * frame threads so the degraded path is reproducible after the thread fix.  0 = policy
  * default.  The JS bridge's setVideoThreadLimitForTest mirrors it; the HAR surface does not

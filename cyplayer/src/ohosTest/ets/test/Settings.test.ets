@@ -42,17 +42,18 @@ export default function settingsTest() {
       expect(aCb.join(',')).assertEqual('speed=2');
       expect(bCb.length).assertEqual(0);
 
-      /* B overrides a different key — A stays at the default for THAT one. */
-      b.setSetting('hardwareDecode', true);
-      expect(b.setting('hardwareDecode')).assertTrue();
-      expect(a.setting('hardwareDecode')).assertFalse();
+      /* B overrides a different key — A stays at the default for THAT one.  hardwareDecode
+       * defaults to true (the hardware main path); B forces software, A keeps the default. */
+      b.setSetting('hardwareDecode', false);
+      expect(b.setting('hardwareDecode')).assertFalse();
+      expect(a.setting('hardwareDecode')).assertTrue();
 
       /* The global moves.  It propagates to the NON-overridden instance immediately — and
        * B's callback list already holds B's OWN explicit set (setSetting notifies too; the
        * settings-api callback exists for exactly that). */
       setGlobalDefault('speed', 1.5);
       expect(b.setting('speed')).assertEqual(1.5);
-      expect(bCb.join(',')).assertEqual('hardwareDecode=true,speed=1.5');
+      expect(bCb.join(',')).assertEqual('hardwareDecode=false,speed=1.5');
       /* ...and does not touch the explicit override — D8's one-way rule, the half that
        * protects the instance FROM the global. */
       expect(a.setting('speed')).assertEqual(2.0);

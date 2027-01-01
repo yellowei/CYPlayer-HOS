@@ -66,6 +66,10 @@ struct Play4K {
   @State src: string = '';
   @State pickKey: string = '';
   @State degraded: boolean = false;
+  /* hwActive is the live decode path the poll reads back (native use_hw) — the metrics line
+   * shows 硬解/软解 so the built-in decode chip's effect is observable.  Eligible HEVC here makes
+   * the difference visible (software 4K60 lags / degrades; hardware runs smooth). */
+  @State hwActive: boolean = false;
   @State stateLine: string = 'Idle';
   @State eventLine: string = '(no events yet)';
   @State metrics: string = 'drawn — · dropped — · — fps · — s';
@@ -122,7 +126,8 @@ struct Play4K {
       this.lastTs = now;
       const pos: string = (st.position_us / 1e6).toFixed(2);
       const dur: string = st.duration_us > 0 ? (st.duration_us / 1e6).toFixed(1) : '—';
-      this.metrics = `drawn ${drawn} · dropped ${dropped} · ${fps} fps · ${pos}/${dur} s`;
+      this.hwActive = this.viewCtrl.hwDecodeActive();
+      this.metrics = `drawn ${drawn} · dropped ${dropped} · ${fps} fps · ${pos}/${dur} s · ${this.hwActive ? '硬解' : '软解'}`;
     }, 500);
   }
 
@@ -500,6 +505,12 @@ struct Play4K {
                 })
               }
               .width('100%')
+
+              /* Decode is the SDK's built-in chip on the player panel (ControlPanel) — this page
+               * writes no decode UI; the metrics line above shows 硬解/软解 so the switch's effect
+               * is observable (software 4K60 lags, hardware runs smooth). */
+              Text('解码切换在播放器面板的内置「硬解」按钮；上方读数显示实际走硬解还是软解')
+                .fontSize(11).fontColor(D_MUTED).width('100%').maxLines(2)
 
               this.OutWell()
             }

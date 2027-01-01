@@ -46,6 +46,7 @@ static int load_locked(char *missing, size_t missing_len) {
   }
   RESOLVE(version, cyhw_version);
   RESOLVE(probe, cyhw_probe);
+  RESOLVE(hw_supported, cyhw_hw_supported);
   RESOLVE(create, cyhw_create);
   RESOLVE(start, cyhw_start);
   RESOLVE(feed, cyhw_feed);

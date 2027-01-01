@@ -191,6 +191,13 @@ export interface ControlPanelCallbacks {
   onNext?: () => void;            /* player-ui-polish 2.3 (D3): the next-episode entry — rendered
                                    * ONLY when the host provides this callback (the spec's
                                    * 下一集入口按回调显隐); the mechanism (联播) is the host's */
+  /* hwdecode-builtin: the built-in decode chip's hooks.  onToggleHwDecode fires when the chip is
+   * usable (hwStatus 0) and tapped — the owner (PlayerView) writes the preference and re-opens to
+   * apply it.  onHwUnavailable fires when the chip is greyed out and tapped, carrying the reason
+   * (1 = 未引入硬解SDK, 2 = 当前设备不支持硬解) for the owner to surface.  Both optional: a bare
+   * ControlPanel still renders the chip's availability state, the action is the owner's to wire. */
+  onToggleHwDecode?: () => void;
+  onHwUnavailable?: (reason: number) => void;
 }
 
 /* player-ui-design 2.2 (D-design3): a host-supplied quick entry — a bottom-row chip that fires
@@ -226,6 +233,14 @@ export struct ControlPanel {
   /* player-ui-design 2.2 (D-design3): the host's quick entries — bottom-row chips that fire
    * their action on click.  Plain field (host-set-once, like menuEntries); null = no chips. */
   quickEntries: QuickEntry[] | null = null;
+  /* hwdecode-builtin: the built-in decode chip.  hwStatus is probed in aboutToAppear from
+   * native.hwDecodeStatus(): 0 = usable, 1 = hwdecode module not bundled, 2 = device has no
+   * hardware decode.  The chip is usable only at 0; otherwise greyed out, and tapping it shows
+   * the matching hint (1 → 未引入硬解SDK, 2 → 当前设备不支持硬解).  Follows the dependency AND the
+   * device, never the kernel, and needs no host wiring.  hwDecodeOn is the current preference
+   * (PlayerView pushes it via @Prop so the chip's 开/关 label follows the toggle). */
+  @State hwStatus: number = 1;
+  @Prop hwDecodeOn: boolean = true;
   @State visible: boolean = false;
   @State status: PanelStatus = { position_us: -1, buffered_us: -1, duration_us: -1 };
   private poll: number = -1;
@@ -279,6 +294,9 @@ export struct ControlPanel {
                                             * model's no-op verbs.  PlayerView wires the real one. */
 
   aboutToAppear(): void {
+    /* hwdecode-builtin: probe once whether the optional hwdecode module is bundled — drives the
+     * built-in decode chip's usable / greyed-out state with zero host wiring. */
+    this.hwStatus = native.hwDecodeStatus();
     this.visible = this.model.visible;
     this.model.onVisibleChange = (v: boolean) => { this.visible = v; };
     this.layout = this.tracker.layout;
@@ -583,8 +601,28 @@ export struct ControlPanel {
               }
             }
             Blank()
-            /* Right group: the host's quick chips (player-ui-design 2.2) + fullscreen. */
+            /* Right group: the SDK's built-in decode chip + the host's quick chips + fullscreen. */
             Row() {
+              /* hwdecode-builtin: the SDK's OWN decode chip — out of the box, no host wiring.
+               * Usable only at hwStatus 0 (module bundled AND device has hardware decode, probed
+               * in aboutToAppear); greyed out otherwise, and a tap then surfaces the reason hint
+               * (1 → 未引入硬解SDK, 2 → 当前设备不支持硬解) via onHwUnavailable.  Inline Text reads
+               * the @State / @Prop directly so the 开/关 label and grey state refresh on change. */
+              Text(this.hwStatus === 0 ? (this.hwDecodeOn ? '硬解·开' : '硬解·关') : '硬解')
+                .fontSize(12).fontColor(this.hwStatus === 0 ? Color.White : '#66FFFFFF')
+                .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                .backgroundColor(this.style.chipBg)
+                .borderRadius(14)
+                .opacity(this.hwStatus === 0 ? 1 : 0.5)
+                .onClick(() => {
+                  if (this.locked) return;
+                  this.model.activity();
+                  if (this.hwStatus === 0) {
+                    if (this.callbacks && this.callbacks.onToggleHwDecode) this.callbacks.onToggleHwDecode();
+                  } else {
+                    if (this.callbacks && this.callbacks.onHwUnavailable) this.callbacks.onHwUnavailable(this.hwStatus);
+                  }
+                })
               ForEach(this.quickEntries ?? [], (q: QuickEntry) => {
                 Text(q.label)
                   .fontSize(12).fontColor(Color.White)

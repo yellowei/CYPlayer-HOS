@@ -18,6 +18,7 @@
 struct cyhw_api {
   const char *(*version)(void);
   int (*probe)(int codec, int *steps_out, int *failed_at);
+  int (*hw_supported)(void);
   cyhw_decoder *(*create)(const cyhw_config *cfg, char *err, size_t errlen);
   int (*start)(cyhw_decoder *d, char *err, size_t errlen);
   int (*feed)(cyhw_decoder *d, const uint8_t *data, int size, int64_t pts_us, int key, int eos,

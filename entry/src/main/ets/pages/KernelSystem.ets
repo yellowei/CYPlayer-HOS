@@ -12,7 +12,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
 import { router } from '@kit.ArkUI';
-import { PlayerView } from '@cy/harmonyos-player';
+import { PlayerView, PlayerViewController } from '@cy/harmonyos-player';
 import { D_ACCENT, D_TXT, D_MUTED, D_PANEL_HI, D_LINE, D_BG } from '../common/DemoTheme';
 import { setFullscreenOrientation } from '../common/Fullscreen';
 
@@ -30,6 +30,7 @@ struct KernelSystem {
    * card takes the whole window, landscape is requested (D11: landscape IS fullscreen). */
   @State isFs: boolean = false;
   private fixture: string = '';
+  private viewCtrl: PlayerViewController = new PlayerViewController();
 
   private toggleFullscreen(): void {
     this.isFs = !this.isFs;
@@ -105,6 +106,10 @@ struct KernelSystem {
         Column() {
           /* kernel:'system' → resolveKernel returns AVPlayerCore unconditionally. */
           PlayerView({ src: this.fixture, autoplay: true, kernel: 'system', title: 'System kernel',
+            controller: this.viewCtrl,
+            /* Decode is the SDK's built-in chip.  On kernel A (AVPlayer) it stays usable (the
+             * hwdecode module is bundled) but the toggle honestly reports that AVPlayer manages
+             * its own decode — the preference is recorded, not applied to this player. */
             callbacks: {
               onFullscreen: () => { this.toggleFullscreen(); },
               /* 2026-12-22: the panel's top-left back — exit fullscreen first, else leave the page */

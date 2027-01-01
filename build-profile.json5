@@ -42,11 +42,11 @@
         "material": {
           "certpath": "C:\\Users\\PC\\.ohos\\config\\default_CYPlayer-HOS_WnMDwDO7AHWax_VfK3j24ZpPRVX973wpfuhX5Cc7kv4=.cer",
           "keyAlias": "debugKey",
-          "keyPassword": "0000001B9BB043E1926EEDF3FF5D8E89339BC16B9A0509DF53E3449B11669F46988A50094436D4AF7D250D",
+          "keyPassword": "0000001B5A66FA58D998D82EF3D8469B3DEB73DDA5907CABBA40328C13167914C7E20196197E0F5B555540",
           "profile": "C:\\Users\\PC\\.ohos\\config\\default_CYPlayer-HOS_WnMDwDO7AHWax_VfK3j24ZpPRVX973wpfuhX5Cc7kv4=.p7b",
           "signAlg": "SHA256withECDSA",
           "storeFile": "C:\\Users\\PC\\.ohos\\config\\default_CYPlayer-HOS_WnMDwDO7AHWax_VfK3j24ZpPRVX973wpfuhX5Cc7kv4=.p12",
-          "storePassword": "0000001B72A5A81AA7B2103F95A00FAA8142B62679D4DD1131CB6087FA041A572F7A8AB4E5BCEA31461FA4"
+          "storePassword": "0000001B91A10D8F31A0CFF6A1ECCCF9A3F4D8A7D92A97E2A3837B09F04B3A3EBDCE21768FB8F50522ECCD"
         }
       }
     ]

@@ -79,6 +79,14 @@ export class PlayerViewController {
    * (4.4's gate routes it: a registry instance's own handle gets setModeH, the owner the
    * legacy setMode).  The host writes into the instance the same way the menu does. */
   setRenderMode: (mode: number) => void = () => {};
+  /* The hardwareDecode preference's verb — rides the same per-instance SETTINGS channel
+   * (core.setSetting('hardwareDecode', on) -> the kernel routes it to native.setHwDecodeH).
+   * PREPARE-TIME: it lands on the next prepare, so a host that wants it visible re-opens the
+   * source (stop() then play()) after setting it. */
+  setHardwareDecode: (on: boolean) => void = () => {};
+  /* Which decode path is live right now (native use_hw): true = hardware, false = software.
+   * Read-only observability for a host that shows the effective path beside the preference. */
+  hwDecodeActive: () => boolean = () => false;
   /* 6.1: open the menu sheet AT a tab — the quick entries' verb (D-design6's openAt path).  The
    * host's chip calls this; the view fills it with its own MenuModel.openAt. */
   openMenu: (tabIndex: number) => void = () => {};
@@ -134,6 +142,10 @@ export struct PlayerView {
   private core: PlayerKernel = resolveKernel(this.kernel);
   private ctrl: XComponentController = new XComponentController();
   private panelModel: PanelModel = new PanelModel();
+  /* hwdecode-builtin: the decode preference the built-in ControlPanel chip mirrors (@Prop pushed
+   * down).  Seeded from the core's hardwareDecode setting in aboutToAppear; the chip's toggle
+   * flips it, writes the setting and re-opens to apply (prepare-time). */
+  @State hwDecodeOn: boolean = true;
   /* 4.3: the view OWNS the menu model — the more button's dead onMore finally has something to
    * open.  The host supplies entries (menuEntries); the view supplies the model, the open state
    * and the panel step-aside (the panel's tap target is always present and would eat the
@@ -251,7 +263,13 @@ export struct PlayerView {
       onScreenshot: () => { this.saveShot(); },
       onReplay: () => { this.replay(); },
       onCast: () => { if (this.callbacks && this.callbacks.onCast) this.callbacks.onCast(); },
+      /* hwdecode-builtin: the built-in chip's hooks — the toggle writes the preference and
+       * re-opens to apply it; a greyed-out tap surfaces the "未引入硬解SDK" hint. */
+      onToggleHwDecode: () => { this.toggleHwDecode(); },
+      onHwUnavailable: (reason: number) => { this.toast(reason === 1 ? '未引入硬解SDK' : '当前设备不支持硬解'); },
     };
+    /* hwdecode-builtin: seed the chip's 开/关 label from the core's preference (default true). */
+    this.hwDecodeOn = this.core.setting('hardwareDecode') as boolean;
     /* player-ui-polish 2.5 (D3): the next entry is conditional — ControlPanel renders the
      * button only when onNext exists, so it is wired only when the host supplies one. */
     if (this.callbacks && this.callbacks.onNext && this.panelCallbacks) {
@@ -278,6 +296,9 @@ export struct PlayerView {
       /* 4.5 (D-ux7): the aspect entry's verb — the settings channel, so 4.4's gate routes it
        * (registry instance -> its own handle; owner -> the legacy verb). */
       this.controller.setRenderMode = (mode: number) => { this.core.setSetting('renderMode', mode); };
+      /* The decode-mode entry's verb — the settings channel, prepare-time (see the controller). */
+      this.controller.setHardwareDecode = (on: boolean) => { this.core.setSetting('hardwareDecode', on); };
+      this.controller.hwDecodeActive = () => { return native.isHwDecodeActive(this.core.handle); };
       /* 6.1: the quick entries' open-the-sheet verb — the host's chip calls this to open the menu
        * with that tab already selected (the menu's own openAt; see MenuPanel's visibility sync). */
       this.controller.openMenu = (tabIndex: number) => { this.menu.openAt(tabIndex); };
@@ -447,6 +468,34 @@ export struct PlayerView {
     this.open();
   }
 
+  /* hwdecode-builtin: the built-in decode chip's toggle.  Writes the hardwareDecode preference
+   * and re-opens to apply it (the preference is prepare-time — prepare_core reads it).  A registry
+   * instance resumes its survived position on the same URL; the default slot restarts from 0.
+   * Before anything is opened (Idle) it only records the preference.  The toast is honest about
+   * kernel A (AVPlayer manages its own decode path — the preference is recorded, not applied). */
+  private toggleHwDecode(): void {
+    const on = !this.hwDecodeOn;
+    this.hwDecodeOn = on;
+    this.core.setSetting('hardwareDecode', on);
+    const kernelApplies = this.core.capabilities().hardwareDecode;
+    if (this.core.getState() === PlayerState.Idle) {
+      this.toast(on ? '硬解优先（播放时生效）' : '软解（播放时生效）');
+      return;
+    }
+    this.close();
+    this.playOrOpen();
+    this.toast(kernelApplies ? (on ? '已切换为硬解优先' : '已切换为软解')
+      : '当前内核自管解码，偏好已记录（对 FFmpeg 内核生效）');
+  }
+
+  private toast(msg: string): void {
+    try {
+      this.getUIContext().getPromptAction().showToast({ message: msg, duration: 1500 });
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'toast unavailable: %{public}s', String(e));
+    }
+  }
+
   private positionUs(): number {
     return this.core.status().position_us;
   }
@@ -516,7 +565,7 @@ export struct PlayerView {
       if (this.showControls) {
         GestureLayer({ model: this.gestures, style: this.style })
         ControlPanel({ model: this.panelModel, title: this.title, subtitle: this.subtitle,
-          state: this.state,
+          state: this.state, hwDecodeOn: this.hwDecodeOn,
           callbacks: this.panelCallbacks, style: this.style, gestureModel: this.gestures,
           quickEntries: this.quickEntries, statusOf: () => { return this.core.status(); } })
         /* player-ui-polish 3.2 (D4): the sheet is a real bottom sheet now — the mask eats the

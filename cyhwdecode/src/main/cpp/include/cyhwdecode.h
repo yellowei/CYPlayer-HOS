@@ -94,6 +94,13 @@ CYHW_API const char *cyhw_version(void);
  * passed.  The probe registers no callback (synchronous mode) and feeds no data. */
 CYHW_API int cyhw_probe(int codec, int *steps_out, int *failed_at);
 
+/* Device hardware-decode capability: 1 when this device's media framework exposes a HARDWARE
+ * video decoder for AVC or HEVC (OH_AVCodec_GetCapabilityByCategory(..., HARDWARE) non-NULL),
+ * 0 otherwise.  Unlike cyhw_probe (which only proves *a* decoder can be brought up, possibly
+ * software), this answers whether real hardware decode exists — an emulator / software-only
+ * device returns 0, so the player's decode button greys out even with this package bundled. */
+CYHW_API int cyhw_hw_supported(void);
+
 /* Create a decoder for cfg.  NULL on failure (err says why).  Does not start it yet. */
 CYHW_API cyhw_decoder *cyhw_create(const cyhw_config *cfg, char *err, size_t errlen);
 
