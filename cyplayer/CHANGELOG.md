@@ -9,6 +9,27 @@
 > 新条目、首发 1.0.0——协议面与能力即下方 1.1.0 条目，另加拆包本身：引擎独立成包、内核可选装
 > （只装播放器走系统 AVPlayer，装引擎得多协议全能力）。引擎包自己的 CHANGELOG 在 `cyffmpeg/CHANGELOG.md`。
 
+## 1.0.4 — 2027-01-01（SDK 内置硬解/软解开关）
+
+公共 API 只增不改；配套引擎包 `@cy/harmonyos-ffmpeg` ^1.0.4（硬解经新包
+`@cy/harmonyos-hwdecode` ^1.0.1，随引擎依赖自动带上）。
+
+**新增：播放器控件自带「硬解」开关（宿主零接线，开箱即用）**
+
+- `ControlPanel` 底排内置「硬解」chip：可用时显示「硬解·开 / 硬解·关」、点击切换；不可用时置灰
+  （灰字、仅显示「硬解」），点击给出原因提示，**不隐藏按钮**。
+- 可用性双门控（native `hwDecodeStatus()` 三态）：0 可用 = 已引入 `@cy/harmonyos-hwdecode`
+  且设备有硬件解码器；1 = 未引入硬解SDK（提示「未引入硬解SDK」）；2 = 设备无硬解器（模拟器/
+  纯软解设备，提示「当前设备不支持硬解」）。**引入包但设备不支持时同样置灰**。
+- 切换语义：写 `hardwareDecode` 设置 → 重开生效（prepare-time；registry 实例同 URL 续播）：
+  内核 B 提示「已切换为硬解优先 / 已切换为软解」；内核 A（AVPlayer 自管解码）如实提示
+  「当前内核自管解码，偏好已记录（对 FFmpeg 内核生效）」。
+- `hardwareDecode` 设置默认值改为 `true`（硬解主路径；不合条件的流/设备由引擎自动回退软解）。
+- `PlayerViewController` 新增 `setHardwareDecode(on)` 与只读 `hwDecodeActive()`。
+- `ControlPanelCallbacks` 新增可选 `onToggleHwDecode` / `onHwUnavailable(reason)`；裸 ControlPanel
+  仍渲染 chip 的可用状态（回调可接可不接）。
+- 原生声明同步：`setHwDecodeH` / `isHwDecodeAvailable` / `hwDecodeStatus`。
+
 ## 1.0.3 — 2026-12-27（全屏/进度条修复；帧计数与降级观测）
 
 公共 API 只增不改；配套引擎包 `@cy/harmonyos-ffmpeg` ^1.0.3（硬解经新包

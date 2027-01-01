@@ -136,8 +136,8 @@ $depRewrite = @{
 # depends on the player package by version; the dual-ABI artifact stays the fixture form (file:
 # rewrite, because the fixture consumes it straight from libs/ with no registry).
 $depRewritePublish = @{
-    '@cy/harmonyos-player'   = '^1.0.0'
-    '@cy/harmonyos-hwdecode' = '^1.0.0'
+    '@cy/harmonyos-player'   = '^1.0.4'
+    '@cy/harmonyos-hwdecode' = '^1.0.1'
 }
 
 # The engine package's three-piece set ships together (6.2): hvigor's HAR carries LICENSE but

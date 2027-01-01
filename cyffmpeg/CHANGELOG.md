@@ -1,5 +1,20 @@
 # Changelog — @cy/harmonyos-ffmpeg
 
+## 1.0.4 — 2027-01-01（hardwareDecode 偏好生效；硬解可用性探测）
+
+- **`hardwareDecode` 设置真正生效**：新增原生导出 `setHwDecodeH(handle, on)`
+  （`playback_set_hw_decode`）—— `on=false` 时对原本可硬解的 H.264/H.265 4:2:0 流也强制软解；
+  `on=true`（默认）恢复硬解主路径。prepare-time：在下一次 prepare 生效；registry 实例各自持有
+  偏好且跨 stop→prepare 存活，legacy 默认槽（handle 0）偏好跨重开继承（pending 值）。
+- `FfmpegKernel` 的 `applySetting('hardwareDecode')` 路由到 `native.setHwDecodeH`（此前只存值）。
+- **新增可用性探测导出**：`hwDecodeStatus()`（0 可用 / 1 未引入硬解包 / 2 设备无硬解）与
+  `isHwDecodeAvailable()`（= 状态 0 时为 true）。设备判据是平台
+  `OH_AVCodec_GetCapabilityByCategory(mime, false, HARDWARE)` 对 AVC/HEVC 的查询（经 hwdecode
+  的 `cyhw_hw_supported()` 暴露），不是 `cyhw_probe`（其 CreateByMime 可能落软解）。
+- 依赖 `@cy/harmonyos-hwdecode` ^1.0.1（提供 `cyhw_hw_supported`）。
+- `HwPlayback` 新增两用例：`hw_preference_forces_software_then_restores_hardware`（偏好关→强制
+  软解仍出帧；偏好开→回硬解主路径）、`hwdecode_availability_probe`（引入包时可用）。
+
 ## 1.0.3 — 2026-12-26（硬解独立包 cyhwdecode；HLS 起播时钟）
 
 - 硬解实现移出本包：新增独立包 `@cy/harmonyos-hwdecode`（`libcyhwdecode.so`），本包只保留

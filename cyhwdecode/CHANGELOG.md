@@ -1,5 +1,14 @@
 # Changelog — @cy/harmonyos-hwdecode
 
+## 1.0.1 — 2027-01-01（设备硬件解码能力查询）
+
+- 新增 C API 导出 `cyhw_hw_supported(void)`：查询平台 HARDWARE 类目解码能力
+  （`OH_AVCodec_GetCapabilityByCategory(mime, false, HARDWARE)`，AVC/HEVC 任一非空即 1，否则 0），
+  结果缓存。纯软解设备（模拟器）无硬件组件、返回 0 —— 播放器的「硬解」开关据此置灰
+  （「当前设备不支持硬解」），即使本包已引入。引擎经 `cyhw_api` 表（`hw_bridge`）解析调用。
+- 包体、ABI、`hwDecodeVersion/hwDecodeProbe` 等既有 ArkTS 面不变；配套引擎包
+  `@cy/harmonyos-ffmpeg` ^1.0.4。
+
 ## 1.0.0 — 2026-12-26（首发：硬解独立包）
 
 4K60 HEVC 真机卡顿的根因是 FFmpeg 软解吞吐不足（~54 fps < 60）。硬解不放进 FFmpeg 的 HAR，

@@ -16,13 +16,15 @@ ohpm install @cy/harmonyos-player
 
 ```json5
 // 消费方工程的 entry/oh-package.json5
-"dependencies": { "@cy/harmonyos-player": "^1.0.3" }
+"dependencies": { "@cy/harmonyos-player": "^1.0.4" }
 ```
 
 包结构：本包（播放器）**必装**；FFmpeg 引擎包 `@cy/harmonyos-ffmpeg` **选配**——装上得多协议
 全能力（内核 B），不装走系统 AVPlayer（内核 A，能力子集：本地/HTTP(S)/HLS）。引擎包装上即自注册，
 默认内核解析自动选它；要强制系统内核给 `PlayerView({ kernel: 'system' })`。硬解独立包
-`@cy/harmonyos-hwdecode` 随引擎依赖自动带上（引擎运行时 dlopen 它；没装则引擎纯软解）。
+`@cy/harmonyos-hwdecode` 随引擎依赖自动带上（引擎运行时 dlopen 它；没装则引擎纯软解）。面板底排
+自带「硬解」开关，宿主零接线：可用性跟 hwdecode 包是否引入 + 设备是否有硬解器走，不满足时置灰
+并提示原因（「未引入硬解SDK」/「当前设备不支持硬解」）。
 
 ```ts
 import { PlayerView } from '@cy/harmonyos-player';

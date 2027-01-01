@@ -20,8 +20,8 @@ ohpm install @cy/harmonyos-ffmpeg
 ```json5
 // 消费方工程的 entry/oh-package.json5
 "dependencies": {
-  "@cy/harmonyos-player": "^1.0.3",
-  "@cy/harmonyos-ffmpeg": "^1.0.3"
+  "@cy/harmonyos-player": "^1.0.4",
+  "@cy/harmonyos-ffmpeg": "^1.0.4"
   // @cy/harmonyos-hwdecode 随引擎依赖自动解析，不必手写
 }
 ```
@@ -91,7 +91,7 @@ PlayerView({ src: url, kernel: 'system' })   // → 内核 A（AVPlayerCore）
 
 | 产物 | 用途 | 对 player / hwdecode 的依赖 |
 | --- | --- | --- |
-| `dist/cyffmpeg-dual.har` | **发布（模拟器+真机）** | 版本规格 `^1.0.0` |
+| `dist/cyffmpeg-dual.har` | **发布（模拟器+真机）** | 版本规格（player `^1.0.4` / hwdecode `^1.0.1`） |
 | `dist/cyffmpeg.har` | fixture（x86_64 模拟器） | `file:` 重写（直读 `libs/`，无 registry） |
 
 依赖版本与构建机器事实（DevEco `jbr\bin` 排 PATH 最前、`DEVECO_SDK_HOME`、许可文本镜像进 rawfile）见播放器包 README 的「依赖版本」「构建与打包」节——两包共享同一套第三方账本。
